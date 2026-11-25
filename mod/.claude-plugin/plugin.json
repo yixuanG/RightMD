@@ -2,5 +2,9 @@
   "name": "md-bridge",
   "version": "0.1.0",
   "description": "WorkBuddy-style markdown side editor: quote a selection plus a prompt into the main chat",
-  "types": "./types/index.d.ts"
+  "types": "./types/index.d.ts",
+  "author": {
+    "name": "Yixuan Guo"
+  },
+  "license": "MIT"
 }
