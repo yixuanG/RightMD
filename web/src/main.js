@@ -7,20 +7,30 @@ import './style.css'
 import { Preserver, splitFrontmatter, topNodes, quoteLines, lineDiff, normLine } from './preserve.js'
 
 // ---------------------------------------------------------------- api
+// The session token rides in an HttpOnly cookie set by the /?t=<token> link the
+// md-bridge pane opens; same-origin fetch and EventSource send it on their own.
 const H = { 'content-type': 'application/json', 'x-md-bridge': '1' }
+let authLost = false
+function onUnauthorized() {
+  if (authLost) return
+  authLost = true
+  const b = document.getElementById('banner')
+  if (b) {
+    b.hidden = false
+    b.className = 'warn'
+    b.textContent = '这个编辑器页面没有授权（服务重启过，或不是从 Claude Code 打开的）。请在 md-bridge 侧栏面板里点「打开编辑器」重新打开。'
+  }
+}
+async function call(p, init) {
+  const r = await fetch(p, init)
+  const j = await r.json().catch(() => ({}))
+  if (r.status === 401) onUnauthorized()
+  if (!r.ok) throw Object.assign(new Error(r.status === 401 ? '未授权：请从 md-bridge 面板重新打开编辑器' : j.error || r.statusText), { status: r.status, body: j })
+  return j
+}
 const api = {
-  async get(p) {
-    const r = await fetch(p)
-    const j = await r.json().catch(() => ({}))
-    if (!r.ok) throw Object.assign(new Error(j.error || r.statusText), { status: r.status, body: j })
-    return j
-  },
-  async send(method, p, body) {
-    const r = await fetch(p, { method, headers: H, body: JSON.stringify(body) })
-    const j = await r.json().catch(() => ({}))
-    if (!r.ok) throw Object.assign(new Error(j.error || r.statusText), { status: r.status, body: j })
-    return j
-  },
+  get: (p) => call(p),
+  send: (method, p, body) => call(p, { method, headers: H, body: JSON.stringify(body) }),
 }
 
 // ---------------------------------------------------------------- dom
@@ -327,7 +337,11 @@ function connectEvents() {
   esPath = app.path
   es = new EventSource(`/api/events${app.path ? `?path=${encodeURIComponent(app.path)}` : ''}`)
   es.onmessage = (m) => onEvent(JSON.parse(m.data))
-  es.onerror = () => setStatus('连接断开，重连中…', 'warn')
+  es.onerror = () => {
+    // a 401 closes an EventSource for good; ask once so the banner explains why
+    if (es.readyState === EventSource.CLOSED) api.get('/api/health').catch(() => {})
+    setStatus(authLost ? '未授权' : '连接断开，重连中…', 'warn')
+  }
   es.onopen = () => $('#status').textContent.startsWith('连接断开') && setStatus('')
 }
 

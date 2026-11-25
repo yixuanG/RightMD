@@ -16,7 +16,7 @@ const NODE = '/Users/mac/.nvm/versions/node/v24.22.3/bin/node'
 const SERVER = '/Users/mac/Developer/opensource/rea-md-editor/server/index.mjs'
 const H = { 'content-type': 'application/json', 'x-md-bridge': '1' }
 const POLL_MS = 600
-const BUILD = 'v4'
+const BUILD = 'v5'
 const TOOL = 'md_bridge_status'
 
 const status = atom(
@@ -56,10 +56,36 @@ function errText(text: string): string {
   }
 }
 
+// The bridge refuses /api calls without its per-instance token, which the server
+// writes to ~/.claude/md-bridge/token-<port> (0600). Read it lazily; on a 401 the
+// server was restarted with a new token, so read it again and retry once.
+let token = ''
+async function loadToken($: EngineInterface): Promise<string> {
+  const env = await $.process.hookEnv().catch(() => ({}) as Record<string, string>)
+  const home = env.HOME || '/Users/mac'
+  const r = await $.process.run(['cat', `${home}/.claude/md-bridge/token-${PORT}`]).catch(() => null)
+  token = r && r.exitCode === 0 ? r.stdout.trim() : ''
+  return token
+}
+type Init = { method?: string; headers?: Record<string, string>; body?: string }
+async function bridge($: EngineInterface, p: string, init: Init = {}) {
+  const go = (t: string) => $.http.fetch(`${BASE}${p}`, { ...init, headers: { ...(init.headers ?? {}), 'x-md-bridge-token': t } })
+  let r = await go(token || (await loadToken($)))
+  if (r.status === 401) r = await go(await loadToken($))
+  return r
+}
+const editorUrl = (file: string) => {
+  const q = new URLSearchParams()
+  if (token) q.set('t', token)
+  if (file) q.set('file', file)
+  const s = q.toString()
+  return `${BASE}/${s ? `?${s}` : ''}`
+}
+
 // best effort: tell the bridge what happened, so delivery problems are visible from outside
 async function report($: EngineInterface, body: Record<string, unknown>) {
   try {
-    await $.http.fetch(`${BASE}/api/mod-report`, { method: 'POST', headers: H, body: JSON.stringify(body) })
+    await bridge($, `/api/mod-report`, { method: 'POST', headers: H, body: JSON.stringify(body) })
   } catch {}
 }
 
@@ -92,10 +118,10 @@ async function poll($: EngineInterface, cwd: string) {
   if (polling) return
   polling = true
   try {
-    const qr = await $.http.fetch(`${BASE}/api/quotes?mod=${BUILD}`)
+    const qr = await bridge($, `/api/quotes?mod=${BUILD}`)
     if (!qr.ok) throw new Error(`quotes ${qr.status}`)
     const { quotes } = JSON.parse(qr.text) as { quotes: Quote[] }
-    const st = JSON.parse((await $.http.fetch(`${BASE}/api/state`)).text) as {
+    const st = JSON.parse((await bridge($, `/api/state`)).text) as {
       root: string
       current: string | null
       currentRel: string | null
@@ -137,7 +163,7 @@ async function poll($: EngineInterface, cwd: string) {
       )
     }
     if (done.length)
-      await $.http.fetch(`${BASE}/api/quotes/ack`, { method: 'POST', headers: H, body: JSON.stringify({ ids: done }) })
+      await bridge($, `/api/quotes/ack`, { method: 'POST', headers: H, body: JSON.stringify({ ids: done }) })
   } catch (err) {
     failures += 1
     void report($, { kind: 'error', error: String(err) })
@@ -169,7 +195,7 @@ export const register: Register = (on) => {
   })
 
   on('tool.run', { tool: 'mcp__md-bridge__md_bridge_status' }, async ($) => {
-    const r = await $.http.fetch(`${BASE}/api/mod-report`).catch((err: unknown) => ({ ok: false, text: String(err) }))
+    const r = await bridge($, `/api/mod-report`).catch((err: unknown) => ({ ok: false, text: String(err) }))
     return { result: JSON.stringify({ build: BUILD, parked: [...parked], bridge: r.ok ? JSON.parse(r.text) : r.text }) }
   })
 
@@ -179,7 +205,7 @@ export const register: Register = (on) => {
     if (origin?.kind === 'plugin' || parked.size === 0) return next(e)
     let quotes: Quote[] = []
     try {
-      const qr = await $.http.fetch(`${BASE}/api/quotes?mod=${BUILD}`)
+      const qr = await bridge($, `/api/quotes?mod=${BUILD}`)
       quotes = (JSON.parse(qr.text) as { quotes: Quote[] }).quotes.filter((q) => parked.has(q.id))
     } catch {
       return next(e)
@@ -188,7 +214,7 @@ export const register: Register = (on) => {
     const ids = quotes.map((q) => q.id)
     const ran = await next({ ...e, context: [...(e.context ?? []), ...quotes.map(formatQuote)] })
     ids.forEach((id) => parked.delete(id))
-    void $.http.fetch(`${BASE}/api/quotes/ack`, { method: 'POST', headers: H, body: JSON.stringify({ ids }) })
+    void bridge($, `/api/quotes/ack`, { method: 'POST', headers: H, body: JSON.stringify({ ids }) })
     void report($, { kind: 'attached', ids })
     await update($, delivered, (list) =>
       [...list, ...quotes.map((q) => ({ id: q.id, source: q.source, lines: q.lines ?? '', prompt: q.prompt, mode: 'attach' as const, at: Date.now() }))].slice(-8),
@@ -203,7 +229,7 @@ export const register: Register = (on) => {
     if (arg) {
       let r: { ok: boolean; text: string }
       try {
-        r = await $.http.fetch(`${BASE}/api/current`, { method: 'POST', headers: H, body: JSON.stringify({ path: arg, create }) })
+        r = await bridge($, `/api/current`, { method: 'POST', headers: H, body: JSON.stringify({ path: arg, create }) })
       } catch (err) {
         return { text: `编辑器服务没起来：${String(err)}` }
       }
@@ -213,14 +239,15 @@ export const register: Register = (on) => {
       }
     }
     await $.ui.open({ id: PANE, title: 'Markdown 编辑器' })
-    return { text: arg ? `已在编辑器里打开 ${arg}：${BASE}/` : `Markdown 编辑器：${BASE}/` }
+    // the tokened link stays in the pane; the transcript only gets the bare address
+    return { text: arg ? `已在编辑器里打开 ${arg}，点侧栏面板的「打开编辑器」` : `Markdown 编辑器：点侧栏面板的「打开编辑器」（${BASE}）` }
   })
 
   on('command.run', { command: 'md-locate' }, async ($, e) => {
     const s = await read($, status)
     const text = e.args.trim()
     if (!s.currentAbs || !text) return { text: '用法：/md-locate <要定位的原文>（在当前打开的文件里找）' }
-    const r = await $.http.fetch(`${BASE}/api/locate`, { method: 'POST', headers: H, body: JSON.stringify({ path: s.currentAbs, text }) })
+    const r = await bridge($, `/api/locate`, { method: 'POST', headers: H, body: JSON.stringify({ path: s.currentAbs, text }) })
     return { text: r.ok ? `已在 ${s.current} 里定位` : `定位失败：${errText(r.text)}` }
   })
 
@@ -228,7 +255,7 @@ export const register: Register = (on) => {
     const { Box, Text, Button, Link } = $.ui.resolve(e)
     const s = await read($, status)
     const list = await read($, delivered)
-    const url = s.currentAbs ? `${BASE}/?file=${encodeURIComponent(s.currentAbs)}` : `${BASE}/`
+    const url = editorUrl(s.currentAbs)
 
     return (
       <Box flexDirection="column">

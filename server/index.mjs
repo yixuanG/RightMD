@@ -7,6 +7,7 @@ import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import crypto from 'node:crypto'
+import os from 'node:os'
 import { fileURLToPath } from 'node:url'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -19,6 +20,32 @@ const SELF_WRITE_TTL = 15_000
 const MAX_BYTES = 8 * 1024 * 1024
 
 export const hashOf = (text) => crypto.createHash('sha1').update(text, 'utf8').digest('hex').slice(0, 16)
+
+// ---------- session token ----------
+// Every /api call must prove it came from this machine's user: the mod reads the
+// token from a 0600 file and sends it as a header; the browser gets it once through
+// the /?t=<token> link and keeps it as an HttpOnly, SameSite=Strict cookie.
+const TOKEN = process.env.MD_BRIDGE_TOKEN || crypto.randomBytes(24).toString('base64url')
+const COOKIE = `mdb_${PORT}`
+export const tokenFile = (port = PORT, home = process.env.HOME || os.homedir()) =>
+  path.join(home, '.claude', 'md-bridge', `token-${port}`)
+function tokenOk(given) {
+  const a = Buffer.from(String(given || ''))
+  const b = Buffer.from(TOKEN)
+  return a.length === b.length && crypto.timingSafeEqual(a, b)
+}
+function cookieToken(req) {
+  const m = (req.headers.cookie || '').match(new RegExp(`(?:^|;\\s*)${COOKIE}=([^;]+)`))
+  return m ? m[1] : ''
+}
+const authed = (req) => tokenOk(req.headers['x-md-bridge-token']) || tokenOk(cookieToken(req))
+async function writeTokenFile() {
+  const file = tokenFile()
+  await fsp.mkdir(path.dirname(file), { recursive: true, mode: 0o700 })
+  const tmp = `${file}.${process.pid}.tmp`
+  await fsp.writeFile(tmp, `${TOKEN}\n`, { mode: 0o600 })
+  await fsp.rename(tmp, file)
+}
 
 // ---------- state ----------
 const state = {
@@ -241,7 +268,20 @@ async function handle(req, res) {
   const isApi = p.startsWith('/api/')
   const mutating = isApi && req.method !== 'GET' && req.method !== 'HEAD'
   guard(req, mutating)
-  if (!isApi) return serveStatic(req, res, p)
+  if (!isApi) {
+    // /?t=<token>: trade the link's token for a cookie, then drop it from the address bar
+    const t = url.searchParams.get('t')
+    if (t !== null) {
+      if (!tokenOk(t)) return send(res, 401, '编辑器链接已失效：在 Claude Code 的 md-bridge 面板里重新打开')
+      url.searchParams.delete('t')
+      return send(res, 302, '', {
+        location: url.pathname + url.search,
+        'set-cookie': `${COOKIE}=${TOKEN}; Path=/; HttpOnly; SameSite=Strict`,
+      })
+    }
+    return serveStatic(req, res, p)
+  }
+  if (!authed(req)) throw httpError(401, 'session token required')
 
   if (p === '/api/health') return send(res, 200, { ok: true, root: ROOT, pid: process.pid, quotes: state.quotes.length })
 
@@ -441,7 +481,14 @@ export function start() {
     throw e
   })
   server.listen(PORT, HOST, () => {
-    console.log(`MD_BRIDGE_READY http://${HOST}:${PORT} root=${ROOT}`)
+    // only the server that owns the port writes the token file
+    writeTokenFile().then(
+      () => console.log(`MD_BRIDGE_READY http://${HOST}:${PORT} root=${ROOT}`),
+      (e) => {
+        console.error(`MD_BRIDGE_TOKEN_FAILED ${e.message}`)
+        process.exit(1)
+      },
+    )
   })
   return server
 }

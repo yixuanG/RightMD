@@ -10,11 +10,13 @@ import { fileURLToPath } from 'node:url'
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const PORT = 4600 + Math.floor(Math.random() * 300)
 const B = `http://127.0.0.1:${PORT}`
-const H = { 'content-type': 'application/json', 'x-md-bridge': '1' }
+const TOKEN = 'test-token-' + Math.random().toString(36).slice(2)
+const T = { 'x-md-bridge-token': TOKEN }
+const H = { 'content-type': 'application/json', 'x-md-bridge': '1', ...T }
 let dir, child
 
-const j = async (p, init) => {
-  const r = await fetch(B + p, init)
+const j = async (p, init = {}) => {
+  const r = await fetch(B + p, { ...init, headers: { ...T, ...(init.headers || {}) } })
   return { status: r.status, body: await r.json().catch(() => null) }
 }
 const put = (body) => j('/api/file', { method: 'PUT', headers: H, body: JSON.stringify(body) })
@@ -39,7 +41,7 @@ before(async () => {
   await fs.writeFile(path.join(dir, 'secret.txt'), 'plain text fixture\n')
   await fs.symlink('secret.txt', path.join(dir, 'a-link.md'))
   await fs.symlink('secret.txt', path.join(dir, 'a-link.png'))
-  child = spawn(process.execPath, [path.join(HERE, 'index.mjs')], { env: { ...process.env, MD_BRIDGE_PORT: String(PORT), MD_BRIDGE_ROOT: dir } })
+  child = spawn(process.execPath, [path.join(HERE, 'index.mjs')], { env: { ...process.env, MD_BRIDGE_PORT: String(PORT), MD_BRIDGE_ROOT: dir, MD_BRIDGE_TOKEN: TOKEN, HOME: dir } })
   await new Promise((res, rej) => {
     child.stdout.on('data', (d) => String(d).includes('MD_BRIDGE_READY') && res())
     child.on('exit', rej)
@@ -120,7 +122,7 @@ test('PUT saves to the resolved Markdown target and preserves the symlink', asyn
 })
 
 test('asset requests refuse a symlink with a non-image target', async () => {
-  const res = await fetch(B + '/api/asset?base=a.md&src=a-link.png')
+  const res = await fetch(B + '/api/asset?base=a.md&src=a-link.png', { headers: T })
   await res.arrayBuffer()
   assert.equal(res.status, 400)
   assertAssetHeaders(res)
@@ -134,7 +136,7 @@ test('asset responses are sandboxed and SVGs are served inline', async () => {
     ['image.svg', 'image/svg+xml', 'inline'],
     ['image.png', 'image/png', null],
   ]) {
-    const res = await fetch(B + '/api/asset?base=a.md&src=' + name)
+    const res = await fetch(B + '/api/asset?base=a.md&src=' + name, { headers: T })
     await res.arrayBuffer()
     assert.equal(res.status, 200)
     assert.equal(res.headers.get('content-type'), type)
@@ -159,7 +161,7 @@ test('quote queue: enqueue, list, ack', async () => {
 test('SSE reports external edits but not our own writes', async () => {
   const { body: f } = await j('/api/file?path=a.md')
   const ctrl = new AbortController()
-  const res = await fetch(`${B}/api/events?path=a.md`, { signal: ctrl.signal })
+  const res = await fetch(`${B}/api/events?path=a.md`, { signal: ctrl.signal, headers: T })
   const events = []
   const reader = (async () => {
     const dec = new TextDecoder()
@@ -251,4 +253,34 @@ test('locate refuses an empty passage and accepts text or a line range', async (
   assert.equal((await post('/api/locate', { path: 'a.md' })).status, 400)
   assert.equal((await post('/api/locate', { path: 'a.md', text: 'one' })).status, 200)
   assert.equal((await post('/api/locate', { path: 'a.md', text: '', lines: '3' })).status, 200)
+})
+
+test('api calls without the session token, or with a wrong one, are refused', async () => {
+  const none = await fetch(B + '/api/state')
+  assert.equal(none.status, 401)
+  const wrong = await fetch(B + '/api/state', { headers: { 'x-md-bridge-token': 'nope' } })
+  assert.equal(wrong.status, 401)
+  const sse = await fetch(B + '/api/events')
+  assert.equal(sse.status, 401)
+  const write = await fetch(B + '/api/quote', { method: 'POST', headers: { 'content-type': 'application/json', 'x-md-bridge': '1' }, body: JSON.stringify({ text: 'x' }) })
+  assert.equal(write.status, 401)
+})
+
+test('the /?t= link trades the token for a strict HttpOnly cookie that then authorizes /api', async () => {
+  const bad = await fetch(B + '/?t=nope', { redirect: 'manual' })
+  assert.equal(bad.status, 401)
+  const r = await fetch(B + '/?t=' + TOKEN + '&file=a.md', { redirect: 'manual' })
+  assert.equal(r.status, 302)
+  assert.equal(r.headers.get('location'), '/?file=a.md')
+  const cookie = r.headers.getSetCookie()[0]
+  assert.match(cookie, /HttpOnly/)
+  assert.match(cookie, /SameSite=Strict/)
+  const st = await fetch(B + '/api/state', { headers: { cookie: cookie.split(';')[0] } })
+  assert.equal(st.status, 200)
+})
+
+test('the server writes its token to a 0600 file under HOME', async () => {
+  const file = path.join(dir, '.claude', 'md-bridge', `token-${PORT}`)
+  assert.equal((await fs.readFile(file, 'utf8')).trim(), TOKEN)
+  assert.equal((await fs.stat(file)).mode & 0o777, 0o600)
 })
