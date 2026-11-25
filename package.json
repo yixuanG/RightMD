@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@milkdown/crepe": "^7.23.0",
-    "@milkdown/kit": "^7.23.0"
+    "@milkdown/kit": "^7.23.0",
+    "mermaid": "^12.3.0"
   }
 }

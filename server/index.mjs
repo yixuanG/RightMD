@@ -18,6 +18,7 @@ let ROOT = path.resolve(process.env.MD_BRIDGE_ROOT || process.cwd())
 const MD_EXT = new Set(['.md', '.markdown', '.mdx', '.txt'])
 const SELF_WRITE_TTL = 15_000
 const MAX_BYTES = 8 * 1024 * 1024
+const KEEP_ALIVE = process.argv.includes('--keep-alive')
 
 export const hashOf = (text) => crypto.createHash('sha1').update(text, 'utf8').digest('hex').slice(0, 16)
 
@@ -39,6 +40,7 @@ function cookieToken(req) {
   return m ? m[1] : ''
 }
 const authed = (req) => tokenOk(req.headers['x-md-bridge-token']) || tokenOk(cookieToken(req))
+const sessionCookie = () => `${COOKIE}=${TOKEN}; Path=/; HttpOnly; SameSite=Strict`
 async function writeTokenFile() {
   const file = tokenFile()
   await fsp.mkdir(path.dirname(file), { recursive: true, mode: 0o700 })
@@ -55,6 +57,7 @@ const state = {
   quoteSeq: 0,
   selfWrites: new Map(), // absPath -> [{hash, at}]
   lastHash: new Map(), // absPath -> hash last seen by any client
+  previewArmUntil: 0, // one-time window for the Desktop Preview pane to receive the cookie
 }
 const sseClients = new Set() // {res, path|null}
 
@@ -221,7 +224,7 @@ const MIME = {
   '.ttf': 'font/ttf',
   '.json': 'application/json',
 }
-async function serveStatic(req, res, pathname) {
+async function serveStatic(req, res, pathname, extraHeaders = {}) {
   let file = path.join(DIST, decodeURIComponent(pathname))
   const relative = path.relative(DIST, file)
   if (relative.startsWith('..') || path.isAbsolute(relative)) return send(res, 403, 'forbidden')
@@ -233,7 +236,7 @@ async function serveStatic(req, res, pathname) {
   }
   try {
     const buf = await fsp.readFile(file)
-    send(res, 200, buf, { 'content-type': MIME[path.extname(file)] || 'application/octet-stream' })
+    send(res, 200, buf, { 'content-type': MIME[path.extname(file)] || 'application/octet-stream', ...extraHeaders })
   } catch {
     send(res, 503, 'editor not built: run `npm run build`')
   }
@@ -276,12 +279,36 @@ async function handle(req, res) {
       url.searchParams.delete('t')
       return send(res, 302, '', {
         location: url.pathname + url.search,
-        'set-cookie': `${COOKIE}=${TOKEN}; Path=/; HttpOnly; SameSite=Strict`,
+        'set-cookie': sessionCookie(),
       })
+    }
+    const site = req.headers['sec-fetch-site']
+    if (
+      p === '/' &&
+      !authed(req) &&
+      state.previewArmUntil > Date.now() &&
+      req.headers['sec-fetch-dest'] === 'document' &&
+      (site === 'none' || site === 'same-origin')
+    ) {
+      state.previewArmUntil = 0
+      return serveStatic(req, res, p, { 'set-cookie': sessionCookie() })
     }
     return serveStatic(req, res, p)
   }
+  if (p === '/api/preview-claim' && req.method === 'GET') {
+    if (authed(req)) return send(res, 204, '')
+    if (state.previewArmUntil > Date.now() && req.headers['sec-fetch-site'] === 'same-origin') {
+      state.previewArmUntil = 0
+      return send(res, 204, '', { 'set-cookie': sessionCookie() })
+    }
+    throw httpError(401, 'session token required')
+  }
   if (!authed(req)) throw httpError(401, 'session token required')
+
+  if (p === '/api/preview-arm' && req.method === 'POST') {
+    state.previewArmUntil = Date.now() + 15_000
+    return send(res, 200, { ok: true })
+  }
 
   if (p === '/api/health') return send(res, 200, { ok: true, root: ROOT, pid: process.pid, quotes: state.quotes.length })
 
@@ -469,7 +496,125 @@ async function handle(req, res) {
   throw httpError(404, 'no such route')
 }
 
+async function attachExisting() {
+  const tok = (await fsp.readFile(tokenFile(), 'utf8').catch(() => '')).trim()
+  if (tok) {
+    const headers = { 'content-type': 'application/json', 'x-md-bridge': '1', 'x-md-bridge-token': tok }
+    await fetch(`http://${HOST}:${PORT}/api/root`, { method: 'POST', headers, body: JSON.stringify({ root: ROOT }) }).catch(() => {})
+    await fetch(`http://${HOST}:${PORT}/api/preview-arm`, { method: 'POST', headers, body: '{}' }).catch(() => {})
+  }
+  console.log(`MD_BRIDGE_ATTACHED http://${HOST}:${PORT} root=${ROOT}`)
+  const timer = setInterval(async () => {
+    const alive = await fetch(`http://${HOST}:${PORT}/`).then((r) => r.status < 500, () => false)
+    if (!alive) {
+      clearInterval(timer)
+      start()
+    }
+  }, 3000)
+}
+
+async function readRawBody(req) {
+  const chunks = []
+  let size = 0
+  for await (const c of req) {
+    size += c.length
+    if (size > MAX_BYTES) throw httpError(413, 'body too large')
+    chunks.push(c)
+  }
+  return Buffer.concat(chunks)
+}
+
+// When Desktop Preview starts `md-editor` while the mod already owns 4517, Preview
+// assigns a free `process.env.PORT` (e.g. 4518). Serve the editor there with its own
+// strict session cookie and relay authenticated /api + SSE calls to the 4517 bridge.
+function startRelay(relayPort) {
+  const relayCookie = `mdb_${relayPort}`
+  const relayToken = crypto.randomBytes(24).toString('base64url')
+  const makeCookie = () => `${relayCookie}=${relayToken}; Path=/; HttpOnly; SameSite=Strict`
+  let armUntil = Date.now() + 15_000
+  let bridgeTok = ''
+  const loadBridgeTok = async () => {
+    bridgeTok = (await fsp.readFile(tokenFile(), 'utf8').catch(() => '')).trim()
+    return bridgeTok
+  }
+  const relayAuthed = (req) => {
+    const m = (req.headers.cookie || '').match(new RegExp(`(?:^|;\\s*)${relayCookie}=([^;]+)`))
+    const a = Buffer.from(m ? m[1] : '')
+    const b = Buffer.from(relayToken)
+    return a.length === b.length && crypto.timingSafeEqual(a, b)
+  }
+  const forward = async (req, res) => {
+    const body = req.method === 'GET' || req.method === 'HEAD' ? Buffer.alloc(0) : await readRawBody(req)
+    const once = (tok) =>
+      new Promise((resolve, reject) => {
+        const headers = { host: `${HOST}:${PORT}`, 'x-md-bridge-token': tok }
+        if (req.headers['content-type']) headers['content-type'] = req.headers['content-type']
+        if (req.headers['x-md-bridge']) headers['x-md-bridge'] = req.headers['x-md-bridge']
+        if (body.length) headers['content-length'] = String(body.length)
+        const up = http.request({ host: HOST, port: PORT, method: req.method, path: req.url, headers }, (upRes) => resolve({ up, upRes }))
+        up.on('error', reject)
+        up.end(body)
+      })
+    let { up, upRes } = await once(bridgeTok || (await loadBridgeTok()))
+    if (upRes.statusCode === 401) {
+      upRes.resume()
+      ;({ up, upRes } = await once(await loadBridgeTok()))
+    }
+    const outHeaders = { ...upRes.headers }
+    delete outHeaders['set-cookie']
+    res.writeHead(upRes.statusCode || 502, outHeaders)
+    upRes.pipe(res)
+    req.on('close', () => up.destroy())
+  }
+  const relay = http.createServer((req, res) => {
+    ;(async () => {
+      const url = new URL(req.url, `http://${HOST}:${relayPort}`)
+      const p = url.pathname
+      const isApi = p.startsWith('/api/')
+      const mutating = isApi && req.method !== 'GET' && req.method !== 'HEAD'
+      const host = (req.headers.host || '').toLowerCase()
+      if (host !== `127.0.0.1:${relayPort}` && host !== `localhost:${relayPort}`) throw httpError(403, 'bad host')
+      if (mutating && req.headers['x-md-bridge'] !== '1') throw httpError(403, 'missing x-md-bridge header')
+      if (!isApi) {
+        const site = req.headers['sec-fetch-site']
+        if (p === '/' && !relayAuthed(req) && armUntil > Date.now() && req.headers['sec-fetch-dest'] === 'document' && (site === 'none' || site === 'same-origin')) {
+          armUntil = 0
+          return serveStatic(req, res, p, { 'set-cookie': makeCookie() })
+        }
+        return serveStatic(req, res, p)
+      }
+      if (p === '/api/preview-claim' && req.method === 'GET') {
+        if (relayAuthed(req)) return send(res, 204, '')
+        if (armUntil > Date.now() && req.headers['sec-fetch-site'] === 'same-origin') {
+          armUntil = 0
+          return send(res, 204, '', { 'set-cookie': makeCookie() })
+        }
+        throw httpError(401, 'session token required')
+      }
+      if (!relayAuthed(req)) throw httpError(401, 'session token required')
+      await forward(req, res)
+    })().catch((e) => {
+      if (!res.headersSent) send(res, e.status || 502, { error: e.message })
+      else res.end()
+    })
+  })
+  relay.listen(relayPort, HOST, async () => {
+    const tok = await loadBridgeTok()
+    if (tok) {
+      await fetch(`http://${HOST}:${PORT}/api/root`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-md-bridge': '1', 'x-md-bridge-token': tok },
+        body: JSON.stringify({ root: ROOT }),
+      }).catch(() => {})
+    }
+    console.log(`MD_BRIDGE_RELAY http://${HOST}:${relayPort} -> http://${HOST}:${PORT} root=${ROOT}`)
+  })
+  return relay
+}
+
 export function start() {
+  const assignedPort = Number(process.env.PORT || 0)
+  if (KEEP_ALIVE && assignedPort && assignedPort !== PORT) return startRelay(assignedPort)
   const server = http.createServer((req, res) => {
     handle(req, res).catch((e) => {
       if (!res.headersSent) send(res, e.status || 500, { error: e.message, ...(e.extra || {}) })
@@ -478,12 +623,17 @@ export function start() {
   })
   server.on('error', (e) => {
     if (e.code === 'EADDRINUSE') {
+      if (KEEP_ALIVE) {
+        void attachExisting()
+        return
+      }
       console.log(`MD_BRIDGE_ALREADY_RUNNING http://${HOST}:${PORT}`)
       process.exit(0)
     }
     throw e
   })
   server.listen(PORT, HOST, () => {
+    if (KEEP_ALIVE) state.previewArmUntil = Date.now() + 15_000
     // only the server that owns the port writes the token file
     writeTokenFile().then(
       () => console.log(`MD_BRIDGE_READY http://${HOST}:${PORT} root=${ROOT}`),

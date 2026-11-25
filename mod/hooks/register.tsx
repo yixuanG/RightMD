@@ -16,8 +16,9 @@ const NODE = '/Users/mac/.nvm/versions/node/v24.22.3/bin/node'
 const SERVER = '/Users/mac/Developer/opensource/rea-md-editor/server/index.mjs'
 const H = { 'content-type': 'application/json', 'x-md-bridge': '1' }
 const POLL_MS = 600
-const BUILD = 'v5'
+const BUILD = 'v6'
 const TOOL = 'md_bridge_status'
+const EDITABLE_FILE = /\.(md|markdown|mdx|txt)$/i
 
 const status = atom(
   { plugin: 'md-bridge', key: 'status' } as const,
@@ -64,22 +65,31 @@ async function loadToken($: EngineInterface): Promise<string> {
   const env = await $.process.hookEnv().catch(() => ({}) as Record<string, string>)
   const home = env.HOME || '/Users/mac'
   const r = await $.process.run(['cat', `${home}/.claude/md-bridge/token-${PORT}`]).catch(() => null)
-  token = r && r.exitCode === 0 ? r.stdout.trim() : ''
-  return token
+  const loaded = r?.exitCode === 0 ? r.stdout.trim() : ''
+  if (loaded && token && loaded !== token) {
+    parked.clear()
+    pendingAck.clear()
+  }
+  if (loaded) token = loaded
+  return loaded
 }
 type Init = { method?: string; headers?: Record<string, string>; body?: string }
 async function bridge($: EngineInterface, p: string, init: Init = {}) {
   const go = (t: string) => $.http.fetch(`${BASE}${p}`, { ...init, headers: { ...(init.headers ?? {}), 'x-md-bridge-token': t } })
-  let r = await go(token || (await loadToken($)))
-  if (r.status === 401) r = await go(await loadToken($))
-  return r
+  const sentToken = token || (await loadToken($))
+  const r = await go(sentToken)
+  if (r.status !== 401) return r
+  const refreshed = await loadToken($)
+  // Acknowledgements refer to IDs in the previous instance's queue.
+  if (!refreshed || (p === '/api/quotes/ack' && refreshed !== sentToken)) return r
+  return go(refreshed)
 }
 const editorUrl = (file: string) => {
   const q = new URLSearchParams()
   if (token) q.set('t', token)
   if (file) q.set('file', file)
   const s = q.toString()
-  return `${BASE}/${s ? `?${s}` : ''}`
+  return `http://localhost:${PORT}/${s ? `?${s}` : ''}`
 }
 
 // best effort: tell the bridge what happened, so delivery problems are visible from outside
@@ -92,6 +102,22 @@ async function report($: EngineInterface, body: Record<string, unknown>) {
 // quotes the prompt box would not take (desktop draws its own composer): they ride
 // along with the next prompt the person sends, as context
 const parked = new Set<number>()
+const pendingAck = new Set<number>()
+let acknowledging = false
+
+async function flushAcks($: EngineInterface) {
+  if (acknowledging || !pendingAck.size) return
+  acknowledging = true
+  const ids = [...pendingAck]
+  try {
+    const r = await bridge($, '/api/quotes/ack', { method: 'POST', headers: H, body: JSON.stringify({ ids }) })
+    if (r.ok) ids.forEach((id) => { pendingAck.delete(id); parked.delete(id) })
+  } catch {
+    // Delivery already succeeded; retry only the acknowledgement on the next poll.
+  } finally {
+    acknowledging = false
+  }
+}
 
 let spawning = false
 let polling = false
@@ -133,17 +159,21 @@ async function poll($: EngineInterface, cwd: string) {
       current: st.currentRel ?? '',
       currentAbs: st.current ?? '',
       pending: quotes.length,
-      parked: quotes.filter((q) => parked.has(q.id)).length,
+      parked: quotes.filter((q) => parked.has(q.id) && !pendingAck.has(q.id)).length,
     }
     const prev = await read($, status)
     if (JSON.stringify(prev) !== JSON.stringify(next)) await update($, status, () => next)
 
-    const done: number[] = []
     for (const q of quotes) {
-      if (parked.has(q.id)) continue
+      if (parked.has(q.id) || pendingAck.has(q.id)) continue
       const text = formatQuote(q)
       if (q.mode === 'send') {
-        void $.prompt.submit({ text })
+        const result = await $.prompt.submit({ text })
+        if (result.drop !== undefined) {
+          parked.add(q.id)
+          void report($, { kind: 'send-refused', id: q.id })
+          continue
+        }
       } else {
         void report($, { kind: 'try', id: q.id, build: BUILD })
         const box = await $.prompt.read()
@@ -152,18 +182,17 @@ async function poll($: EngineInterface, cwd: string) {
         const filled = await $.prompt.fill({ text: lead + text, mode: 'insert' })
         void report($, { kind: 'fill', id: q.id, isFilled: filled.isFilled, refusal: filled.refusal ?? null, boxLen: filled.text.length })
         if (!filled.isFilled && filled.refusal === 'dialog') break // a dialog holds the keys: retry next tick
-        if (!filled.isFilled && filled.refusal !== 'unanswered') {
+        if (!filled.isFilled) {
           parked.add(q.id)
           continue
         }
       }
-      done.push(q.id)
+      pendingAck.add(q.id)
       await update($, delivered, (list) =>
         [...list, { id: q.id, source: q.source, lines: q.lines ?? '', prompt: q.prompt, mode: q.mode, at: Date.now() }].slice(-8),
       )
     }
-    if (done.length)
-      await bridge($, `/api/quotes/ack`, { method: 'POST', headers: H, body: JSON.stringify({ ids: done }) })
+    await flushAcks($)
   } catch (err) {
     failures += 1
     void report($, { kind: 'error', error: String(err) })
@@ -180,17 +209,19 @@ async function poll($: EngineInterface, cwd: string) {
 }
 
 const LOCATE_USAGE =
-  '用法：/md-locate <原文>（在当前文件里找）· /md-locate <文件>:<行号或 12-14> · /md-locate <文件> <原文>'
+  '用法 /md-locate <原文> · /md-locate <文件>:12-14 · /md-locate <文件> <原文>（路径有空格时加双引号）'
 type LocateTarget = { path: string; text: string; lines?: string }
-const FILE_ARG = /^(\S+\.(?:md|markdown|mdx|txt))(?::(\d+(?:-\d+)?))?(?:\s+([\s\S]*))?$/i
+const FILE_ARG = /^(?:"([^"\n]+\.(?:md|markdown|mdx|txt))"|(\S+\.(?:md|markdown|mdx|txt)))(?::(\d+(?:-\d+)?))?(?:\s+([\s\S]*))?$/i
 
 // "docs/a.md:12-14", "docs/a.md 原文" or just "原文" (in the file the editor shows)
 export function parseLocate(args: string, current: string): LocateTarget | null {
   const a = args.trim()
   if (!a) return null
   const m = a.match(FILE_ARG)
-  const rest = (m?.[3] ?? '').trim()
-  if (m && (m[2] || rest)) return { path: m[1]!, text: rest, lines: m[2] }
+  const rest = (m?.[4] ?? '').trim()
+  const file = m?.[1] ?? m?.[2]
+  const lines = m?.[3]
+  if (file && (lines || rest)) return { path: file, text: rest, lines }
   if (!current) return null
   return { path: current, text: a }
 }
@@ -235,20 +266,23 @@ export const register: Register = (on) => {
 
   // Quotes the box would not take are attached to the person's next prompt.
   on('prompt.submit', async ($, e, next) => {
-    const origin = (e as { origin?: { kind?: string } }).origin
-    if (origin?.kind === 'plugin' || parked.size === 0) return next(e)
+    const origin = e.origin?.kind
+    if (e.isMeta || parked.size === 0 || (origin && !['composer', 'sdk', 'bridge'].includes(origin))) return next(e)
     let quotes: Quote[] = []
     try {
       const qr = await bridge($, `/api/quotes?mod=${BUILD}`)
-      quotes = (JSON.parse(qr.text) as { quotes: Quote[] }).quotes.filter((q) => parked.has(q.id))
+      quotes = (JSON.parse(qr.text) as { quotes: Quote[] }).quotes.filter((q) => parked.has(q.id) && !pendingAck.has(q.id))
     } catch {
       return next(e)
     }
     if (!quotes.length) return next(e)
     const ids = quotes.map((q) => q.id)
-    const ran = await next({ ...e, context: [...(e.context ?? []), ...quotes.map(formatQuote)] })
-    ids.forEach((id) => parked.delete(id))
-    void bridge($, `/api/quotes/ack`, { method: 'POST', headers: H, body: JSON.stringify({ ids }) })
+    // 'unanswered' fills may already have landed in the person's draft.
+    const extra = quotes.map(formatQuote).filter((text) => !e.text.includes(text.trimEnd()))
+    const ran = await next(extra.length ? { ...e, context: [...(e.context ?? []), ...extra] } : e)
+    if (ran.drop !== undefined) return ran
+    ids.forEach((id) => pendingAck.add(id))
+    void flushAcks($)
     void report($, { kind: 'attached', ids })
     await update($, delivered, (list) =>
       [...list, ...quotes.map((q) => ({ id: q.id, source: q.source, lines: q.lines ?? '', prompt: q.prompt, mode: 'attach' as const, at: Date.now() }))].slice(-8),
@@ -273,8 +307,7 @@ export const register: Register = (on) => {
       }
     }
     await $.ui.open({ id: PANE, title: 'Markdown 编辑器' })
-    // the tokened link stays in the pane; the transcript only gets the bare address
-    return { text: arg ? `已在编辑器里打开 ${arg}，点侧栏面板的「打开编辑器」` : `Markdown 编辑器：点侧栏面板的「打开编辑器」（${BASE}）` }
+    return { text: arg ? `已选中 ${arg}。点侧栏的「打开编辑器」继续。` : '点侧栏的「打开编辑器」选文件。' }
   })
 
   // /md-locate <原文>            in the file the editor shows
@@ -289,12 +322,29 @@ export const register: Register = (on) => {
   })
 
   on('tool.run', { tool: 'mcp__md-bridge__md_locate' }, async ($, e) => {
-    const input = ((e as { input?: Record<string, unknown> }).input ?? {}) as { path?: string; text?: string; lines?: string }
+    const raw = e as { path?: string; text?: string; lines?: string; input?: { path?: string; text?: string; lines?: string } }
+    const input = raw.input ?? raw
     const s = await read($, status)
     const path = input.path || s.currentAbs
     if (!path || (!input.text && !input.lines)) return { result: 'need path (or a file open in the editor) and text or lines' }
     const r = await locateIn($, { path, text: input.text ?? '', lines: input.lines })
     return { result: r.ok ? `shown in the editor: ${path}` : `locate failed: ${errText(r.text)}` }
+  })
+
+  on('ui.render', { component: 'ToolUse' }, async ($, e, next) => {
+    const { tool, input, isRunning, isErrored, isInterrupted } = e.props
+    if (e.surface !== 'desktop' || isRunning || isErrored || isInterrupted || (tool !== 'Write' && tool !== 'Edit')) return next(e)
+    const file = (input as { file_path?: unknown } | null)?.file_path
+    if (typeof file !== 'string' || !EDITABLE_FILE.test(file)) return next(e)
+    const s = await read($, status)
+    if (!s.up) return next(e)
+    const { Box, Text, Link } = $.ui.resolve(e)
+    return (
+      <Box flexDirection="column">
+        {await next(e)}
+        <Text><Link href={editorUrl(file)} label="在 Markdown 编辑器打开" /></Text>
+      </Box>
+    )
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {

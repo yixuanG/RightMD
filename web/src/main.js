@@ -1,16 +1,35 @@
 import { Crepe } from '@milkdown/crepe'
+import { setCodeMirrorTheme } from '@milkdown/crepe/feature/code-mirror'
 import { editorViewCtx, serializerCtx, schemaCtx, remarkCtx } from '@milkdown/kit/core'
 import { replaceAll, getMarkdown, $prose } from '@milkdown/kit/utils'
 import { Plugin, PluginKey } from '@milkdown/kit/prose/state'
 import { Decoration, DecorationSet } from '@milkdown/kit/prose/view'
 import './style.css'
-import { Preserver, splitFrontmatter, topNodes, quoteLines, lineDiff, normLine } from './preserve.js'
+import { Preserver, splitFrontmatter, quoteLines, lineDiff, normLine } from './preserve.js'
+import { renderMermaidPreview } from './mermaid.js'
 
 // ---------------------------------------------------------------- api
 // The session token rides in an HttpOnly cookie set by the /?t=<token> link the
 // md-bridge pane opens; same-origin fetch and EventSource send it on their own.
 const H = { 'content-type': 'application/json', 'x-md-bridge': '1' }
 let authLost = false
+let claimTried = false
+let claiming = null
+function claimPreviewCookie() {
+  if (claimTried) return Promise.resolve(false)
+  claiming ??= (async () => {
+    for (const wait of [0, 180]) {
+      if (wait) await new Promise((r) => setTimeout(r, wait))
+      const res = await fetch('/api/preview-claim').catch(() => null)
+      if (res?.ok) return true
+    }
+    claimTried = true
+    return false
+  })().finally(() => {
+    claiming = null
+  })
+  return claiming
+}
 function onUnauthorized() {
   if (authLost) return
   authLost = true
@@ -22,7 +41,8 @@ function onUnauthorized() {
   }
 }
 async function call(p, init) {
-  const r = await fetch(p, init)
+  let r = await fetch(p, init)
+  if (r.status === 401 && (await claimPreviewCookie())) r = await fetch(p, init)
   const j = await r.json().catch(() => ({}))
   if (r.status === 401) onUnauthorized()
   if (!r.ok) throw Object.assign(new Error(r.status === 401 ? '未授权：请从 md-bridge 面板重新打开编辑器' : j.error || r.statusText), { status: r.status, body: j })
@@ -45,9 +65,9 @@ const h = (tag, attrs = {}, ...kids) => {
   for (const k of kids.flat()) if (k != null && k !== false) el.append(k.nodeType ? k : document.createTextNode(k))
   return el
 }
-const esc = (s) => s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c])
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform)
 const MOD = isMac ? '⌘' : 'Ctrl'
+const scrollBehavior = () => matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
 
 function toast(msg, kind = '') {
   const t = h('div', { class: `toast ${kind}` }, msg)
@@ -67,6 +87,9 @@ const highlightPlugin = $prose(
         apply(tr, set) {
           const meta = tr.getMeta(hlKey)
           if (meta === null) return DecorationSet.empty
+          if (meta?.blocks) {
+            return DecorationSet.create(tr.doc, meta.blocks.map(([from, to]) => Decoration.node(from, to, { class: 'rea-flash-block' })))
+          }
           if (meta) {
             const { from, to, cls } = meta
             if (from >= to) return DecorationSet.empty
@@ -105,20 +128,21 @@ document.body.append(
     h(
       'header',
       { id: 'bar' },
-      h('button', { class: 'ghost icon', id: 'btn-files', title: `打开文件 (${MOD}P)`, onclick: () => openPicker() }, iconFiles()),
-      h('div', { id: 'crumb' }, h('span', { id: 'fname' }, 'Markdown'), h('span', { id: 'dirty', title: '未保存' })),
+      h('button', { class: 'ghost', id: 'btn-files', title: `打开文件 (${MOD}P)`, 'aria-haspopup': 'dialog', onclick: () => openPicker() },
+        iconFiles(), h('span', { id: 'fname' }, '打开文件'), h('span', { id: 'dirty', title: '未保存', hidden: true }),
+      ),
       h('div', { class: 'spacer' }),
-      h('span', { id: 'status' }),
-      h('button', { class: 'ghost', id: 'btn-quote', title: `引用选中内容到对话 (${MOD}L)`, onclick: () => openQuoteFromSelection() }, iconSpark(), h('span', {}, 'AI 编辑')),
-      h('button', { class: 'ghost icon', id: 'btn-outline', title: '大纲', onclick: () => toggleOutline() }, iconOutline()),
-      h('button', { class: 'ghost icon', id: 'btn-source', title: '查看源码', onclick: () => toggleSource() }, iconCode()),
+      h('span', { id: 'status', role: 'status' }),
+      h('button', { class: 'ghost', id: 'btn-quote', title: `AI 编辑 (${MOD}L)`, 'aria-label': 'AI 编辑', onpointerdown: (e) => e.preventDefault(), onclick: () => openQuoteFromSelection() }, iconSpark(), h('span', {}, 'AI 编辑')),
+      h('button', { class: 'ghost icon', id: 'btn-outline', title: '大纲', 'aria-pressed': 'false', 'aria-controls': 'outline', onclick: () => toggleOutline() }, iconOutline()),
+      h('button', { class: 'ghost icon', id: 'btn-source', title: '查看源码', 'aria-pressed': 'false', onclick: () => toggleSource() }, iconCode()),
     ),
-    h('nav', { id: 'tabs', hidden: true }),
+    h('nav', { id: 'tabs', 'aria-label': '打开的文件', hidden: true }),
     h('div', { id: 'banner', hidden: true }),
-    h('div', { id: 'body' }, h('nav', { id: 'outline', hidden: true }), h('main', { id: 'scroller' }, h('div', { id: 'editor' }), h('pre', { id: 'source', hidden: true }))),
+    h('div', { id: 'body' }, h('nav', { id: 'outline', 'aria-label': '文档大纲', hidden: true }), h('main', { id: 'scroller' }, h('div', { id: 'editor' }), h('pre', { id: 'source', hidden: true }))),
     h('div', { id: 'empty', hidden: true }),
   ),
-  h('div', { id: 'toasts' }),
+  h('div', { id: 'toasts', role: 'status' }),
 )
 
 function setStatus(text, kind = '') {
@@ -128,7 +152,7 @@ function setStatus(text, kind = '') {
 }
 function setDirty(d) {
   app.dirty = d
-  $('#dirty').classList.toggle('on', d)
+  $('#dirty').hidden = !d
   document.title = `${d ? '● ' : ''}${app.name || 'Markdown'}`
   document.querySelector('#tabs .tab.on')?.classList.toggle('dirty', d)
 }
@@ -144,6 +168,11 @@ async function mountEditor(body) {
     featureConfigs: {
       [Crepe.Feature.Placeholder]: { text: '输入 / 唤起命令，或直接开始写…', mode: 'doc' },
       [Crepe.Feature.ImageBlock]: { proxyDomURL: resolveAsset },
+      [Crepe.Feature.CodeMirror]: {
+        renderPreview: renderMermaidPreview,
+        previewLabel: '图表预览',
+        previewToggleText: (previewOnly) => (previewOnly ? '编辑源码' : '仅看图表'),
+      },
       [Crepe.Feature.Toolbar]: {
         buildToolbar: (builder) => {
           builder.addGroup('rea-ai', 'AI').addItem('rea-quote', {
@@ -164,6 +193,7 @@ async function mountEditor(body) {
     })
   })
   await crepe.create()
+  if (!matchMedia('(prefers-color-scheme: dark)').matches) crepe.editor.action(setCodeMirrorTheme([]))
   app.crepe = crepe
   return crepe
 }
@@ -198,70 +228,80 @@ function hasLocalEdits() {
   return currentOutput().text !== app.savedText
 }
 
-// `refresh`: reload the same file because the disk changed. Aborts into the
-// conflict banner if the user typed anything while the request was in flight.
-// A second call for a path that is already loading joins the first one, so the
-// 'open' and 'locate' events of one /md-locate don't load the file twice.
+// Serialize editor mounts. A second request for the same path joins the first,
+// and a newer request can skip a mount that has not started yet.
 let opening = null
 function openFile(path, opts = {}) {
-  if (opening && opening.path === path && !opts.refresh) return opening.promise
-  const promise = openFileNow(path, opts).finally(() => {
-    if (opening?.promise === promise) opening = null
-  })
-  opening = { path, promise }
-  return promise
+  if (opening?.path === path && !opts.refresh) {
+    if (opts.notify) opening.options.notify = true
+    return opening.promise
+  }
+  const previous = opening?.promise
+  const request = { path, options: { ...opts } }
+  request.promise = Promise.resolve(previous)
+    .then(() => opening === request && openFileNow(request))
+    .catch((e) => {
+      toast(`打不开：${e.message}`, 'err')
+      if (!app.path) void showEmpty()
+      return false
+    })
+    .finally(() => { if (opening === request) opening = null })
+  opening = request
+  return request.promise
 }
-async function openFileNow(path, { keepScroll = false, refresh = false } = {}) {
-  if (app.path && app.path !== path && hasLocalEdits()) {
-    await save({ quiet: true })
-    if (hasLocalEdits()) {
-      toast('当前文件还有没保存的修改（保存失败或有冲突），先处理再切换。', 'err')
-      return
-    }
-  }
-  const reqPath = app.path
-  let file
-  try {
-    file = await api.get(`/api/file?path=${encodeURIComponent(path)}`)
-  } catch (e) {
-    toast(`打不开：${e.message}`, 'err')
-    if (!app.path) showEmpty()
-    return
-  }
-  if (app.path !== reqPath) return // another open won the race
-  if (refresh && app.path === file.path && hasLocalEdits()) {
+async function openFileNow(request) {
+  const { path, options } = request
+  if (options.refresh && app.path !== path) return false
+  const file = await api.get(`/api/file?path=${encodeURIComponent(path)}`)
+  if (opening !== request) return false
+  const sameFile = app.path === file.path && app.crepe
+  if (options.refresh && sameFile && hasLocalEdits()) {
     app.pendingDisk = { content: file.content, hash: file.hash }
     clearTimeout(app.saveTimer)
-    showConflict('文件在磁盘上被改动了（可能是对话里的 Claude 改的），而你这边还有没保存的修改。')
-    return
+    showConflict('文件在磁盘上被改动了，而你还有没保存的修改。')
+    return false
+  }
+  if (app.path && !sameFile && (app.saving || hasLocalEdits())) {
+    await save({ quiet: true })
+    if (opening !== request) return false
+    if (hasLocalEdits()) {
+      toast('先处理当前文件的保存问题，再切换文件。', 'err')
+      return false
+    }
   }
   const scrollTop = $('#scroller').scrollTop
+  if (!options.refresh) closeQuote()
+  clearTimeout(dirtyTimer)
+  clearTimeout(app.saveTimer)
   hideEmpty()
   app.loading = true
-  const { body } = splitFrontmatter(file.content)
-  const sameFile = app.path === file.path && app.crepe
-  if (sameFile) {
-    app.crepe.editor.action(replaceAll(body))
-  } else {
-    await mountEditor(body)
+  try {
+    const { body } = splitFrontmatter(file.content)
+    if (sameFile) app.crepe.editor.action(replaceAll(body))
+    else await mountEditor(body)
+    app.preserver = app.preserver && sameFile ? app.preserver : makePreserver()
+    app.preserver.rebase(file.content, ctxGet(editorViewCtx).state.doc)
+    Object.assign(app, { path: file.path, rel: file.rel, name: file.name, baseHash: file.hash, savedText: file.content, pendingDisk: null })
+  } finally {
+    app.loading = false
   }
-  app.preserver = app.preserver && sameFile ? app.preserver : makePreserver()
-  app.preserver.rebase(file.content, ctxGet(editorViewCtx).state.doc)
-  Object.assign(app, { path: file.path, rel: file.rel, name: file.name, baseHash: file.hash, savedText: file.content, pendingDisk: null })
-  app.loading = false
   setDirty(false)
   hideBanner()
-  $('#fname').textContent = file.rel
-  $('#fname').title = file.path
+  $('#fname').textContent = file.name
+  $('#btn-files').title = `${file.rel} · 打开文件 (${MOD}P)`
   setStatus(app.preserver.isMapped ? '' : '格式保留：整篇', app.preserver.isMapped ? '' : 'warn')
   const u = new URL(location.href)
   u.searchParams.set('file', file.path)
   history.replaceState(null, '', u)
   connectEvents()
-  if (keepScroll) $('#scroller').scrollTop = scrollTop
+  $('#scroller').scrollTop = options.keepScroll ? scrollTop : 0
   if (!$('#source').hidden) renderSource()
   renderOutline()
   addTab(file)
+  if (options.notify && opening === request) {
+    await api.send('POST', '/api/current', { path: file.path }).catch(() => {})
+  }
+  return true
 }
 
 // ---------------------------------------------------------------- tabs
@@ -286,45 +326,31 @@ function addTab(file) {
   storeTabs()
   renderTabs()
 }
-async function switchTab(path) {
-  if (path === app.path) return
-  await api.send('POST', '/api/current', { path }).catch(() => {})
-  await openFile(path)
+function switchTab(path) {
+  return path === app.path ? Promise.resolve(true) : openFile(path, { notify: true })
 }
 async function closeTab(path) {
   const i = app.tabs.findIndex((x) => x.path === path)
-  if (i < 0) return
-  if (path === app.path && hasLocalEdits()) {
-    await save({ quiet: true })
-    if (hasLocalEdits()) return toast('这个文件还有没保存的修改（保存失败或有冲突），先处理再关。', 'err')
+  if (i < 0 || app.tabs.length < 2) return
+  if (path === app.path) {
+    const next = app.tabs[i + 1] ?? app.tabs[i - 1]
+    if (!(await switchTab(next.path)) || app.path === path) return
   }
-  app.tabs.splice(i, 1)
+  app.tabs = app.tabs.filter((t) => t.path !== path)
   storeTabs()
-  if (path !== app.path) return renderTabs()
-  const next = app.tabs[i] || app.tabs[i - 1]
-  if (next) return switchTab(next.path)
-  if (app.crepe) await app.crepe.destroy()
-  app.crepe = app.preserver = null
-  Object.assign(app, { path: null, rel: null, name: null, baseHash: null, savedText: '' })
-  $('#fname').textContent = 'Markdown'
-  setDirty(false)
   renderTabs()
-  showEmpty()
+  ;($('#tabs .tab.on .tab-name') ?? $('#btn-files')).focus()
 }
 function renderTabs() {
   const nav = $('#tabs')
-  // one file needs no tab strip: the header already names it
   nav.hidden = app.tabs.length < 2
   if (nav.hidden) return
   nav.replaceChildren(
     ...app.tabs.map((t) => {
       const on = t.path === app.path
-      const close = h('span', { class: 'tab-x', title: '关闭', onclick: (e) => (e.stopPropagation(), closeTab(t.path)) }, '×')
-      return h(
-        'div',
-        { class: `tab${on ? ' on' : ''}${on && app.dirty ? ' dirty' : ''}`, title: t.rel, onclick: () => switchTab(t.path), onauxclick: (e) => e.button === 1 && closeTab(t.path) },
-        h('span', { class: 'tab-name' }, t.name),
-        close,
+      return h('div', { class: `tab${on ? ' on' : ''}${on && app.dirty ? ' dirty' : ''}` },
+        h('button', { class: 'tab-name', title: t.rel, 'aria-current': on ? 'true' : null, onclick: () => switchTab(t.path), onauxclick: (e) => e.button === 1 && closeTab(t.path) }, t.name),
+        h('button', { class: 'tab-x', title: '关闭', 'aria-label': `关闭 ${t.name}`, onclick: () => closeTab(t.path) }, iconClose()),
       )
     }),
   )
@@ -336,7 +362,7 @@ let dirtyTimer = null
 function scheduleDirtyCheck() {
   clearTimeout(dirtyTimer)
   dirtyTimer = setTimeout(() => {
-    if (!app.preserver) return
+    if (!app.preserver || app.loading) return
     const out = currentOutput()
     const d = out.text !== app.savedText
     setDirty(d)
@@ -369,7 +395,7 @@ async function save(opts = {}) {
 }
 
 async function doSave({ quiet = false, force = false } = {}) {
-  if (!app.path || !app.preserver) return
+  if (!app.path || !app.preserver || app.loading) return
   clearTimeout(app.saveTimer)
   const out = currentOutput()
   if (out.text === app.savedText && !force) {
@@ -428,7 +454,8 @@ function connectEvents() {
 
 async function onEvent(ev) {
   if (ev.type === 'file-changed' && ev.path === app.path) {
-    if (ev.hash === app.baseHash) return
+    if (opening && opening.path !== ev.path) await opening.promise
+    if (ev.path !== app.path || ev.hash === app.baseHash) return
     if (!hasLocalEdits() && !app.saving) {
       await openFile(app.path, { keepScroll: true, refresh: true })
       if (app.baseHash === ev.hash) {
@@ -447,13 +474,14 @@ async function onEvent(ev) {
   } else if (ev.type === 'open' && ev.path !== app.path) {
     openFile(ev.path)
   } else if (ev.type === 'locate') {
-    // jump back from the chat: open the file first if another one is showing
-    if (ev.path !== app.path) await openFile(ev.path)
-    if (ev.path !== app.path) return
-    requestAnimationFrame(() => locate(ev.text, ev.lines))
+    if (ev.path !== app.path || opening) await openFile(ev.path)
+    if (ev.path !== app.path || app.loading) return
+    requestAnimationFrame(() => {
+      if (ev.path === app.path && !app.loading) locate(ev.text, ev.lines)
+    })
   } else if (ev.type === 'quote-delivered') {
-    setStatus('已放进对话输入框', 'ok')
-    setTimeout(() => $('#status').textContent === '已放进对话输入框' && setStatus(''), 2000)
+    setStatus('引用已投递', 'ok')
+    setTimeout(() => $('#status').textContent === '引用已投递' && setStatus(''), 2000)
   }
 }
 
@@ -505,22 +533,38 @@ function showDiff() {
   modal('差异（− 磁盘版本　+ 我的版本）', pre)
 }
 function modal(title, body) {
-  const close = () => wrap.remove()
-  const wrap = h('div', { class: 'modal-wrap', onclick: (e) => e.target === wrap && close() }, h('div', { class: 'modal' }, h('div', { class: 'modal-head' }, h('b', {}, title), h('button', { class: 'ghost', onclick: close }, '关闭')), body))
+  const trigger = document.activeElement
+  const close = () => {
+    wrap.close()
+    wrap.remove()
+    trigger?.focus()
+  }
+  const wrap = h('dialog', {
+    class: 'modal-wrap', 'aria-label': title,
+    onclick: (e) => e.target === wrap && close(),
+    oncancel: (e) => { e.preventDefault(); close() },
+  }, h('div', { class: 'modal' },
+    h('div', { class: 'modal-head' }, h('b', {}, title), h('button', { class: 'ghost icon', 'aria-label': '关闭', onclick: close }, iconClose())),
+    body,
+  ))
   document.body.append(wrap)
-  const onKey = (e) => e.key === 'Escape' && (close(), removeEventListener('keydown', onKey, true))
-  addEventListener('keydown', onKey, true)
+  wrap.showModal()
   return close
 }
 
 // ---------------------------------------------------------------- outline
-function toggleOutline() {
-  const o = $('#outline')
-  o.hidden = !o.hidden
-  $('#btn-outline').classList.toggle('on', !o.hidden)
-  localStorage.setItem('rea-outline', o.hidden ? '0' : '1')
-  if (!o.hidden) renderOutline()
+const narrowPane = matchMedia('(max-width: 700px)')
+function toggleOutline(show = $('#outline').hidden) {
+  $('#outline').hidden = !show
+  $('#btn-outline').classList.toggle('on', show)
+  $('#btn-outline').setAttribute('aria-pressed', String(show))
+  if (!narrowPane.matches) localStorage.setItem('rea-outline', show ? '1' : '0')
+  if (show) renderOutline()
 }
+function syncOutlinePreference() {
+  toggleOutline(!narrowPane.matches && localStorage.getItem('rea-outline') === '1')
+}
+narrowPane.addEventListener('change', syncOutlinePreference)
 function renderOutline() {
   const o = $('#outline')
   if (o.hidden || !app.crepe) return
@@ -535,14 +579,18 @@ function renderOutline() {
     ...(items.length
       ? items.map((it) =>
           h(
-            'div',
+            'button',
             {
               class: 'ol-item',
-              style: `padding-left: ${10 + (it.level - min) * 14}px`,
+              style: `padding-left: ${10 + (it.level - min) * 12}px`,
               title: it.text,
               onclick: () => {
-                const dom = view.nodeDOM(it.pos)
-                dom?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+                if (!$('#source').hidden) toggleSource()
+                view.nodeDOM(it.pos)?.scrollIntoView?.({ behavior: scrollBehavior(), block: 'start' })
+                if (narrowPane.matches) {
+                  toggleOutline(false)
+                  $('#btn-outline').focus()
+                }
               },
             },
             it.text,
@@ -558,7 +606,11 @@ function toggleSource() {
   src.hidden = !src.hidden
   $('#editor').hidden = !src.hidden
   $('#btn-source').classList.toggle('on', !src.hidden)
-  if (!src.hidden) renderSource()
+  $('#btn-source').setAttribute('aria-pressed', String(!src.hidden))
+  if (!src.hidden) {
+    closeQuote()
+    renderSource()
+  }
 }
 function renderSource(text) {
   $('#source').textContent = text ?? (app.preserver ? currentOutput().text : '')
@@ -566,7 +618,7 @@ function renderSource(text) {
 
 // ---------------------------------------------------------------- selection quote (AI 编辑)
 function selectionInfo() {
-  if (!app.crepe) return null
+  if (!app.crepe || app.loading || $('#editor').hidden) return null
   const view = ctxGet(editorViewCtx)
   const { from, to, $from, $to, empty } = view.state.selection
   if (empty) return null
@@ -592,81 +644,126 @@ function selectionInfo() {
 
 let quoteUi = null
 function openQuoteFromSelection() {
+  if (quoteUi) return quoteUi.input.focus()
   const info = selectionInfo()
-  if (!info) {
-    toast('先选中一段文字')
-    return
-  }
-  closeQuote()
-  const { view, from, to } = info
+  if (!info) return toast('先选中一段文字')
+
+  const { view, from, to, text, lines, heading } = info
+  const source = app.path
+  const selectedDoc = view.state.doc
+  const lifecycle = new AbortController()
+  const { signal } = lifecycle
+  clearTimeout(locateTimer)
   view.dispatch(view.state.tr.setMeta(hlKey, { from, to, cls: 'rea-hl' }))
-  const end = view.coordsAtPos(to)
-  const start = view.coordsAtPos(from)
-  const ta = h('textarea', { rows: 1, placeholder: '告诉 Claude 要怎么改这段…', spellcheck: 'false' })
-  const preview = h('div', { class: 'qp-quote', title: info.text }, h('span', { class: 'qp-tag' }, `@${app.name}${info.lines ? `:${info.lines}` : ''}`), h('span', { class: 'qp-text' }, info.text.replace(/\s+/g, ' ').slice(0, 120)))
-  const sendBtn = h('button', { class: 'qp-send', title: `直接发送 (${MOD}↵)`, onclick: () => submit('send') }, iconSend())
-  const insertBtn = h('button', { class: 'qp-insert', title: '放进对话输入框 (↵)', onclick: () => submit('insert') }, '放进输入框')
-  const box = h(
-    'div',
-    { class: 'qp', onmousedown: (e) => e.stopPropagation() },
-    preview,
-    h('div', { class: 'qp-row' }, ta, h('div', { class: 'qp-actions' }, insertBtn, sendBtn)),
-    h('div', { class: 'qp-hint' }, `↵ 放进输入框 · ${MOD}↵ 直接发送 · ⇧↵ 换行 · Esc 取消`),
+  const input = h('textarea', { rows: 2, 'aria-label': '给 Claude 的修改要求', placeholder: '这段要怎么改？' })
+  const error = h('div', { class: 'qp-error', role: 'status', hidden: true })
+  const addBtn = h('button', { class: 'primary', title: '加入对话 (↵)', onclick: () => submit('insert') }, '加入对话')
+  const sendBtn = h('button', { class: 'ghost', title: `直接发送 (${MOD}↵)`, onclick: () => submit('send') }, iconSend(), '直接发送')
+  const box = h('div', { class: 'qp', role: 'dialog', 'aria-label': 'AI 编辑' },
+    h('div', { class: 'qp-head' },
+      h('strong', {}, 'AI 编辑'),
+      h('button', { class: 'ghost icon', title: '关闭 (Esc)', 'aria-label': '关闭 AI 编辑', onclick: () => closeQuote(true) }, iconClose()),
+    ),
+    h('blockquote', { class: 'qp-quote' },
+      h('div', { class: 'qp-location', title: app.rel }, `${app.name}${lines ? `:${lines}` : ''}`),
+      h('div', { class: 'qp-text' }, text.replace(/\s+/g, ' ').slice(0, 240)),
+    ),
+    input, error,
+    h('div', { class: 'qp-footer' },
+      h('span', { class: 'qp-hint' }, '⇧↵ 换行'),
+      h('div', { class: 'qp-actions' }, sendBtn, addBtn),
+    ),
   )
+  quoteUi = { box, input, lifecycle, view }
   document.body.append(box)
-  const W = Math.min(440, innerWidth - 24)
-  box.style.width = `${W}px`
-  let left = Math.min(Math.max(12, start.left), innerWidth - W - 12)
-  let top = end.bottom + 10
-  if (top + 150 > innerHeight) top = Math.max(12, start.top - 160)
-  box.style.left = `${left}px`
-  box.style.top = `${top}px`
-  const grow = () => {
-    ta.style.height = 'auto'
-    ta.style.height = `${Math.min(160, ta.scrollHeight)}px`
+
+  function place() {
+    if (view.isDestroyed) return closeQuote()
+    const range = hlKey.getState(view.state).find()[0]
+    const viewportBottom = visualViewport ? visualViewport.offsetTop + visualViewport.height : innerHeight
+    const minTop = Math.max(visualViewport?.offsetTop ?? 0, $('#bar').getBoundingClientRect().bottom) + 8
+    box.style.maxHeight = `${Math.max(0, viewportBottom - minTop - 8)}px`
+    const start = view.coordsAtPos(range?.from ?? view.state.selection.from)
+    const end = view.coordsAtPos(range?.to ?? view.state.selection.to, -1)
+    const left = Math.max(12, Math.min(start.left, innerWidth - box.offsetWidth - 12))
+    const bottom = viewportBottom - box.offsetHeight - 8
+    const top = end.bottom + 8 <= bottom ? end.bottom + 8 : start.top - box.offsetHeight - 8
+    box.style.left = `${left}px`
+    box.style.top = `${Math.max(minTop, Math.min(top, bottom))}px`
   }
-  ta.addEventListener('input', grow)
-  ta.addEventListener('keydown', (e) => {
-    if (e.isComposing) return
-    if (e.key === 'Escape') return e.preventDefault(), closeQuote(true)
-    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) return e.preventDefault(), submit('send')
-    if (e.key === 'Enter' && !e.shiftKey) return e.preventDefault(), submit('insert')
+  input.addEventListener('input', () => {
+    input.style.height = 'auto'
+    input.style.height = `${Math.min(132, input.scrollHeight)}px`
+    error.hidden = true
+    place()
   })
+  box.addEventListener('keydown', (e) => {
+    if (e.isComposing) return
+    if (e.key === 'Escape') { e.preventDefault(); closeQuote(true) }
+    if (e.target !== input || e.key !== 'Enter' || e.shiftKey) return
+    e.preventDefault()
+    void submit(e.metaKey || e.ctrlKey ? 'send' : 'insert')
+  })
+  addEventListener('pointerdown', (e) => { if (!box.contains(e.target)) closeQuote() }, { capture: true, signal })
+  $('#scroller').addEventListener('scroll', place, { passive: true, signal })
+  addEventListener('resize', place, { signal })
+  visualViewport?.addEventListener('resize', place, { signal })
+  place()
+  input.focus({ preventScroll: true })
+
+  function showError(message) {
+    error.textContent = message
+    error.hidden = false
+    if (box.isConnected) place()
+  }
   async function submit(mode) {
-    const prompt = ta.value.trim()
+    if (addBtn.disabled) return
+    const prompt = input.value.trim()
     if (mode === 'send' && !prompt) {
-      ta.focus()
-      ta.classList.add('shake')
-      setTimeout(() => ta.classList.remove('shake'), 400)
+      showError('写一句修改要求，或只把选区加入对话。')
+      input.focus()
       return
     }
+    addBtn.disabled = sendBtn.disabled = true
+    box.setAttribute('aria-busy', 'true')
+    error.hidden = true
     try {
-      if (app.dirty) await save({ quiet: true })
-      await api.send('POST', '/api/quote', { source: app.path, text: info.text, prompt, lines: info.lines, heading: info.heading, mode })
-      toast(mode === 'send' ? '已发给 Claude' : '已放进对话输入框', 'ok')
-      closeQuote(true)
+      if (app.path === source && hasLocalEdits()) await save({ quiet: true })
+      if (signal.aborted) return
+      if (!view.state.doc.eq(selectedDoc)) return showError('原文已更新。请重新选择要引用的段落。')
+      if (app.pendingDisk || hasLocalEdits()) {
+        showError('先解决当前文件的保存问题，再提交引用。')
+        return
+      }
+      await api.send('POST', '/api/quote', { source, text, prompt, lines, heading, mode })
+      toast('引用已加入对话队列', 'ok')
+      if (quoteUi?.box === box) closeQuote(true)
     } catch (e) {
-      toast(`发送失败：${e.message}`, 'err')
+      showError(`提交失败。${e.message}`)
+    } finally {
+      addBtn.disabled = sendBtn.disabled = false
+      box.removeAttribute('aria-busy')
     }
   }
-  const onDown = (e) => !box.contains(e.target) && closeQuote()
-  setTimeout(() => addEventListener('mousedown', onDown, true))
-  quoteUi = { box, onDown, view }
-  ta.focus()
 }
 function closeQuote(refocus = false) {
   if (!quoteUi) return
-  const { box, onDown, view } = quoteUi
+  const { box, lifecycle, view } = quoteUi
   quoteUi = null
-  removeEventListener('mousedown', onDown, true)
+  lifecycle.abort()
   box.remove()
-  view.dispatch(view.state.tr.setMeta(hlKey, null))
-  if (refocus) view.focus()
+  if (!view.isDestroyed) {
+    view.dispatch(view.state.tr.setMeta(hlKey, null))
+    if (refocus) view.focus()
+  }
 }
 
 // ---------------------------------------------------------------- locate (jump back from chat)
+let locateTimer
 function locate(text, lines) {
-  if (!app.crepe) return
+  if (!app.crepe || app.loading) return
+  if (!$('#source').hidden) toggleSource()
+  closeQuote()
   const view = ctxGet(editorViewCtx)
   const doc = view.state.doc
   const want = (text || '').split('\n').map(normLine).filter(Boolean)
@@ -690,23 +787,36 @@ function locate(text, lines) {
       return false
     })
   }
-  if (!hit && lines) {
-    // fall back to the block that holds the first line
+  if (hit && hit.to <= hit.from) hit = null
+  let meta = hit && { ...hit, cls: 'rea-flash' }
+  let target
+  if (hit) {
+    const node = view.domAtPos(hit.from).node
+    target = node.nodeType === 1 ? node : node.parentElement
+  } else if (lines) {
+    const [first, last = first] = String(lines).split('-').map(Number)
     const out = currentOutput()
-    const l = Number(String(lines).split('-')[0])
-    const off = out.text.split('\n').slice(0, l - 1).join('\n').length + 1
-    const i = out.blocks.findIndex(([s, e]) => off >= s && off <= e + 1)
-    if (i >= 0) {
-      let pos = 0
-      for (let k = 0; k < i; k++) pos += doc.child(k).nodeSize
-      hit = { from: pos + 1, to: pos + doc.child(i).nodeSize - 1 }
+    const rows = out.text.split('\n')
+    if (first < 1 || last < first || first > rows.length) return toast('文件里没有这个行号')
+    const start = first === 1 ? 0 : rows.slice(0, first - 1).join('\n').length + 1
+    const end = rows.slice(0, last).join('\n').length
+    const blocks = []
+    doc.forEach((node, pos, index) => {
+      const range = out.blocks[index]
+      if (range && range[0] <= end && range[1] > start) blocks.push([pos, pos + node.nodeSize])
+    })
+    if (blocks.length) {
+      meta = { blocks }
+      target = view.nodeDOM(blocks[0][0])
     }
   }
-  if (!hit) return toast('原文已改动，没找到这段')
-  view.dispatch(view.state.tr.setMeta(hlKey, { ...hit, cls: 'rea-flash' }))
-  const dom = view.domAtPos(hit.from).node
-  ;(dom.nodeType === 1 ? dom : dom.parentElement)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-  setTimeout(() => view.dispatch(view.state.tr.setMeta(hlKey, null)), 1800)
+  if (!meta) return toast(lines && !text ? '这一行没有可定位的正文' : '找不到这段原文，试试用文件行号定位')
+  clearTimeout(locateTimer)
+  view.dispatch(view.state.tr.setMeta(hlKey, meta))
+  target?.scrollIntoView?.({ behavior: scrollBehavior(), block: 'center' })
+  locateTimer = setTimeout(() => {
+    if (!view.isDestroyed) view.dispatch(view.state.tr.setMeta(hlKey, null))
+  }, 1800)
 }
 
 // ---------------------------------------------------------------- picker (⌘P) + empty state
@@ -733,58 +843,108 @@ function fuzzy(q, s) {
   }
   return score - s.length * 0.01
 }
+function fileRow(file, action, selected = false) {
+  const directory = file.rel.slice(0, file.rel.lastIndexOf('/') + 1)
+  return h('button', { class: `pick-item${selected ? ' sel' : ''}`, title: file.rel, onclick: action },
+    h('span', { class: 'pick-name' }, file.name),
+    directory && h('span', { class: 'pick-rel' }, directory),
+  )
+}
 async function openPicker() {
-  const { root, items } = await loadFileList().catch(() => ({ root: '', items: [] }))
-  const input = h('input', { placeholder: '搜索 Markdown 文件，或输入路径新建…', spellcheck: 'false' })
-  const list = h('div', { class: 'pick-list' })
+  if ($('#file-search')) return $('#file-search').focus()
+  closeQuote()
+  const input = h('input', { id: 'file-search', placeholder: '搜索文件，或输入新文件的路径', 'aria-label': '搜索文件', spellcheck: 'false', autofocus: true })
+  const list = h('div', { class: 'pick-list' }, h('div', { class: 'pick-none', role: 'status' }, '正在读取项目文件…'))
+  const error = h('div', { class: 'pick-error', role: 'status', hidden: true })
+  const close = modal('打开文件', h('div', { class: 'picker' }, input, error, list))
+  let items
   let sel = 0
-  let shown = []
-  const render = () => {
+  let busy = false
+
+  async function choose(path, create = false) {
+    if (busy) return
+    busy = true
+    error.hidden = true
+    try {
+      if (create) {
+        if (hasLocalEdits()) await save({ quiet: true })
+        if (hasLocalEdits()) return close()
+        const file = await api.send('POST', '/api/current', { path, create: true })
+        path = file.path
+      }
+      if (await switchTab(path) || app.pendingDisk) close()
+      else {
+        error.textContent = '无法打开文件。请检查当前文件的保存状态或所选路径。'
+        error.hidden = false
+      }
+    } catch (e) {
+      error.textContent = `新建失败。${e.message}`
+      error.hidden = false
+    } finally {
+      busy = false
+    }
+  }
+  function render() {
+    if (!items) return
     const q = input.value.trim()
-    shown = q ? items.map((it) => [fuzzy(q, it.rel), it]).filter(([s]) => s >= 0).sort((a, b) => b[0] - a[0]).map(([, it]) => it) : items
-    shown = shown.slice(0, 60)
-    const createable = q && /\.(md|markdown|mdx|txt)$/i.test(q) && !items.some((it) => it.rel === q)
+    const matches = q
+      ? items.map((it) => [fuzzy(q, it.rel), it]).filter(([score]) => score >= 0).sort((a, b) => b[0] - a[0]).map(([, it]) => it)
+      : items
+    const shown = matches.slice(0, 60)
+    const creatable = /\.(md|markdown|mdx|txt)$/i.test(q) && !items.some((it) => it.rel === q || it.path === q)
     list.replaceChildren(
-      ...shown.map((it, i) => h('div', { class: `pick-item${i === sel ? ' sel' : ''}`, onclick: () => choose(it.path) }, h('span', { class: 'pick-name' }, it.name), h('span', { class: 'pick-rel' }, it.rel), it.recent ? h('span', { class: 'pick-badge' }, '最近') : null)),
-      createable ? h('div', { class: `pick-item create${sel === shown.length ? ' sel' : ''}`, onclick: () => create(q) }, `新建 ${q}`) : null,
-      !shown.length && !createable ? h('div', { class: 'pick-none' }, '没有匹配的文件') : null,
+      ...shown.map((it, i) => fileRow(it, () => choose(it.path), i === sel)),
+      creatable ? h('button', { class: `pick-item create${sel === shown.length ? ' sel' : ''}`, onclick: () => choose(q, true) }, `新建 ${q}`) : null,
+      !shown.length && !creatable ? h('div', { class: 'pick-none', role: 'status' }, q ? '没有匹配的文件' : '输入文件名，例如 notes.md，即可新建。') : null,
     )
     list.querySelector('.sel')?.scrollIntoView({ block: 'nearest' })
   }
-  const close = modal(`打开 · ${root}`, h('div', { class: 'picker' }, input, list))
-  const choose = async (p) => {
-    close()
-    await api.send('POST', '/api/current', { path: p }).catch(() => {})
-    openFile(p)
-  }
-  const create = async (rel) => {
-    close()
-    const r = await api.send('POST', '/api/current', { path: rel, create: true }).catch((e) => toast(e.message, 'err'))
-    if (r) openFile(r.path)
-  }
-  input.addEventListener('input', () => ((sel = 0), render()))
+  input.addEventListener('input', () => { sel = 0; render() })
   input.addEventListener('keydown', (e) => {
-    const max = list.querySelectorAll('.pick-item').length - 1
-    if (e.key === 'ArrowDown') e.preventDefault(), (sel = Math.min(max, sel + 1)), render()
-    else if (e.key === 'ArrowUp') e.preventDefault(), (sel = Math.max(0, sel - 1)), render()
-    else if (e.key === 'Enter') {
+    if (e.isComposing) return
+    const options = list.querySelectorAll('.pick-item')
+    if (!options.length) return
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
-      const it = list.querySelectorAll('.pick-item')[sel]
-      it?.click()
+      const step = e.key === 'ArrowDown' ? 1 : -1
+      sel = Math.max(0, Math.min(sel + step, options.length - 1))
+      render()
+    } else if (e.key === 'Enter') {
+      e.preventDefault()
+      options[sel]?.click()
     }
   })
-  render()
-  input.focus()
+  try {
+    const files = await loadFileList()
+    items = files.items
+    if (input.isConnected) render()
+  } catch (e) {
+    list.replaceChildren(h('div', { class: 'pick-none', role: 'status' }, `无法读取文件。${e.message}`))
+  }
 }
 async function showEmpty() {
   $('#body').hidden = true
-  const e = $('#empty')
-  e.hidden = false
-  const { root, items } = await loadFileList().catch(() => ({ root: '', items: [] }))
-  e.replaceChildren(
-    h('div', { class: 'empty-card' }, h('div', { class: 'empty-title' }, '打开一个 Markdown 文件'), h('div', { class: 'empty-sub' }, `在对话里输入 /md 文件路径，或按 ${MOD}P 搜索 · ${root}`), h('button', { class: 'primary', onclick: () => openPicker() }, `搜索文件  ${MOD}P`), h('div', { class: 'empty-list' }, ...items.slice(0, 12).map((it) => h('div', { class: 'pick-item', onclick: async () => (await api.send('POST', '/api/current', { path: it.path }).catch(() => {}), openFile(it.path)) }, h('span', { class: 'pick-name' }, it.name), h('span', { class: 'pick-rel' }, it.rel))))),
-  )
+  const empty = $('#empty')
+  const itemsList = h('div', { class: 'empty-list' })
+  empty.hidden = false
+  empty.replaceChildren(h('div', { class: 'empty-card' },
+    h('h1', { class: 'empty-title' }, 'Markdown 编辑器'),
+    h('button', { class: 'primary empty-open', onclick: () => openPicker() }, iconFiles(), '打开文件', h('kbd', {}, `${MOD}P`)),
+    itemsList,
+  ))
   connectEvents()
+  const { root, items } = await loadFileList().catch(() => ({ root: '', items: [] }))
+  if (empty.hidden || !itemsList.isConnected) return
+  const recent = items.filter((item) => item.recent)
+  const candidates = recent.length ? recent : items
+  if (candidates.length) {
+    itemsList.replaceChildren(
+      h('h2', { title: root }, recent.length ? '最近文件' : '项目文件'),
+      ...candidates.slice(0, 8).map((it) => fileRow(it, () => switchTab(it.path))),
+    )
+  } else if (!authLost) {
+    itemsList.textContent = '在文件选择器里输入路径即可新建。'
+  }
 }
 function hideEmpty() {
   $('#empty').hidden = true
@@ -801,6 +961,7 @@ function resolveAsset(url) {
 addEventListener(
   'keydown',
   (e) => {
+    if (e.isComposing) return
     const mod = isMac ? e.metaKey : e.ctrlKey
     if (!mod) return
     const k = e.key.toLowerCase()
@@ -839,17 +1000,16 @@ function iconCode() {
 function iconSend() {
   return svg('<path fill="currentColor" d="M3.4 20.4l17.4-7.5a1 1 0 0 0 0-1.8L3.4 3.6a.9.9 0 0 0-1.3 1L4 11l9 1-9 1-1.9 6.4a.9.9 0 0 0 1.3 1z"/>')
 }
+function iconClose() {
+  return svg('<path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="m7 7 10 10M17 7 7 17"/>')
+}
 
 // ---------------------------------------------------------------- boot
 ;(async () => {
-  if (localStorage.getItem('rea-outline') === '1') {
-    $('#outline').hidden = false
-    $('#btn-outline').classList.add('on')
-  }
+  syncOutlinePreference()
   const want = params.get('file')
-  let current = want
-  if (!current) current = (await api.get('/api/state').catch(() => ({}))).current
-  if (current) await openFile(current)
+  const current = want || (await api.get('/api/state').catch(() => ({}))).current
+  if (current) await openFile(current, { notify: !!want })
   else await showEmpty()
 })()
 

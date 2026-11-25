@@ -299,3 +299,58 @@ test('locate in another file makes it current and accepts a line range alone', a
   const st = await j('/api/state')
   assert.equal(st.body.current, path.join(dir, 'other.md'))
 })
+
+test('preview-arm grants a single-use cookie to a same-origin claim and refuses cross-site requests', async () => {
+  const raw = (pathname, headers = {}) => new Promise((resolve, reject) => {
+    const req = http.get({ host: '127.0.0.1', port: PORT, path: pathname, headers }, (res) => {
+      res.resume()
+      resolve({ status: res.statusCode, cookie: res.headers['set-cookie']?.[0] || '' })
+    })
+    req.on('error', reject)
+  })
+  assert.equal((await raw('/api/preview-claim', { 'sec-fetch-site': 'same-origin' })).status, 401)
+  assert.equal((await post('/api/preview-arm', {})).status, 200)
+  assert.equal((await raw('/api/preview-claim', { 'sec-fetch-site': 'cross-site' })).status, 401)
+  const claimed = await raw('/api/preview-claim', { 'sec-fetch-site': 'same-origin' })
+  assert.equal(claimed.status, 204)
+  assert.match(claimed.cookie, /HttpOnly/)
+  assert.match(claimed.cookie, /SameSite=Strict/)
+  assert.equal((await raw('/api/preview-claim', { 'sec-fetch-site': 'same-origin' })).status, 401)
+  const st = await fetch(B + '/api/state', { headers: { cookie: claimed.cookie.split(';')[0] } })
+  assert.equal(st.status, 200)
+})
+
+test('keep-alive relay on an assigned preview port gates access and forwards quotes to the primary bridge', async () => {
+  const relayPort = PORT + 1
+  const relay = spawn(process.execPath, [path.join(HERE, 'index.mjs'), '--keep-alive'], {
+    env: { ...process.env, PORT: String(relayPort), MD_BRIDGE_PORT: String(PORT), MD_BRIDGE_ROOT: dir, HOME: dir },
+  })
+  try {
+    await new Promise((res, rej) => {
+      relay.stdout.on('data', (d) => String(d).includes('MD_BRIDGE_RELAY') && res())
+      relay.on('exit', rej)
+    })
+    assert.equal((await fetch(`http://127.0.0.1:${relayPort}/api/state`)).status, 401)
+    const claim = await new Promise((resolve, reject) => {
+      const req = http.get({ host: '127.0.0.1', port: relayPort, path: '/api/preview-claim', headers: { 'sec-fetch-site': 'same-origin' } }, (res) => {
+        res.resume()
+        resolve({ status: res.statusCode, cookie: res.headers['set-cookie']?.[0] || '' })
+      })
+      req.on('error', reject)
+    })
+    assert.equal(claim.status, 204)
+    const cookie = claim.cookie.split(';')[0]
+    const q = await fetch(`http://127.0.0.1:${relayPort}/api/quote`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-md-bridge': '1', cookie },
+      body: JSON.stringify({ source: 'a.md', text: 'relayed quote', prompt: 'via preview' }),
+    })
+    assert.equal(q.status, 200)
+    const qBody = await q.json()
+    const list = await j('/api/quotes')
+    assert.equal(list.body.quotes.some((x) => x.id === qBody.id && x.prompt === 'via preview'), true)
+    await post('/api/quotes/ack', { ids: [qBody.id] })
+  } finally {
+    relay.kill()
+  }
+})
