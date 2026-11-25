@@ -245,3 +245,10 @@ test('concurrent PUTs on one path are serialized: one wins, the other gets 409, 
   const leftovers = (await fs.readdir(dir)).filter((n) => n.includes('.md-bridge-'))
   assert.deepEqual(leftovers, [])
 })
+
+test('locate refuses an empty passage and accepts text or a line range', async () => {
+  assert.equal((await post('/api/locate', { path: 'a.md', text: '   ' })).status, 400)
+  assert.equal((await post('/api/locate', { path: 'a.md' })).status, 400)
+  assert.equal((await post('/api/locate', { path: 'a.md', text: 'one' })).status, 200)
+  assert.equal((await post('/api/locate', { path: 'a.md', text: '', lines: '3' })).status, 200)
+})

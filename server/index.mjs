@@ -412,6 +412,8 @@ async function handle(req, res) {
   if (p === '/api/locate' && req.method === 'POST') {
     const body = await readBody(req)
     const abs = resolvePath(body.path)
+    const text = typeof body.text === 'string' ? body.text.trim() : ''
+    if (!text && !body.lines) throw httpError(400, 'text or lines required')
     if (state.current !== abs) {
       state.current = abs
       touchRecent(abs)
