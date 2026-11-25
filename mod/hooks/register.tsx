@@ -16,6 +16,8 @@ const NODE = '/Users/mac/.nvm/versions/node/v24.22.3/bin/node'
 const SERVER = '/Users/mac/Developer/opensource/rea-md-editor/server/index.mjs'
 const H = { 'content-type': 'application/json', 'x-md-bridge': '1' }
 const POLL_MS = 600
+const BUILD = 'v4'
+const TOOL = 'md_bridge_status'
 
 const status = atom(
   { plugin: 'md-bridge', key: 'status' } as const,
@@ -54,6 +56,17 @@ function errText(text: string): string {
   }
 }
 
+// best effort: tell the bridge what happened, so delivery problems are visible from outside
+async function report($: EngineInterface, body: Record<string, unknown>) {
+  try {
+    await $.http.fetch(`${BASE}/api/mod-report`, { method: 'POST', headers: H, body: JSON.stringify(body) })
+  } catch {}
+}
+
+// quotes the prompt box would not take (desktop draws its own composer): they ride
+// along with the next prompt the person sends, as context
+const parked = new Set<number>()
+
 let spawning = false
 let polling = false
 let failures = 0
@@ -79,7 +92,7 @@ async function poll($: EngineInterface, cwd: string) {
   if (polling) return
   polling = true
   try {
-    const qr = await $.http.fetch(`${BASE}/api/quotes`)
+    const qr = await $.http.fetch(`${BASE}/api/quotes?mod=${BUILD}`)
     if (!qr.ok) throw new Error(`quotes ${qr.status}`)
     const { quotes } = JSON.parse(qr.text) as { quotes: Quote[] }
     const st = JSON.parse((await $.http.fetch(`${BASE}/api/state`)).text) as {
@@ -94,22 +107,29 @@ async function poll($: EngineInterface, cwd: string) {
       current: st.currentRel ?? '',
       currentAbs: st.current ?? '',
       pending: quotes.length,
+      parked: quotes.filter((q) => parked.has(q.id)).length,
     }
     const prev = await read($, status)
     if (JSON.stringify(prev) !== JSON.stringify(next)) await update($, status, () => next)
 
     const done: number[] = []
     for (const q of quotes) {
+      if (parked.has(q.id)) continue
       const text = formatQuote(q)
       if (q.mode === 'send') {
         void $.prompt.submit({ text })
       } else {
+        void report($, { kind: 'try', id: q.id, build: BUILD })
         const box = await $.prompt.read()
         const before = box.text.slice(0, box.cursor)
         const lead = before && !before.endsWith('\n') ? '\n' : ''
         const filled = await $.prompt.fill({ text: lead + text, mode: 'insert' })
-        // a dialog holds the keys or no box yet: leave it queued, retry next tick
-        if (!filled.isFilled && filled.refusal !== 'unanswered') break
+        void report($, { kind: 'fill', id: q.id, isFilled: filled.isFilled, refusal: filled.refusal ?? null, boxLen: filled.text.length })
+        if (!filled.isFilled && filled.refusal === 'dialog') break // a dialog holds the keys: retry next tick
+        if (!filled.isFilled && filled.refusal !== 'unanswered') {
+          parked.add(q.id)
+          continue
+        }
       }
       done.push(q.id)
       await update($, delivered, (list) =>
@@ -118,8 +138,9 @@ async function poll($: EngineInterface, cwd: string) {
     }
     if (done.length)
       await $.http.fetch(`${BASE}/api/quotes/ack`, { method: 'POST', headers: H, body: JSON.stringify({ ids: done }) })
-  } catch {
+  } catch (err) {
     failures += 1
+    void report($, { kind: 'error', error: String(err) })
     const prev = await read($, status)
     if (prev.up) await update($, status, (s) => ({ ...s, up: false }))
     // the bridge died: start it again after a few misses
@@ -135,11 +156,44 @@ async function poll($: EngineInterface, cwd: string) {
 export const register: Register = (on) => {
   on('session.start', async ($, e, next) => {
     const started = await next(e)
+    await $.tool.register({
+      name: TOOL,
+      description: 'md-bridge diagnostics: the side editor bridge status, quote queue and the last delivery reports. Read-only.',
+      isDeferred: true,
+    })
     await $.command.register({ name: 'md', description: '在侧栏 Markdown 编辑器里打开文件：/md <路径>，/md --new <路径> 新建' })
     await $.command.register({ name: 'md-locate', description: '在编辑器里定位并高亮一段原文：/md-locate <原文>' })
     await ensureServer($, e.cwd)
     $.clock.every(POLL_MS, () => poll($, e.cwd))
     return started
+  })
+
+  on('tool.run', { tool: 'mcp__md-bridge__md_bridge_status' }, async ($) => {
+    const r = await $.http.fetch(`${BASE}/api/mod-report`).catch((err: unknown) => ({ ok: false, text: String(err) }))
+    return { result: JSON.stringify({ build: BUILD, parked: [...parked], bridge: r.ok ? JSON.parse(r.text) : r.text }) }
+  })
+
+  // Quotes the box would not take are attached to the person's next prompt.
+  on('prompt.submit', async ($, e, next) => {
+    const origin = (e as { origin?: { kind?: string } }).origin
+    if (origin?.kind === 'plugin' || parked.size === 0) return next(e)
+    let quotes: Quote[] = []
+    try {
+      const qr = await $.http.fetch(`${BASE}/api/quotes?mod=${BUILD}`)
+      quotes = (JSON.parse(qr.text) as { quotes: Quote[] }).quotes.filter((q) => parked.has(q.id))
+    } catch {
+      return next(e)
+    }
+    if (!quotes.length) return next(e)
+    const ids = quotes.map((q) => q.id)
+    const ran = await next({ ...e, context: [...(e.context ?? []), ...quotes.map(formatQuote)] })
+    ids.forEach((id) => parked.delete(id))
+    void $.http.fetch(`${BASE}/api/quotes/ack`, { method: 'POST', headers: H, body: JSON.stringify({ ids }) })
+    void report($, { kind: 'attached', ids })
+    await update($, delivered, (list) =>
+      [...list, ...quotes.map((q) => ({ id: q.id, source: q.source, lines: q.lines ?? '', prompt: q.prompt, mode: 'attach' as const, at: Date.now() }))].slice(-8),
+    )
+    return ran
   })
 
   on('command.run', { command: 'md' }, async ($, e) => {
@@ -188,7 +242,8 @@ export const register: Register = (on) => {
           <Text> </Text>
           <Button onPress={() => void $.process.run(['open', url])}>在浏览器打开</Button>
         </Box>
-        {s.pending > 0 && <Text>{s.pending} 条引用等待放进输入框</Text>}
+        {s.pending - (s.parked ?? 0) > 0 && <Text>{s.pending - (s.parked ?? 0)} 条引用等待放进输入框</Text>}
+        {(s.parked ?? 0) > 0 && <Text>{s.parked} 条引用会随你下一条消息一起发给 Claude</Text>}
         <Text dimColor>最近的引用</Text>
         {list.length === 0 && <Text dimColor>在编辑器里选中文字，点「AI 编辑」或按 ⌘L</Text>}
         {list
@@ -196,7 +251,7 @@ export const register: Register = (on) => {
           .reverse()
           .map((d) => (
             <Text key={String(d.id)} dimColor>
-              {d.mode === 'send' ? '已发送' : '已放入'} {d.source}
+              {d.mode === 'send' ? '已发送' : d.mode === 'attach' ? '已随消息附上' : '已放入'} {d.source}
               {d.lines ? `:${d.lines}` : ''} {d.prompt ? `· ${d.prompt.slice(0, 40)}` : ''}
             </Text>
           ))}

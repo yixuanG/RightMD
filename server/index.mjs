@@ -368,7 +368,20 @@ async function handle(req, res) {
     return send(res, 200, { id: q.id, queued: state.quotes.length })
   }
 
-  if (p === '/api/quotes' && req.method === 'GET') return send(res, 200, { quotes: state.quotes })
+  if (p === '/api/quotes' && req.method === 'GET') {
+    state.lastPollAt = Date.now()
+    state.pollCount = (state.pollCount || 0) + 1
+    state.pollFrom = url.searchParams.get('mod') || 'unknown'
+    return send(res, 200, { quotes: state.quotes })
+  }
+
+  // the mod reports what happened when it tried to deliver a quote
+  if (p === '/api/mod-report' && req.method === 'POST') {
+    const body = await readBody(req)
+    state.modReports = [...(state.modReports || []), { at: Date.now(), ...body }].slice(-20)
+    return send(res, 200, { ok: true })
+  }
+  if (p === '/api/mod-report' && req.method === 'GET') return send(res, 200, { reports: state.modReports || [], lastPollAt: state.lastPollAt ?? null, pollCount: state.pollCount || 0, pollFrom: state.pollFrom ?? null })
 
   if (p === '/api/quotes/ack' && req.method === 'POST') {
     const body = await readBody(req)

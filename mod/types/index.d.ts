@@ -4,6 +4,7 @@ export type BridgeStatus = {
   current: string
   currentAbs: string
   pending: number
+  parked?: number
 }
 
 export type Delivered = {
@@ -11,7 +12,7 @@ export type Delivered = {
   source: string
   lines: string
   prompt: string
-  mode: 'insert' | 'send'
+  mode: 'insert' | 'send' | 'attach'
   at: number
 }
 
