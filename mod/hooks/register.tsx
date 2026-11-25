@@ -179,12 +179,46 @@ async function poll($: EngineInterface, cwd: string) {
   }
 }
 
+const LOCATE_USAGE =
+  '用法：/md-locate <原文>（在当前文件里找）· /md-locate <文件>:<行号或 12-14> · /md-locate <文件> <原文>'
+type LocateTarget = { path: string; text: string; lines?: string }
+const FILE_ARG = /^(\S+\.(?:md|markdown|mdx|txt))(?::(\d+(?:-\d+)?))?(?:\s+([\s\S]*))?$/i
+
+// "docs/a.md:12-14", "docs/a.md 原文" or just "原文" (in the file the editor shows)
+export function parseLocate(args: string, current: string): LocateTarget | null {
+  const a = args.trim()
+  if (!a) return null
+  const m = a.match(FILE_ARG)
+  const rest = (m?.[3] ?? '').trim()
+  if (m && (m[2] || rest)) return { path: m[1]!, text: rest, lines: m[2] }
+  if (!current) return null
+  return { path: current, text: a }
+}
+
+function locateIn($: EngineInterface, t: LocateTarget) {
+  return bridge($, `/api/locate`, { method: 'POST', headers: H, body: JSON.stringify(t) })
+}
+
 export const register: Register = (on) => {
   on('session.start', async ($, e, next) => {
     const started = await next(e)
     await $.tool.register({
       name: TOOL,
       description: 'md-bridge diagnostics: the side editor bridge status, quote queue and the last delivery reports. Read-only.',
+      isDeferred: true,
+    })
+    await $.tool.register({
+      name: 'md_locate',
+      description:
+        'Show a passage to the person in the md-bridge side Markdown editor: opens the file there if needed, scrolls to the passage and flashes it. Use after editing a file the person is looking at, to point at what changed. Give `text` (a verbatim excerpt) or `lines` ("12" or "12-14"), or both.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', description: 'Markdown file, absolute or relative to the session root. Defaults to the file the editor shows.' },
+          text: { type: 'string', description: 'A verbatim excerpt of the passage.' },
+          lines: { type: 'string', description: 'Line or line range in the file, e.g. "12" or "12-14".' },
+        },
+      },
       isDeferred: true,
     })
     await $.command.register({ name: 'md', description: '在侧栏 Markdown 编辑器里打开文件：/md <路径>，/md --new <路径> 新建' })
@@ -243,12 +277,24 @@ export const register: Register = (on) => {
     return { text: arg ? `已在编辑器里打开 ${arg}，点侧栏面板的「打开编辑器」` : `Markdown 编辑器：点侧栏面板的「打开编辑器」（${BASE}）` }
   })
 
+  // /md-locate <原文>            in the file the editor shows
+  // /md-locate docs/a.md:12-14   a line range, opening that file if needed
+  // /md-locate docs/a.md <原文>  a passage in another file
   on('command.run', { command: 'md-locate' }, async ($, e) => {
     const s = await read($, status)
-    const text = e.args.trim()
-    if (!s.currentAbs || !text) return { text: '用法：/md-locate <要定位的原文>（在当前打开的文件里找）' }
-    const r = await bridge($, `/api/locate`, { method: 'POST', headers: H, body: JSON.stringify({ path: s.currentAbs, text }) })
-    return { text: r.ok ? `已在 ${s.current} 里定位` : `定位失败：${errText(r.text)}` }
+    const target = parseLocate(e.args, s.currentAbs)
+    if (!target) return { text: LOCATE_USAGE }
+    const r = await locateIn($, target)
+    return { text: r.ok ? `已在 ${target.path === s.currentAbs ? s.current : target.path} 里定位` : `定位失败：${errText(r.text)}` }
+  })
+
+  on('tool.run', { tool: 'mcp__md-bridge__md_locate' }, async ($, e) => {
+    const input = ((e as { input?: Record<string, unknown> }).input ?? {}) as { path?: string; text?: string; lines?: string }
+    const s = await read($, status)
+    const path = input.path || s.currentAbs
+    if (!path || (!input.text && !input.lines)) return { result: 'need path (or a file open in the editor) and text or lines' }
+    const r = await locateIn($, { path, text: input.text ?? '', lines: input.lines })
+    return { result: r.ok ? `shown in the editor: ${path}` : `locate failed: ${errText(r.text)}` }
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {

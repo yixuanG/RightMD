@@ -113,6 +113,7 @@ document.body.append(
       h('button', { class: 'ghost icon', id: 'btn-outline', title: '大纲', onclick: () => toggleOutline() }, iconOutline()),
       h('button', { class: 'ghost icon', id: 'btn-source', title: '查看源码', onclick: () => toggleSource() }, iconCode()),
     ),
+    h('nav', { id: 'tabs', hidden: true }),
     h('div', { id: 'banner', hidden: true }),
     h('div', { id: 'body' }, h('nav', { id: 'outline', hidden: true }), h('main', { id: 'scroller' }, h('div', { id: 'editor' }), h('pre', { id: 'source', hidden: true }))),
     h('div', { id: 'empty', hidden: true }),
@@ -129,6 +130,7 @@ function setDirty(d) {
   app.dirty = d
   $('#dirty').classList.toggle('on', d)
   document.title = `${d ? '● ' : ''}${app.name || 'Markdown'}`
+  document.querySelector('#tabs .tab.on')?.classList.toggle('dirty', d)
 }
 
 // ---------------------------------------------------------------- editor lifecycle
@@ -198,7 +200,18 @@ function hasLocalEdits() {
 
 // `refresh`: reload the same file because the disk changed. Aborts into the
 // conflict banner if the user typed anything while the request was in flight.
-async function openFile(path, { keepScroll = false, refresh = false } = {}) {
+// A second call for a path that is already loading joins the first one, so the
+// 'open' and 'locate' events of one /md-locate don't load the file twice.
+let opening = null
+function openFile(path, opts = {}) {
+  if (opening && opening.path === path && !opts.refresh) return opening.promise
+  const promise = openFileNow(path, opts).finally(() => {
+    if (opening?.promise === promise) opening = null
+  })
+  opening = { path, promise }
+  return promise
+}
+async function openFileNow(path, { keepScroll = false, refresh = false } = {}) {
   if (app.path && app.path !== path && hasLocalEdits()) {
     await save({ quiet: true })
     if (hasLocalEdits()) {
@@ -248,6 +261,74 @@ async function openFile(path, { keepScroll = false, refresh = false } = {}) {
   if (keepScroll) $('#scroller').scrollTop = scrollTop
   if (!$('#source').hidden) renderSource()
   renderOutline()
+  addTab(file)
+}
+
+// ---------------------------------------------------------------- tabs
+// Files opened in this window stay as tabs (kept across reloads). Switching saves
+// the current file first; openFile refuses to leave a file it could not save.
+app.tabs = (() => {
+  try {
+    const t = JSON.parse(localStorage.getItem('rea-tabs') || '[]')
+    return Array.isArray(t) ? t.filter((x) => x && typeof x.path === 'string').slice(0, 30) : []
+  } catch {
+    return []
+  }
+})()
+function storeTabs() {
+  localStorage.setItem('rea-tabs', JSON.stringify(app.tabs))
+}
+function addTab(file) {
+  const t = { path: file.path, rel: file.rel, name: file.name }
+  const i = app.tabs.findIndex((x) => x.path === file.path)
+  if (i >= 0) app.tabs[i] = t
+  else app.tabs.push(t)
+  storeTabs()
+  renderTabs()
+}
+async function switchTab(path) {
+  if (path === app.path) return
+  await api.send('POST', '/api/current', { path }).catch(() => {})
+  await openFile(path)
+}
+async function closeTab(path) {
+  const i = app.tabs.findIndex((x) => x.path === path)
+  if (i < 0) return
+  if (path === app.path && hasLocalEdits()) {
+    await save({ quiet: true })
+    if (hasLocalEdits()) return toast('这个文件还有没保存的修改（保存失败或有冲突），先处理再关。', 'err')
+  }
+  app.tabs.splice(i, 1)
+  storeTabs()
+  if (path !== app.path) return renderTabs()
+  const next = app.tabs[i] || app.tabs[i - 1]
+  if (next) return switchTab(next.path)
+  if (app.crepe) await app.crepe.destroy()
+  app.crepe = app.preserver = null
+  Object.assign(app, { path: null, rel: null, name: null, baseHash: null, savedText: '' })
+  $('#fname').textContent = 'Markdown'
+  setDirty(false)
+  renderTabs()
+  showEmpty()
+}
+function renderTabs() {
+  const nav = $('#tabs')
+  // one file needs no tab strip: the header already names it
+  nav.hidden = app.tabs.length < 2
+  if (nav.hidden) return
+  nav.replaceChildren(
+    ...app.tabs.map((t) => {
+      const on = t.path === app.path
+      const close = h('span', { class: 'tab-x', title: '关闭', onclick: (e) => (e.stopPropagation(), closeTab(t.path)) }, '×')
+      return h(
+        'div',
+        { class: `tab${on ? ' on' : ''}${on && app.dirty ? ' dirty' : ''}`, title: t.rel, onclick: () => switchTab(t.path), onauxclick: (e) => e.button === 1 && closeTab(t.path) },
+        h('span', { class: 'tab-name' }, t.name),
+        close,
+      )
+    }),
+  )
+  nav.querySelector('.tab.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
 }
 
 // ---------------------------------------------------------------- dirty + save
@@ -365,8 +446,11 @@ async function onEvent(ev) {
     showBanner([h('span', {}, '文件已被删除或移走。'), h('div', { class: 'spacer' }), h('button', { class: 'primary', onclick: () => save({ force: true }) }, '用当前内容重新保存')], 'warn')
   } else if (ev.type === 'open' && ev.path !== app.path) {
     openFile(ev.path)
-  } else if (ev.type === 'locate' && ev.path === app.path) {
-    locate(ev.text, ev.lines)
+  } else if (ev.type === 'locate') {
+    // jump back from the chat: open the file first if another one is showing
+    if (ev.path !== app.path) await openFile(ev.path)
+    if (ev.path !== app.path) return
+    requestAnimationFrame(() => locate(ev.text, ev.lines))
   } else if (ev.type === 'quote-delivered') {
     setStatus('已放进对话输入框', 'ok')
     setTimeout(() => $('#status').textContent === '已放进对话输入框' && setStatus(''), 2000)

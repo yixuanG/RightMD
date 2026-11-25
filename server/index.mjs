@@ -454,6 +454,9 @@ async function handle(req, res) {
     const abs = resolvePath(body.path)
     const text = typeof body.text === 'string' ? body.text.trim() : ''
     if (!text && !body.lines) throw httpError(400, 'text or lines required')
+    if (body.lines != null && !/^\d+(-\d+)?$/.test(String(body.lines))) throw httpError(400, 'lines must look like 12 or 12-14')
+    const isFile = await fsp.stat(abs).then((s) => s.isFile()).catch(() => false)
+    if (!isFile) throw httpError(404, `not found: ${rel(abs)}`)
     if (state.current !== abs) {
       state.current = abs
       touchRecent(abs)

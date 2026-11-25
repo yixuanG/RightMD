@@ -202,3 +202,29 @@ pre.diff .gap { color: var(--fg-3); text-align: center; }
 .toast.ok { background: var(--ok); color: #fff; }
 .toast.err { background: var(--err); color: #fff; }
 .toast.out { opacity: 0; transform: translateY(6px); }
+
+/* ---------- tabs ---------- */
+#tabs {
+  flex: none; display: flex; gap: 2px; padding: 4px 8px 0; overflow-x: auto; scrollbar-width: none;
+  border-bottom: 1px solid var(--line); background: var(--bg-soft);
+}
+#tabs::-webkit-scrollbar { display: none; }
+.tab {
+  display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 6px 0 10px; max-width: 200px; flex: none;
+  border: 1px solid transparent; border-bottom: none; border-radius: 6px 6px 0 0;
+  font-size: 12px; color: var(--fg-2); cursor: default; user-select: none;
+}
+.tab:hover { background: var(--line); }
+.tab.on { background: var(--bg); color: var(--fg); border-color: var(--line); margin-bottom: -1px; }
+.tab-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tab-x {
+  width: 16px; height: 16px; line-height: 15px; text-align: center; border-radius: 4px; flex: none;
+  color: var(--fg-3); font-size: 14px; visibility: hidden;
+}
+.tab:hover .tab-x, .tab.on .tab-x { visibility: visible; }
+.tab-x:hover { background: var(--line-strong); color: var(--fg); }
+/* unsaved: the close mark becomes a dot until hovered */
+.tab.dirty .tab-x { visibility: visible; font-size: 0; }
+.tab.dirty .tab-x::before { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--fg-3); vertical-align: middle; }
+.tab.dirty .tab-x:hover { font-size: 14px; }
+.tab.dirty .tab-x:hover::before { display: none; }

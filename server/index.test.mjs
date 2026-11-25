@@ -284,3 +284,18 @@ test('the server writes its token to a 0600 file under HOME', async () => {
   assert.equal((await fs.readFile(file, 'utf8')).trim(), TOKEN)
   assert.equal((await fs.stat(file)).mode & 0o777, 0o600)
 })
+
+test('locate refuses a missing file and a malformed line range', async () => {
+  const missing = await post('/api/locate', { path: 'nope.md', text: 'x' })
+  assert.equal(missing.status, 404)
+  const bad = await post('/api/locate', { path: 'a.md', lines: '3; rm' })
+  assert.equal(bad.status, 400)
+})
+
+test('locate in another file makes it current and accepts a line range alone', async () => {
+  await fs.writeFile(path.join(dir, 'other.md'), '# Other\n\nline three\n')
+  const r = await post('/api/locate', { path: 'other.md', lines: '3' })
+  assert.equal(r.status, 200)
+  const st = await j('/api/state')
+  assert.equal(st.body.current, path.join(dir, 'other.md'))
+})
