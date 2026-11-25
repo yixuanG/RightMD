@@ -100,10 +100,11 @@ document.body.append(
       h('div', { class: 'spacer' }),
       h('span', { id: 'status' }),
       h('button', { class: 'ghost', id: 'btn-quote', title: `引用选中内容到对话 (${MOD}L)`, onclick: () => openQuoteFromSelection() }, iconSpark(), h('span', {}, 'AI 编辑')),
+      h('button', { class: 'ghost icon', id: 'btn-outline', title: '大纲', onclick: () => toggleOutline() }, iconOutline()),
       h('button', { class: 'ghost icon', id: 'btn-source', title: '查看源码', onclick: () => toggleSource() }, iconCode()),
     ),
     h('div', { id: 'banner', hidden: true }),
-    h('main', { id: 'scroller' }, h('div', { id: 'editor' }), h('pre', { id: 'source', hidden: true })),
+    h('div', { id: 'body' }, h('nav', { id: 'outline', hidden: true }), h('main', { id: 'scroller' }, h('div', { id: 'editor' }), h('pre', { id: 'source', hidden: true }))),
     h('div', { id: 'empty', hidden: true }),
   ),
   h('div', { id: 'toasts' }),
@@ -236,6 +237,7 @@ async function openFile(path, { keepScroll = false, refresh = false } = {}) {
   connectEvents()
   if (keepScroll) $('#scroller').scrollTop = scrollTop
   if (!$('#source').hidden) renderSource()
+  renderOutline()
 }
 
 // ---------------------------------------------------------------- dirty + save
@@ -248,6 +250,7 @@ function scheduleDirtyCheck() {
     const d = out.text !== app.savedText
     setDirty(d)
     if (!$('#source').hidden) renderSource(out.text)
+    renderOutline()
     clearTimeout(app.saveTimer)
     if (d && !app.pendingDisk && app.autosave !== false) app.saveTimer = setTimeout(() => save({ quiet: true }), 1200)
   }, 120)
@@ -410,6 +413,45 @@ function modal(title, body) {
   const onKey = (e) => e.key === 'Escape' && (close(), removeEventListener('keydown', onKey, true))
   addEventListener('keydown', onKey, true)
   return close
+}
+
+// ---------------------------------------------------------------- outline
+function toggleOutline() {
+  const o = $('#outline')
+  o.hidden = !o.hidden
+  $('#btn-outline').classList.toggle('on', !o.hidden)
+  localStorage.setItem('rea-outline', o.hidden ? '0' : '1')
+  if (!o.hidden) renderOutline()
+}
+function renderOutline() {
+  const o = $('#outline')
+  if (o.hidden || !app.crepe) return
+  const view = ctxGet(editorViewCtx)
+  const items = []
+  view.state.doc.forEach((n, off) => {
+    if (n.type.name === 'heading' && n.textContent.trim()) items.push({ level: n.attrs.level || 1, text: n.textContent, pos: off })
+  })
+  const min = Math.min(...items.map((i) => i.level))
+  o.replaceChildren(
+    h('div', { class: 'ol-head' }, '大纲'),
+    ...(items.length
+      ? items.map((it) =>
+          h(
+            'div',
+            {
+              class: 'ol-item',
+              style: `padding-left: ${10 + (it.level - min) * 14}px`,
+              title: it.text,
+              onclick: () => {
+                const dom = view.nodeDOM(it.pos)
+                dom?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+              },
+            },
+            it.text,
+          ),
+        )
+      : [h('div', { class: 'ol-none' }, '没有标题')]),
+  )
 }
 
 // ---------------------------------------------------------------- source view
@@ -637,7 +679,7 @@ async function openPicker() {
   input.focus()
 }
 async function showEmpty() {
-  $('#scroller').hidden = true
+  $('#body').hidden = true
   const e = $('#empty')
   e.hidden = false
   const { root, items } = await loadFileList().catch(() => ({ root: '', items: [] }))
@@ -648,7 +690,7 @@ async function showEmpty() {
 }
 function hideEmpty() {
   $('#empty').hidden = true
-  $('#scroller').hidden = false
+  $('#body').hidden = false
 }
 
 // ---------------------------------------------------------------- assets
@@ -673,7 +715,7 @@ addEventListener(
 addEventListener('beforeunload', () => {
   if (app.dirty) navigator.sendBeacon?.('/api/noop')
 })
-document.addEventListener('visibilitychange', () => document.hidden && app.dirty && save({ quiet: true }))
+document.addEventListener('visibilitychange', () => document.hidden && app.dirty && app.autosave !== false && save({ quiet: true }))
 
 // ---------------------------------------------------------------- icons
 function svg(d, vb = '0 0 24 24') {
@@ -690,6 +732,9 @@ function iconSpark() {
 function iconFiles() {
   return svg('<path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M4 6.5A1.5 1.5 0 0 1 5.5 5H10l2 2h6.5A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z"/>')
 }
+function iconOutline() {
+  return svg('<path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M5 7h14M8 12h11M11 17h8"/>')
+}
 function iconCode() {
   return svg('<path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M9 8l-4 4 4 4M15 8l4 4-4 4"/>')
 }
@@ -699,6 +744,10 @@ function iconSend() {
 
 // ---------------------------------------------------------------- boot
 ;(async () => {
+  if (localStorage.getItem('rea-outline') === '1') {
+    $('#outline').hidden = false
+    $('#btn-outline').classList.add('on')
+  }
   const want = params.get('file')
   let current = want
   if (!current) current = (await api.get('/api/state').catch(() => ({}))).current
@@ -706,4 +755,4 @@ function iconSend() {
   else await showEmpty()
 })()
 
-window.__rea = { app, save, openFile, onEvent, hasLocalEdits, locate, currentOutput, openQuoteFromSelection }
+window.__rea = { app, toggleOutline, renderOutline, save, openFile, onEvent, hasLocalEdits, locate, currentOutput, openQuoteFromSelection }

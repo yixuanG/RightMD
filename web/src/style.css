@@ -105,7 +105,20 @@ button.primary:hover { filter: brightness(1.06); }
 }
 #banner.warn { background: rgba(222, 120, 2, 0.08); border-bottom-color: rgba(222, 120, 2, 0.25); }
 
-#scroller { flex: 1; overflow: auto; position: relative; }
+#body { flex: 1; display: flex; min-height: 0; }
+#outline {
+  width: 220px; flex: none; overflow: auto; border-right: 1px solid var(--line);
+  padding: 12px 8px 40px; background: var(--bg); font-size: 13px;
+}
+.ol-head { font-size: 12px; color: var(--fg-3); padding: 0 10px 8px; }
+.ol-item {
+  padding: 4px 10px; border-radius: 6px; color: var(--fg-2); cursor: pointer;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.5;
+}
+.ol-item:hover { background: var(--bg-soft); color: var(--fg); }
+.ol-none { padding: 4px 10px; color: var(--fg-3); }
+@media (max-width: 720px) { #outline { display: none; } }
+#scroller { flex: 1; overflow: auto; position: relative; min-width: 0; }
 #editor { max-width: 860px; margin: 0 auto; padding: 8px 0 30vh; }
 #editor.synced { animation: synced 1.2s ease-out; }
 @keyframes synced { from { box-shadow: inset 3px 0 0 var(--accent); } to { box-shadow: inset 3px 0 0 transparent; } }
