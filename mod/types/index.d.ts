@@ -1,0 +1,22 @@
+export type BridgeStatus = {
+  up: boolean
+  root: string
+  current: string
+  currentAbs: string
+  pending: number
+}
+
+export type Delivered = {
+  id: number
+  source: string
+  lines: string
+  prompt: string
+  mode: 'insert' | 'send'
+  at: number
+}
+
+declare module 'claude-code' {
+  interface PluginState {
+    'md-bridge': { status: Shaped<BridgeStatus>; delivered: Shaped<Delivered[]> }
+  }
+}

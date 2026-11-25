@@ -1,0 +1,247 @@
+import { test, before, after } from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs/promises'
+import http from 'node:http'
+import os from 'node:os'
+import path from 'node:path'
+import { spawn } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+
+const HERE = path.dirname(fileURLToPath(import.meta.url))
+const PORT = 4600 + Math.floor(Math.random() * 300)
+const B = `http://127.0.0.1:${PORT}`
+const H = { 'content-type': 'application/json', 'x-md-bridge': '1' }
+let dir, child
+
+const j = async (p, init) => {
+  const r = await fetch(B + p, init)
+  return { status: r.status, body: await r.json().catch(() => null) }
+}
+const put = (body) => j('/api/file', { method: 'PUT', headers: H, body: JSON.stringify(body) })
+const post = (p, body, headers = H) => j(p, { method: 'POST', headers, body: JSON.stringify(body) })
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+// fetch() can drop a custom Host header, so use node:http for raw requests.
+const getStatus = (pathname, headers) => new Promise((resolve, reject) => {
+  const req = http.get({ host: '127.0.0.1', port: PORT, path: pathname, headers }, (res) => {
+    res.resume()
+    resolve(res.statusCode)
+  })
+  req.on('error', reject)
+})
+const assertAssetHeaders = (res) => {
+  assert.equal(res.headers.get('content-security-policy'), "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+  assert.equal(res.headers.get('x-content-type-options'), 'nosniff')
+}
+
+before(async () => {
+  dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rea-md-'))
+  await fs.writeFile(path.join(dir, 'a.md'), '# Title\n\n* one\n* two\n')
+  await fs.writeFile(path.join(dir, 'secret.txt'), 'plain text fixture\n')
+  await fs.symlink('secret.txt', path.join(dir, 'a-link.md'))
+  await fs.symlink('secret.txt', path.join(dir, 'a-link.png'))
+  child = spawn(process.execPath, [path.join(HERE, 'index.mjs')], { env: { ...process.env, MD_BRIDGE_PORT: String(PORT), MD_BRIDGE_ROOT: dir } })
+  await new Promise((res, rej) => {
+    child.stdout.on('data', (d) => String(d).includes('MD_BRIDGE_READY') && res())
+    child.on('exit', rej)
+  })
+})
+after(async () => {
+  child.kill()
+  await fs.rm(dir, { recursive: true, force: true })
+})
+
+test('read returns content and hash', async () => {
+  const r = await j('/api/file?path=a.md')
+  assert.equal(r.status, 200)
+  assert.equal(r.body.content, '# Title\n\n* one\n* two\n')
+  assert.match(r.body.hash, /^[0-9a-f]{16}$/)
+})
+
+test('write with matching baseHash succeeds; stale baseHash after external edit -> 409', async () => {
+  const { body: f } = await j('/api/file?path=a.md')
+  const w = await put({ path: 'a.md', content: '# Title\n\nmine\n', baseHash: f.hash })
+  assert.equal(w.status, 200)
+  assert.equal(await fs.readFile(path.join(dir, 'a.md'), 'utf8'), '# Title\n\nmine\n')
+  await fs.writeFile(path.join(dir, 'a.md'), '# Title\n\nexternal\n')
+  const stale = await put({ path: 'a.md', content: '# Title\n\nmine again\n', baseHash: w.body.hash })
+  assert.equal(stale.status, 409)
+  assert.equal(stale.body.diskContent, '# Title\n\nexternal\n')
+  const forced = await put({ path: 'a.md', content: '# Title\n\nforced\n', baseHash: w.body.hash, force: true })
+  assert.equal(forced.status, 200)
+})
+
+test('mutations without the bridge header or with a foreign Host are refused', async () => {
+  const noHeader = await post('/api/quote', { text: 'x' }, { 'content-type': 'application/json' })
+  assert.equal(noHeader.status, 403)
+  assert.equal(await getStatus('/api/health', { host: 'evil.example' }), 403)
+})
+
+test('static requests with a foreign Host are refused', async () => {
+  assert.equal(await getStatus('/', { host: 'evil.example' }), 403)
+})
+
+test('static paths outside dist are refused even for a sibling with the same prefix', async () => {
+  assert.equal(await getStatus('/..%2Fdist-evil/placeholder.html'), 403)
+})
+
+test('non-markdown paths are refused', async () => {
+  const r = await j('/api/file?path=' + encodeURIComponent('/etc/passwd'))
+  assert.equal(r.status, 400)
+})
+
+test('GET refuses a Markdown symlink to a text file and accepts the text path itself', async () => {
+  assert.equal((await j('/api/file?path=a-link.md')).status, 400)
+  const text = await j('/api/file?path=secret.txt')
+  assert.equal(text.status, 200)
+  assert.equal(text.body.content, 'plain text fixture\n')
+})
+
+test('PUT refuses a Markdown symlink to a text file', async () => {
+  const r = await put({ path: 'a-link.md', content: '# Updated\n' })
+  assert.equal(r.status, 400)
+  assert.equal(await fs.readlink(path.join(dir, 'a-link.md')), 'secret.txt')
+  assert.equal(await fs.readFile(path.join(dir, 'secret.txt'), 'utf8'), 'plain text fixture\n')
+})
+
+test('PUT refuses a dangling symlink when resolving a new file path', async () => {
+  await fs.symlink('absent.txt', path.join(dir, 'dangling.md'))
+  const r = await put({ path: 'dangling.md', content: '# New\n' })
+  assert.equal(r.status, 400)
+  assert.equal(await fs.readlink(path.join(dir, 'dangling.md')), 'absent.txt')
+})
+
+test('PUT saves to the resolved Markdown target and preserves the symlink', async () => {
+  await fs.writeFile(path.join(dir, 'target.markdown'), '# Original\n')
+  await fs.symlink('target.markdown', path.join(dir, 'edit-link.md'))
+  const r = await put({ path: 'edit-link.md', content: '# Updated\n' })
+  assert.equal(r.status, 200)
+  assert.equal(await fs.readFile(path.join(dir, 'target.markdown'), 'utf8'), '# Updated\n')
+  assert.equal(await fs.readlink(path.join(dir, 'edit-link.md')), 'target.markdown')
+})
+
+test('asset requests refuse a symlink with a non-image target', async () => {
+  const res = await fetch(B + '/api/asset?base=a.md&src=a-link.png')
+  await res.arrayBuffer()
+  assert.equal(res.status, 400)
+  assertAssetHeaders(res)
+})
+
+test('asset responses are sandboxed and SVGs are served inline', async () => {
+  await fs.writeFile(path.join(dir, 'image.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>')
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/f2sAAAAASUVORK5CYII=', 'base64')
+  await fs.writeFile(path.join(dir, 'image.png'), png)
+  for (const [name, type, disposition] of [
+    ['image.svg', 'image/svg+xml', 'inline'],
+    ['image.png', 'image/png', null],
+  ]) {
+    const res = await fetch(B + '/api/asset?base=a.md&src=' + name)
+    await res.arrayBuffer()
+    assert.equal(res.status, 200)
+    assert.equal(res.headers.get('content-type'), type)
+    assertAssetHeaders(res)
+    assert.equal(res.headers.get('content-disposition'), disposition)
+  }
+})
+
+test('quote queue: enqueue, list, ack', async () => {
+  const q = await post('/api/quote', { source: 'a.md', text: 'forced', prompt: '改成表格', lines: '3', heading: '# Title' })
+  assert.equal(q.status, 200)
+  const list = await j('/api/quotes')
+  const mine = list.body.quotes.find((x) => x.id === q.body.id)
+  assert.equal(mine.source, 'a.md')
+  assert.equal(mine.prompt, '改成表格')
+  assert.equal(mine.mode, 'insert')
+  await post('/api/quotes/ack', { ids: [q.body.id] })
+  const after = await j('/api/quotes')
+  assert.equal(after.body.quotes.some((x) => x.id === q.body.id), false)
+})
+
+test('SSE reports external edits but not our own writes', async () => {
+  const { body: f } = await j('/api/file?path=a.md')
+  const ctrl = new AbortController()
+  const res = await fetch(`${B}/api/events?path=a.md`, { signal: ctrl.signal })
+  const events = []
+  const reader = (async () => {
+    const dec = new TextDecoder()
+    let buf = ''
+    try {
+      for await (const chunk of res.body) {
+        buf += dec.decode(chunk, { stream: true })
+        let i
+        while ((i = buf.indexOf('\n\n')) >= 0) {
+          const line = buf.slice(0, i)
+          buf = buf.slice(i + 2)
+          if (line.startsWith('data: ')) events.push(JSON.parse(line.slice(6)))
+        }
+      }
+    } catch {}
+  })()
+  await sleep(200)
+  await put({ path: 'a.md', content: '# Title\n\nself write\n', baseHash: f.hash })
+  await sleep(700)
+  assert.equal(events.filter((e) => e.type === 'file-changed').length, 0, 'own write must not echo')
+  await fs.writeFile(path.join(dir, 'a.md'), '# Title\n\nfrom claude\n')
+  await sleep(700)
+  const changed = events.filter((e) => e.type === 'file-changed')
+  assert.equal(changed.length, 1)
+  assert.equal(changed[0].content, '# Title\n\nfrom claude\n')
+  ctrl.abort()
+  await reader
+})
+
+test('open/current broadcasts and can create a new file', async () => {
+  const r = await post('/api/current', { path: 'notes/new.md', create: true })
+  assert.equal(r.status, 200)
+  assert.equal(await fs.readFile(path.join(dir, 'notes/new.md'), 'utf8'), '')
+  const st = await j('/api/state')
+  assert.equal(st.body.current, path.join(dir, 'notes/new.md'))
+})
+
+test('a second window saving from a stale baseHash right after another window saved -> 409', async () => {
+  await fs.writeFile(path.join(dir, 'w.md'), 'base\n')
+  const { body: f } = await j('/api/file?path=w.md')
+  const a = await put({ path: 'w.md', content: 'window A\n', baseHash: f.hash })
+  assert.equal(a.status, 200)
+  const b = await put({ path: 'w.md', content: 'window B\n', baseHash: f.hash })
+  assert.equal(b.status, 409)
+  assert.equal(b.body.diskContent, 'window A\n')
+  assert.equal(await fs.readFile(path.join(dir, 'w.md'), 'utf8'), 'window A\n')
+})
+
+test('saving a file that was deleted while editing -> 409 missing; force recreates it', async () => {
+  await fs.writeFile(path.join(dir, 'gone.md'), 'here\n')
+  const { body: f } = await j('/api/file?path=gone.md')
+  await fs.rm(path.join(dir, 'gone.md'))
+  const r = await put({ path: 'gone.md', content: 'mine\n', baseHash: f.hash })
+  assert.equal(r.status, 409)
+  assert.equal(r.body.missing, true)
+  await assert.rejects(fs.stat(path.join(dir, 'gone.md')))
+  const forced = await put({ path: 'gone.md', content: 'mine\n', baseHash: f.hash, force: true })
+  assert.equal(forced.status, 200)
+  assert.equal(await fs.readFile(path.join(dir, 'gone.md'), 'utf8'), 'mine\n')
+})
+
+test('saving after the parent directory was deleted still reports a missing file conflict', async () => {
+  await fs.mkdir(path.join(dir, 'removed'))
+  await fs.writeFile(path.join(dir, 'removed/a.md'), 'here\n')
+  const { body: f } = await j('/api/file?path=removed/a.md')
+  await fs.rm(path.join(dir, 'removed'), { recursive: true })
+  const r = await put({ path: 'removed/a.md', content: 'mine\n', baseHash: f.hash })
+  assert.equal(r.status, 409)
+  assert.equal(r.body.missing, true)
+})
+
+test('concurrent PUTs on one path are serialized: one wins, the other gets 409, no temp files left', async () => {
+  await fs.writeFile(path.join(dir, 'c.md'), 'start\n')
+  const { body: f } = await j('/api/file?path=c.md')
+  const rs = await Promise.all([1, 2, 3, 4].map((n) => put({ path: 'c.md', content: `writer ${n}\n`, baseHash: f.hash })))
+  const ok = rs.filter((r) => r.status === 200)
+  assert.equal(ok.length, 1)
+  assert.equal(rs.filter((r) => r.status === 409).length, 3)
+  const disk = await fs.readFile(path.join(dir, 'c.md'), 'utf8')
+  const { body: after } = await j('/api/file?path=c.md')
+  assert.equal(after.hash, ok[0].body.hash)
+  assert.match(disk, /^writer [1-4]\n$/)
+  const leftovers = (await fs.readdir(dir)).filter((n) => n.includes('.md-bridge-'))
+  assert.deepEqual(leftovers, [])
+})

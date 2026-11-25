@@ -1,0 +1,709 @@
+import { Crepe } from '@milkdown/crepe'
+import { editorViewCtx, serializerCtx, schemaCtx, remarkCtx } from '@milkdown/kit/core'
+import { replaceAll, getMarkdown, $prose } from '@milkdown/kit/utils'
+import { Plugin, PluginKey } from '@milkdown/kit/prose/state'
+import { Decoration, DecorationSet } from '@milkdown/kit/prose/view'
+import './style.css'
+import { Preserver, splitFrontmatter, topNodes, quoteLines, lineDiff, normLine } from './preserve.js'
+
+// ---------------------------------------------------------------- api
+const H = { 'content-type': 'application/json', 'x-md-bridge': '1' }
+const api = {
+  async get(p) {
+    const r = await fetch(p)
+    const j = await r.json().catch(() => ({}))
+    if (!r.ok) throw Object.assign(new Error(j.error || r.statusText), { status: r.status, body: j })
+    return j
+  },
+  async send(method, p, body) {
+    const r = await fetch(p, { method, headers: H, body: JSON.stringify(body) })
+    const j = await r.json().catch(() => ({}))
+    if (!r.ok) throw Object.assign(new Error(j.error || r.statusText), { status: r.status, body: j })
+    return j
+  },
+}
+
+// ---------------------------------------------------------------- dom
+const $ = (s, el = document) => el.querySelector(s)
+const h = (tag, attrs = {}, ...kids) => {
+  const el = document.createElement(tag)
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === 'class') el.className = v
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v)
+    else if (v !== false && v != null) el.setAttribute(k, v === true ? '' : v)
+  }
+  for (const k of kids.flat()) if (k != null && k !== false) el.append(k.nodeType ? k : document.createTextNode(k))
+  return el
+}
+const esc = (s) => s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c])
+const isMac = /Mac|iPhone|iPad/.test(navigator.platform)
+const MOD = isMac ? '⌘' : 'Ctrl'
+
+function toast(msg, kind = '') {
+  const t = h('div', { class: `toast ${kind}` }, msg)
+  $('#toasts').append(t)
+  setTimeout(() => t.classList.add('out'), 2200)
+  setTimeout(() => t.remove(), 2600)
+}
+
+// ---------------------------------------------------------------- highlight plugin
+const hlKey = new PluginKey('rea-highlight')
+const highlightPlugin = $prose(
+  () =>
+    new Plugin({
+      key: hlKey,
+      state: {
+        init: () => DecorationSet.empty,
+        apply(tr, set) {
+          const meta = tr.getMeta(hlKey)
+          if (meta === null) return DecorationSet.empty
+          if (meta) {
+            const { from, to, cls } = meta
+            if (from >= to) return DecorationSet.empty
+            return DecorationSet.create(tr.doc, [Decoration.inline(from, to, { class: cls })])
+          }
+          return set.map(tr.mapping, tr.doc)
+        },
+      },
+      props: { decorations: (s) => hlKey.getState(s) },
+    }),
+)
+
+// ---------------------------------------------------------------- app state
+const app = {
+  crepe: null,
+  preserver: null,
+  path: null,
+  rel: null,
+  name: null,
+  baseHash: null,
+  savedText: '',
+  dirty: false,
+  saving: false,
+  saveTimer: null,
+  pendingDisk: null, // {content, hash} from an external change while dirty, or a 409
+  loading: false,
+}
+
+const params = new URLSearchParams(location.search)
+
+// ---------------------------------------------------------------- shell
+document.body.append(
+  h(
+    'div',
+    { id: 'shell' },
+    h(
+      'header',
+      { id: 'bar' },
+      h('button', { class: 'ghost icon', id: 'btn-files', title: `打开文件 (${MOD}P)`, onclick: () => openPicker() }, iconFiles()),
+      h('div', { id: 'crumb' }, h('span', { id: 'fname' }, 'Markdown'), h('span', { id: 'dirty', title: '未保存' })),
+      h('div', { class: 'spacer' }),
+      h('span', { id: 'status' }),
+      h('button', { class: 'ghost', id: 'btn-quote', title: `引用选中内容到对话 (${MOD}L)`, onclick: () => openQuoteFromSelection() }, iconSpark(), h('span', {}, 'AI 编辑')),
+      h('button', { class: 'ghost icon', id: 'btn-source', title: '查看源码', onclick: () => toggleSource() }, iconCode()),
+    ),
+    h('div', { id: 'banner', hidden: true }),
+    h('main', { id: 'scroller' }, h('div', { id: 'editor' }), h('pre', { id: 'source', hidden: true })),
+    h('div', { id: 'empty', hidden: true }),
+  ),
+  h('div', { id: 'toasts' }),
+)
+
+function setStatus(text, kind = '') {
+  const s = $('#status')
+  s.textContent = text
+  s.className = kind
+}
+function setDirty(d) {
+  app.dirty = d
+  $('#dirty').classList.toggle('on', d)
+  document.title = `${d ? '● ' : ''}${app.name || 'Markdown'}`
+}
+
+// ---------------------------------------------------------------- editor lifecycle
+async function mountEditor(body) {
+  if (app.crepe) await app.crepe.destroy()
+  $('#editor').innerHTML = ''
+  const crepe = new Crepe({
+    root: $('#editor'),
+    defaultValue: body,
+    features: { [Crepe.Feature.AI]: false, [Crepe.Feature.TopBar]: false },
+    featureConfigs: {
+      [Crepe.Feature.Placeholder]: { text: '输入 / 唤起命令，或直接开始写…', mode: 'doc' },
+      [Crepe.Feature.ImageBlock]: { proxyDomURL: resolveAsset },
+      [Crepe.Feature.Toolbar]: {
+        buildToolbar: (builder) => {
+          builder.addGroup('rea-ai', 'AI').addItem('rea-quote', {
+            icon: iconSpark().outerHTML,
+            label: 'AI 编辑',
+            active: () => false,
+            onRun: () => openQuoteFromSelection(),
+          })
+        },
+      },
+    },
+  })
+  crepe.editor.use(highlightPlugin)
+  crepe.on((l) => {
+    l.updated(() => {
+      if (app.loading) return
+      scheduleDirtyCheck()
+    })
+  })
+  await crepe.create()
+  app.crepe = crepe
+  return crepe
+}
+
+function ctxGet(slice) {
+  return app.crepe.editor.ctx.get(slice)
+}
+
+function makePreserver() {
+  const serializer = ctxGet(serializerCtx)
+  const remark = ctxGet(remarkCtx)
+  return new Preserver({
+    serialize: (doc) => serializer(doc),
+    schema: ctxGet(schemaCtx),
+    // Milkdown's remark plugins read the source from the vfile (file.value), so pass it.
+    parse: (md) => remark.runSync(remark.parse(md), md),
+    // untransformed tree: keeps positions for blocks the transforms rebuild
+    parseRaw: (md) => remark.parse(md),
+  })
+}
+
+function currentOutput() {
+  const view = ctxGet(editorViewCtx)
+  return app.preserver.output(view.state.doc)
+}
+
+// Live check against the editor's current doc. `app.dirty` lags behind typing by
+// Milkdown's ~200ms listener debounce plus our own 120ms, so never trust it for
+// decisions that could drop an edit.
+function hasLocalEdits() {
+  if (!app.preserver || !app.crepe || app.loading) return false
+  return currentOutput().text !== app.savedText
+}
+
+// `refresh`: reload the same file because the disk changed. Aborts into the
+// conflict banner if the user typed anything while the request was in flight.
+async function openFile(path, { keepScroll = false, refresh = false } = {}) {
+  if (app.path && app.path !== path && hasLocalEdits()) {
+    await save({ quiet: true })
+    if (hasLocalEdits()) {
+      toast('当前文件还有没保存的修改（保存失败或有冲突），先处理再切换。', 'err')
+      return
+    }
+  }
+  const reqPath = app.path
+  let file
+  try {
+    file = await api.get(`/api/file?path=${encodeURIComponent(path)}`)
+  } catch (e) {
+    toast(`打不开：${e.message}`, 'err')
+    if (!app.path) showEmpty()
+    return
+  }
+  if (app.path !== reqPath) return // another open won the race
+  if (refresh && app.path === file.path && hasLocalEdits()) {
+    app.pendingDisk = { content: file.content, hash: file.hash }
+    clearTimeout(app.saveTimer)
+    showConflict('文件在磁盘上被改动了（可能是对话里的 Claude 改的），而你这边还有没保存的修改。')
+    return
+  }
+  const scrollTop = $('#scroller').scrollTop
+  hideEmpty()
+  app.loading = true
+  const { body } = splitFrontmatter(file.content)
+  const sameFile = app.path === file.path && app.crepe
+  if (sameFile) {
+    app.crepe.editor.action(replaceAll(body))
+  } else {
+    await mountEditor(body)
+  }
+  app.preserver = app.preserver && sameFile ? app.preserver : makePreserver()
+  app.preserver.rebase(file.content, ctxGet(editorViewCtx).state.doc)
+  Object.assign(app, { path: file.path, rel: file.rel, name: file.name, baseHash: file.hash, savedText: file.content, pendingDisk: null })
+  app.loading = false
+  setDirty(false)
+  hideBanner()
+  $('#fname').textContent = file.rel
+  $('#fname').title = file.path
+  setStatus(app.preserver.isMapped ? '' : '格式保留：整篇', app.preserver.isMapped ? '' : 'warn')
+  const u = new URL(location.href)
+  u.searchParams.set('file', file.path)
+  history.replaceState(null, '', u)
+  connectEvents()
+  if (keepScroll) $('#scroller').scrollTop = scrollTop
+  if (!$('#source').hidden) renderSource()
+}
+
+// ---------------------------------------------------------------- dirty + save
+let dirtyTimer = null
+function scheduleDirtyCheck() {
+  clearTimeout(dirtyTimer)
+  dirtyTimer = setTimeout(() => {
+    if (!app.preserver) return
+    const out = currentOutput()
+    const d = out.text !== app.savedText
+    setDirty(d)
+    if (!$('#source').hidden) renderSource(out.text)
+    clearTimeout(app.saveTimer)
+    if (d && !app.pendingDisk && app.autosave !== false) app.saveTimer = setTimeout(() => save({ quiet: true }), 1200)
+  }, 120)
+}
+
+// One save at a time. A call made while a save is in flight returns that same
+// promise and marks a follow-up, so an edit typed during the request still gets
+// written once the request settles.
+let inflight = null
+async function save(opts = {}) {
+  if (inflight) {
+    if (opts.force) app.forceAfter = true
+    app.saveAgain = true
+    return inflight
+  }
+  inflight = doSave(opts).finally(() => {
+    inflight = null
+  })
+  await inflight
+  if (app.saveAgain || app.forceAfter) {
+    const force = !!app.forceAfter
+    app.saveAgain = app.forceAfter = false
+    if (!app.pendingDisk || force) return save({ quiet: true, force })
+  }
+}
+
+async function doSave({ quiet = false, force = false } = {}) {
+  if (!app.path || !app.preserver) return
+  clearTimeout(app.saveTimer)
+  const out = currentOutput()
+  if (out.text === app.savedText && !force) {
+    setDirty(false)
+    if (!quiet) setStatus('已保存', 'ok')
+    return
+  }
+  const forPath = app.path
+  const conflictHash = app.pendingDisk?.hash
+  app.saving = true
+  setStatus('保存中…')
+  try {
+    const r = await api.send('PUT', '/api/file', { path: forPath, content: out.text, baseHash: app.baseHash, force })
+    if (app.path !== forPath) return // switched files meanwhile; don't touch the new file's state
+    app.baseHash = r.hash
+    app.savedText = out.text
+    // only clear the conflict this save actually resolved
+    if (force || !app.pendingDisk || app.pendingDisk.hash === conflictHash) {
+      app.pendingDisk = null
+      hideBanner()
+    }
+    setDirty(currentOutput().text !== app.savedText)
+    setStatus('已保存', 'ok')
+    setTimeout(() => $('#status').textContent === '已保存' && setStatus(''), 1500)
+  } catch (e) {
+    if (app.path !== forPath) return
+    if (e.status === 409) {
+      app.pendingDisk = { content: e.body.diskContent, hash: e.body.diskHash }
+      showConflict(e.body.missing ? '保存被拦下：磁盘上的文件已被删除或移走。' : '保存被拦下：磁盘上的文件在你编辑期间被改过。')
+      setStatus('有冲突', 'err')
+    } else {
+      setStatus('保存失败', 'err')
+      toast(`保存失败：${e.message}`, 'err')
+    }
+  } finally {
+    app.saving = false
+  }
+}
+
+// ---------------------------------------------------------------- external changes
+let es = null
+let esPath = null
+function connectEvents() {
+  if (es && esPath === app.path) return
+  es?.close()
+  esPath = app.path
+  es = new EventSource(`/api/events${app.path ? `?path=${encodeURIComponent(app.path)}` : ''}`)
+  es.onmessage = (m) => onEvent(JSON.parse(m.data))
+  es.onerror = () => setStatus('连接断开，重连中…', 'warn')
+  es.onopen = () => $('#status').textContent.startsWith('连接断开') && setStatus('')
+}
+
+async function onEvent(ev) {
+  if (ev.type === 'file-changed' && ev.path === app.path) {
+    if (ev.hash === app.baseHash) return
+    if (!hasLocalEdits() && !app.saving) {
+      await openFile(app.path, { keepScroll: true, refresh: true })
+      if (app.baseHash === ev.hash) {
+        flashChanged()
+        toast('已同步磁盘上的改动')
+      }
+    } else {
+      app.pendingDisk = { content: ev.content, hash: ev.hash }
+      clearTimeout(app.saveTimer)
+      showConflict('文件在磁盘上被改动了（可能是对话里的 Claude 改的），而你这边还有没保存的修改。')
+    }
+  } else if (ev.type === 'file-removed' && ev.path === app.path) {
+    app.pendingDisk = { content: '', hash: null, missing: true }
+    clearTimeout(app.saveTimer)
+    showBanner([h('span', {}, '文件已被删除或移走。'), h('div', { class: 'spacer' }), h('button', { class: 'primary', onclick: () => save({ force: true }) }, '用当前内容重新保存')], 'warn')
+  } else if (ev.type === 'open' && ev.path !== app.path) {
+    openFile(ev.path)
+  } else if (ev.type === 'locate' && ev.path === app.path) {
+    locate(ev.text, ev.lines)
+  } else if (ev.type === 'quote-delivered') {
+    setStatus('已放进对话输入框', 'ok')
+    setTimeout(() => $('#status').textContent === '已放进对话输入框' && setStatus(''), 2000)
+  }
+}
+
+function flashChanged() {
+  $('#editor').classList.remove('synced')
+  void $('#editor').offsetWidth
+  $('#editor').classList.add('synced')
+}
+
+// ---------------------------------------------------------------- banner / conflict
+function showBanner(kids, kind = '') {
+  const b = $('#banner')
+  b.className = kind
+  b.replaceChildren(...kids)
+  b.hidden = false
+}
+function hideBanner() {
+  $('#banner').hidden = true
+}
+function showConflict(msg) {
+  showBanner(
+    [
+      h('span', {}, msg),
+      h('div', { class: 'spacer' }),
+      h('button', { onclick: () => showDiff() }, '看差异'),
+      h('button', { onclick: () => openFile(app.path, { keepScroll: true }) }, '载入磁盘版本'),
+      h('button', { class: 'primary', onclick: () => save({ force: true }) }, '用我的覆盖'),
+    ],
+    'warn',
+  )
+}
+function showDiff() {
+  const mine = currentOutput().text
+  const disk = app.pendingDisk?.content ?? ''
+  const rows = lineDiff(disk, mine)
+  const ctx = 2
+  const keep = rows.map((r, i) => r.t !== ' ' || rows.slice(Math.max(0, i - ctx), i + ctx + 1).some((x) => x.t !== ' '))
+  const pre = h('pre', { class: 'diff' })
+  let gap = false
+  rows.forEach((r, i) => {
+    if (!keep[i]) {
+      if (!gap) pre.append(h('div', { class: 'gap' }, '⋯'))
+      gap = true
+      return
+    }
+    gap = false
+    pre.append(h('div', { class: r.t === '+' ? 'add' : r.t === '-' ? 'del' : '' }, `${r.t} ${r.s}`))
+  })
+  modal('差异（− 磁盘版本　+ 我的版本）', pre)
+}
+function modal(title, body) {
+  const close = () => wrap.remove()
+  const wrap = h('div', { class: 'modal-wrap', onclick: (e) => e.target === wrap && close() }, h('div', { class: 'modal' }, h('div', { class: 'modal-head' }, h('b', {}, title), h('button', { class: 'ghost', onclick: close }, '关闭')), body))
+  document.body.append(wrap)
+  const onKey = (e) => e.key === 'Escape' && (close(), removeEventListener('keydown', onKey, true))
+  addEventListener('keydown', onKey, true)
+  return close
+}
+
+// ---------------------------------------------------------------- source view
+function toggleSource() {
+  const src = $('#source')
+  src.hidden = !src.hidden
+  $('#editor').hidden = !src.hidden
+  $('#btn-source').classList.toggle('on', !src.hidden)
+  if (!src.hidden) renderSource()
+}
+function renderSource(text) {
+  $('#source').textContent = text ?? (app.preserver ? currentOutput().text : '')
+}
+
+// ---------------------------------------------------------------- selection quote (AI 编辑)
+function selectionInfo() {
+  if (!app.crepe) return null
+  const view = ctxGet(editorViewCtx)
+  const { from, to, $from, $to, empty } = view.state.selection
+  if (empty) return null
+  const md = app.crepe.editor.action(getMarkdown({ from, to })).trim()
+  const plain = view.state.doc.textBetween(from, to, '\n', ' ').trim()
+  const text = md || plain
+  if (!text) return null
+  const fromIdx = $from.index(0)
+  const toIdx = Math.max(fromIdx, $to.index(0) - ($to.parentOffset === 0 && $to.depth === 1 && $to.index(0) > fromIdx ? 1 : 0))
+  const out = currentOutput()
+  const lines = quoteLines(out, fromIdx, toIdx, text)
+  let heading
+  const doc = view.state.doc
+  for (let i = fromIdx; i >= 0; i--) {
+    const n = doc.child(i)
+    if (n.type.name === 'heading') {
+      heading = `${'#'.repeat(n.attrs.level || 1)} ${n.textContent}`
+      break
+    }
+  }
+  return { from, to, text, lines, heading, view }
+}
+
+let quoteUi = null
+function openQuoteFromSelection() {
+  const info = selectionInfo()
+  if (!info) {
+    toast('先选中一段文字')
+    return
+  }
+  closeQuote()
+  const { view, from, to } = info
+  view.dispatch(view.state.tr.setMeta(hlKey, { from, to, cls: 'rea-hl' }))
+  const end = view.coordsAtPos(to)
+  const start = view.coordsAtPos(from)
+  const ta = h('textarea', { rows: 1, placeholder: '告诉 Claude 要怎么改这段…', spellcheck: 'false' })
+  const preview = h('div', { class: 'qp-quote', title: info.text }, h('span', { class: 'qp-tag' }, `@${app.name}${info.lines ? `:${info.lines}` : ''}`), h('span', { class: 'qp-text' }, info.text.replace(/\s+/g, ' ').slice(0, 120)))
+  const sendBtn = h('button', { class: 'qp-send', title: `直接发送 (${MOD}↵)`, onclick: () => submit('send') }, iconSend())
+  const insertBtn = h('button', { class: 'qp-insert', title: '放进对话输入框 (↵)', onclick: () => submit('insert') }, '放进输入框')
+  const box = h(
+    'div',
+    { class: 'qp', onmousedown: (e) => e.stopPropagation() },
+    preview,
+    h('div', { class: 'qp-row' }, ta, h('div', { class: 'qp-actions' }, insertBtn, sendBtn)),
+    h('div', { class: 'qp-hint' }, `↵ 放进输入框 · ${MOD}↵ 直接发送 · ⇧↵ 换行 · Esc 取消`),
+  )
+  document.body.append(box)
+  const W = Math.min(440, innerWidth - 24)
+  box.style.width = `${W}px`
+  let left = Math.min(Math.max(12, start.left), innerWidth - W - 12)
+  let top = end.bottom + 10
+  if (top + 150 > innerHeight) top = Math.max(12, start.top - 160)
+  box.style.left = `${left}px`
+  box.style.top = `${top}px`
+  const grow = () => {
+    ta.style.height = 'auto'
+    ta.style.height = `${Math.min(160, ta.scrollHeight)}px`
+  }
+  ta.addEventListener('input', grow)
+  ta.addEventListener('keydown', (e) => {
+    if (e.isComposing) return
+    if (e.key === 'Escape') return e.preventDefault(), closeQuote(true)
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) return e.preventDefault(), submit('send')
+    if (e.key === 'Enter' && !e.shiftKey) return e.preventDefault(), submit('insert')
+  })
+  async function submit(mode) {
+    const prompt = ta.value.trim()
+    if (mode === 'send' && !prompt) {
+      ta.focus()
+      ta.classList.add('shake')
+      setTimeout(() => ta.classList.remove('shake'), 400)
+      return
+    }
+    try {
+      if (app.dirty) await save({ quiet: true })
+      await api.send('POST', '/api/quote', { source: app.path, text: info.text, prompt, lines: info.lines, heading: info.heading, mode })
+      toast(mode === 'send' ? '已发给 Claude' : '已放进对话输入框', 'ok')
+      closeQuote(true)
+    } catch (e) {
+      toast(`发送失败：${e.message}`, 'err')
+    }
+  }
+  const onDown = (e) => !box.contains(e.target) && closeQuote()
+  setTimeout(() => addEventListener('mousedown', onDown, true))
+  quoteUi = { box, onDown, view }
+  ta.focus()
+}
+function closeQuote(refocus = false) {
+  if (!quoteUi) return
+  const { box, onDown, view } = quoteUi
+  quoteUi = null
+  removeEventListener('mousedown', onDown, true)
+  box.remove()
+  view.dispatch(view.state.tr.setMeta(hlKey, null))
+  if (refocus) view.focus()
+}
+
+// ---------------------------------------------------------------- locate (jump back from chat)
+function locate(text, lines) {
+  if (!app.crepe) return
+  const view = ctxGet(editorViewCtx)
+  const doc = view.state.doc
+  const want = (text || '').split('\n').map(normLine).filter(Boolean)
+  let hit = null
+  if (want.length) {
+    const first = want[0].slice(0, 40)
+    const last = want[want.length - 1].slice(-40)
+    let startPos = null
+    doc.descendants((node, pos) => {
+      if (hit) return false
+      if (!node.isTextblock) return true
+      const t = normLine(node.textContent)
+      if (startPos === null && t.includes(first)) {
+        const off = node.textContent.indexOf(want[0].slice(0, 12))
+        startPos = pos + 1 + Math.max(0, off)
+      }
+      if (startPos !== null && t.includes(last)) {
+        const idx = node.textContent.lastIndexOf(want[want.length - 1].slice(-12))
+        hit = { from: startPos, to: idx >= 0 ? pos + 1 + idx + Math.min(12, want[want.length - 1].length) : pos + node.nodeSize - 1 }
+      }
+      return false
+    })
+  }
+  if (!hit && lines) {
+    // fall back to the block that holds the first line
+    const out = currentOutput()
+    const l = Number(String(lines).split('-')[0])
+    const off = out.text.split('\n').slice(0, l - 1).join('\n').length + 1
+    const i = out.blocks.findIndex(([s, e]) => off >= s && off <= e + 1)
+    if (i >= 0) {
+      let pos = 0
+      for (let k = 0; k < i; k++) pos += doc.child(k).nodeSize
+      hit = { from: pos + 1, to: pos + doc.child(i).nodeSize - 1 }
+    }
+  }
+  if (!hit) return toast('原文已改动，没找到这段')
+  view.dispatch(view.state.tr.setMeta(hlKey, { ...hit, cls: 'rea-flash' }))
+  const dom = view.domAtPos(hit.from).node
+  ;(dom.nodeType === 1 ? dom : dom.parentElement)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  setTimeout(() => view.dispatch(view.state.tr.setMeta(hlKey, null)), 1800)
+}
+
+// ---------------------------------------------------------------- picker (⌘P) + empty state
+async function loadFileList() {
+  const [st, fl] = await Promise.all([api.get('/api/state'), api.get('/api/files')])
+  const seen = new Set()
+  const items = []
+  for (const r of st.recent) seen.add(r.path), items.push({ ...r, recent: true })
+  for (const f of fl.files) if (!seen.has(f.path)) items.push(f)
+  return { root: fl.root, items }
+}
+function fuzzy(q, s) {
+  q = q.toLowerCase()
+  s = s.toLowerCase()
+  let i = 0
+  let score = 0
+  let last = -1
+  for (const c of q) {
+    const j = s.indexOf(c, i)
+    if (j < 0) return -1
+    score += j === last + 1 ? 3 : 1
+    last = j
+    i = j + 1
+  }
+  return score - s.length * 0.01
+}
+async function openPicker() {
+  const { root, items } = await loadFileList().catch(() => ({ root: '', items: [] }))
+  const input = h('input', { placeholder: '搜索 Markdown 文件，或输入路径新建…', spellcheck: 'false' })
+  const list = h('div', { class: 'pick-list' })
+  let sel = 0
+  let shown = []
+  const render = () => {
+    const q = input.value.trim()
+    shown = q ? items.map((it) => [fuzzy(q, it.rel), it]).filter(([s]) => s >= 0).sort((a, b) => b[0] - a[0]).map(([, it]) => it) : items
+    shown = shown.slice(0, 60)
+    const createable = q && /\.(md|markdown|mdx|txt)$/i.test(q) && !items.some((it) => it.rel === q)
+    list.replaceChildren(
+      ...shown.map((it, i) => h('div', { class: `pick-item${i === sel ? ' sel' : ''}`, onclick: () => choose(it.path) }, h('span', { class: 'pick-name' }, it.name), h('span', { class: 'pick-rel' }, it.rel), it.recent ? h('span', { class: 'pick-badge' }, '最近') : null)),
+      createable ? h('div', { class: `pick-item create${sel === shown.length ? ' sel' : ''}`, onclick: () => create(q) }, `新建 ${q}`) : null,
+      !shown.length && !createable ? h('div', { class: 'pick-none' }, '没有匹配的文件') : null,
+    )
+    list.querySelector('.sel')?.scrollIntoView({ block: 'nearest' })
+  }
+  const close = modal(`打开 · ${root}`, h('div', { class: 'picker' }, input, list))
+  const choose = async (p) => {
+    close()
+    await api.send('POST', '/api/current', { path: p }).catch(() => {})
+    openFile(p)
+  }
+  const create = async (rel) => {
+    close()
+    const r = await api.send('POST', '/api/current', { path: rel, create: true }).catch((e) => toast(e.message, 'err'))
+    if (r) openFile(r.path)
+  }
+  input.addEventListener('input', () => ((sel = 0), render()))
+  input.addEventListener('keydown', (e) => {
+    const max = list.querySelectorAll('.pick-item').length - 1
+    if (e.key === 'ArrowDown') e.preventDefault(), (sel = Math.min(max, sel + 1)), render()
+    else if (e.key === 'ArrowUp') e.preventDefault(), (sel = Math.max(0, sel - 1)), render()
+    else if (e.key === 'Enter') {
+      e.preventDefault()
+      const it = list.querySelectorAll('.pick-item')[sel]
+      it?.click()
+    }
+  })
+  render()
+  input.focus()
+}
+async function showEmpty() {
+  $('#scroller').hidden = true
+  const e = $('#empty')
+  e.hidden = false
+  const { root, items } = await loadFileList().catch(() => ({ root: '', items: [] }))
+  e.replaceChildren(
+    h('div', { class: 'empty-card' }, h('div', { class: 'empty-title' }, '打开一个 Markdown 文件'), h('div', { class: 'empty-sub' }, `在对话里输入 /md 文件路径，或按 ${MOD}P 搜索 · ${root}`), h('button', { class: 'primary', onclick: () => openPicker() }, `搜索文件  ${MOD}P`), h('div', { class: 'empty-list' }, ...items.slice(0, 12).map((it) => h('div', { class: 'pick-item', onclick: async () => (await api.send('POST', '/api/current', { path: it.path }).catch(() => {}), openFile(it.path)) }, h('span', { class: 'pick-name' }, it.name), h('span', { class: 'pick-rel' }, it.rel))))),
+  )
+  connectEvents()
+}
+function hideEmpty() {
+  $('#empty').hidden = true
+  $('#scroller').hidden = false
+}
+
+// ---------------------------------------------------------------- assets
+function resolveAsset(url) {
+  if (!url || /^(https?:|data:|blob:)/i.test(url) || !app.path) return url
+  return `/api/asset?base=${encodeURIComponent(app.path)}&src=${encodeURIComponent(url)}`
+}
+
+// ---------------------------------------------------------------- keys
+addEventListener(
+  'keydown',
+  (e) => {
+    const mod = isMac ? e.metaKey : e.ctrlKey
+    if (!mod) return
+    const k = e.key.toLowerCase()
+    if (k === 's') e.preventDefault(), save()
+    else if (k === 'p') e.preventDefault(), openPicker()
+    else if (k === 'l') e.preventDefault(), openQuoteFromSelection()
+  },
+  true,
+)
+addEventListener('beforeunload', () => {
+  if (app.dirty) navigator.sendBeacon?.('/api/noop')
+})
+document.addEventListener('visibilitychange', () => document.hidden && app.dirty && save({ quiet: true }))
+
+// ---------------------------------------------------------------- icons
+function svg(d, vb = '0 0 24 24') {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  s.setAttribute('viewBox', vb)
+  s.setAttribute('width', '16')
+  s.setAttribute('height', '16')
+  s.innerHTML = d
+  return s
+}
+function iconSpark() {
+  return svg('<path fill="currentColor" d="M12 2l1.9 5.6L19.5 9.5l-5.6 1.9L12 17l-1.9-5.6L4.5 9.5l5.6-1.9L12 2zm7 11l.9 2.6 2.6.9-2.6.9L19 20l-.9-2.6-2.6-.9 2.6-.9L19 13zM5 15l.7 1.8 1.8.7-1.8.7L5 20l-.7-1.8L2.5 17.5l1.8-.7L5 15z"/>')
+}
+function iconFiles() {
+  return svg('<path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M4 6.5A1.5 1.5 0 0 1 5.5 5H10l2 2h6.5A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z"/>')
+}
+function iconCode() {
+  return svg('<path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M9 8l-4 4 4 4M15 8l4 4-4 4"/>')
+}
+function iconSend() {
+  return svg('<path fill="currentColor" d="M3.4 20.4l17.4-7.5a1 1 0 0 0 0-1.8L3.4 3.6a.9.9 0 0 0-1.3 1L4 11l9 1-9 1-1.9 6.4a.9.9 0 0 0 1.3 1z"/>')
+}
+
+// ---------------------------------------------------------------- boot
+;(async () => {
+  const want = params.get('file')
+  let current = want
+  if (!current) current = (await api.get('/api/state').catch(() => ({}))).current
+  if (current) await openFile(current)
+  else await showEmpty()
+})()
+
+window.__rea = { app, save, openFile, onEvent, hasLocalEdits, locate, currentOutput, openQuoteFromSelection }
