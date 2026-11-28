@@ -1,0 +1,58 @@
+// Heading outline. A side rail on wide panes, an overlay drawer on narrow ones.
+import { $, h, scrollBehavior } from './dom.js'
+import { app } from './state.js'
+
+const narrowPane = matchMedia('(max-width: 700px)')
+
+export function createOutline(ctx) {
+  function toggle(show = $('#outline').hidden) {
+    $('#outline').hidden = !show
+    $('#btn-outline').classList.toggle('on', show)
+    $('#btn-outline').setAttribute('aria-pressed', String(show))
+    if (!narrowPane.matches) localStorage.setItem('eic-outline', show ? '1' : '0')
+    if (show) render()
+  }
+
+  function syncPreference() {
+    toggle(!narrowPane.matches && localStorage.getItem('eic-outline') === '1')
+  }
+  narrowPane.addEventListener('change', syncPreference)
+
+  function render() {
+    const o = $('#outline')
+    if (o.hidden || !app.crepe) return
+    const view = ctx.editor.view()
+    const items = []
+    view.state.doc.forEach((n, off) => {
+      if (n.type.name === 'heading' && n.textContent.trim())
+        items.push({ level: n.attrs.level || 1, text: n.textContent, pos: off })
+    })
+    const min = Math.min(...items.map((i) => i.level))
+    o.replaceChildren(
+      h('div', { class: 'ol-head' }, '大纲'),
+      ...(items.length
+        ? items.map((it) =>
+            h(
+              'button',
+              {
+                class: 'ol-item',
+                style: `padding-left: ${10 + (it.level - min) * 12}px`,
+                title: it.text,
+                onclick: () => {
+                  if (!$('#source').hidden) ctx.source.toggle()
+                  view.nodeDOM(it.pos)?.scrollIntoView?.({ behavior: scrollBehavior(), block: 'start' })
+                  if (narrowPane.matches) {
+                    toggle(false)
+                    $('#btn-outline').focus()
+                  }
+                },
+              },
+              it.text,
+            ),
+          )
+        : [h('div', { class: 'ol-none' }, '没有标题')]),
+    )
+  }
+
+  return { toggle, render, syncPreference }
+}

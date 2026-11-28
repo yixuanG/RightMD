@@ -1,0 +1,164 @@
+// Milkdown/Crepe lifecycle, the highlight decoration used by quote + locate,
+// and the lossless writeback (preserve.js) that keeps untouched blocks byte-exact.
+import { Crepe } from '@milkdown/crepe'
+import { setCodeMirrorTheme } from '@milkdown/crepe/feature/code-mirror'
+import { editorViewCtx, remarkCtx, schemaCtx, serializerCtx } from '@milkdown/kit/core'
+import { $prose, getMarkdown, replaceAll } from '@milkdown/kit/utils'
+import { Plugin, PluginKey } from '@milkdown/kit/prose/state'
+import { Decoration, DecorationSet } from '@milkdown/kit/prose/view'
+
+import { $ } from './dom.js'
+import { iconSpark } from './icons.js'
+import { renderMermaidPreview } from './mermaid.js'
+import { Preserver, quoteLines } from './preserve.js'
+import { app } from './state.js'
+
+export const hlKey = new PluginKey('eic-highlight')
+
+// One decoration slot: an inline range (quote selection) or a set of whole
+// blocks (locate by line range), cleared by dispatching meta = null.
+const highlightPlugin = $prose(
+  () =>
+    new Plugin({
+      key: hlKey,
+      state: {
+        init: () => DecorationSet.empty,
+        apply(tr, set) {
+          const meta = tr.getMeta(hlKey)
+          if (meta === null) return DecorationSet.empty
+          if (meta?.blocks) {
+            return DecorationSet.create(
+              tr.doc,
+              meta.blocks.map(([from, to]) => Decoration.node(from, to, { class: 'eic-flash-block' })),
+            )
+          }
+          if (meta) {
+            const { from, to, cls } = meta
+            if (from >= to) return DecorationSet.empty
+            return DecorationSet.create(tr.doc, [Decoration.inline(from, to, { class: cls })])
+          }
+          return set.map(tr.mapping, tr.doc)
+        },
+      },
+      props: { decorations: (s) => hlKey.getState(s) },
+    }),
+)
+
+export function createEditor(ctx) {
+  function ctxGet(slice) {
+    return app.crepe.editor.ctx.get(slice)
+  }
+  const view = () => ctxGet(editorViewCtx)
+
+  function resolveAsset(url) {
+    if (!url || /^(https?:|data:|blob:)/i.test(url) || !app.path) return url
+    return `/api/asset?base=${encodeURIComponent(app.path)}&src=${encodeURIComponent(url)}`
+  }
+
+  async function mount(body) {
+    if (app.crepe) await app.crepe.destroy()
+    $('#editor').innerHTML = ''
+    const crepe = new Crepe({
+      root: $('#editor'),
+      defaultValue: body,
+      features: { [Crepe.Feature.AI]: false, [Crepe.Feature.TopBar]: false },
+      featureConfigs: {
+        [Crepe.Feature.Placeholder]: { text: '输入 / 唤起命令，或直接开始写…', mode: 'doc' },
+        [Crepe.Feature.ImageBlock]: { proxyDomURL: resolveAsset },
+        [Crepe.Feature.CodeMirror]: {
+          renderPreview: renderMermaidPreview,
+          previewLabel: '图表预览',
+          previewToggleText: (previewOnly) => (previewOnly ? '编辑源码' : '仅看图表'),
+        },
+        [Crepe.Feature.Toolbar]: {
+          buildToolbar: (builder) => {
+            builder.addGroup('eic-ai', 'AI').addItem('eic-quote', {
+              icon: iconSpark().outerHTML,
+              label: 'AI 编辑',
+              active: () => false,
+              onRun: () => ctx.quote.open(),
+            })
+          },
+        },
+      },
+    })
+    crepe.editor.use(highlightPlugin)
+    crepe.on((l) => {
+      l.updated(() => {
+        if (app.loading) return
+        ctx.files.scheduleDirtyCheck()
+      })
+    })
+    await crepe.create()
+    if (!matchMedia('(prefers-color-scheme: dark)').matches) crepe.editor.action(setCodeMirrorTheme([]))
+    app.crepe = crepe
+    return crepe
+  }
+
+  function replace(body) {
+    app.crepe.editor.action(replaceAll(body))
+  }
+
+  function makePreserver() {
+    const serializer = ctxGet(serializerCtx)
+    const remark = ctxGet(remarkCtx)
+    return new Preserver({
+      serialize: (doc) => serializer(doc),
+      schema: ctxGet(schemaCtx),
+      // Milkdown's remark plugins read the source from the vfile (file.value), so pass it.
+      parse: (md) => remark.runSync(remark.parse(md), md),
+      // untransformed tree: keeps positions for blocks the transforms rebuild
+      parseRaw: (md) => remark.parse(md),
+    })
+  }
+
+  function output() {
+    return app.preserver.output(view().state.doc)
+  }
+
+  // Live check against the editor's current doc. `app.dirty` lags behind typing by
+  // Milkdown's ~200ms listener debounce plus our own 120ms, so never trust it for
+  // decisions that could drop an edit.
+  function hasLocalEdits() {
+    if (!app.preserver || !app.crepe || app.loading) return false
+    return output().text !== app.savedText
+  }
+
+  // The selection as a quote: markdown text, the source line range, the heading
+  // it sits under, and the ProseMirror view to decorate.
+  function selection() {
+    if (!app.crepe || app.loading || $('#editor').hidden) return null
+    const v = view()
+    const { from, to, $from, $to, empty } = v.state.selection
+    if (empty) return null
+    const md = app.crepe.editor.action(getMarkdown({ from, to })).trim()
+    const plain = v.state.doc.textBetween(from, to, '\n', ' ').trim()
+    const text = md || plain
+    if (!text) return null
+    const fromIdx = $from.index(0)
+    const toIdx = Math.max(
+      fromIdx,
+      $to.index(0) - ($to.parentOffset === 0 && $to.depth === 1 && $to.index(0) > fromIdx ? 1 : 0),
+    )
+    const out = output()
+    const lines = quoteLines(out, fromIdx, toIdx, text)
+    let heading
+    const doc = v.state.doc
+    for (let i = fromIdx; i >= 0; i--) {
+      const n = doc.child(i)
+      if (n.type.name === 'heading') {
+        heading = `${'#'.repeat(n.attrs.level || 1)} ${n.textContent}`
+        break
+      }
+    }
+    return { from, to, text, lines, heading, view: v }
+  }
+
+  function clearHighlight() {
+    if (!app.crepe) return
+    const v = view()
+    if (!v.isDestroyed) v.dispatch(v.state.tr.setMeta(hlKey, null))
+  }
+
+  return { mount, replace, makePreserver, ctxGet, view, output, hasLocalEdits, selection, clearHighlight }
+}

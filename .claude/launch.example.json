@@ -3,15 +3,18 @@
   "configurations": [
     {
       "name": "md-editor",
-      "runtimeExecutable": "/Users/mac/.nvm/versions/node/v24.22.3/bin/node",
+      "runtimeExecutable": "node",
       "runtimeArgs": ["server/index.mjs", "--keep-alive"],
       "port": 4517
     },
     {
       "name": "md-editor-test",
-      "runtimeExecutable": "/Users/mac/.nvm/versions/node/v24.22.3/bin/node",
+      "runtimeExecutable": "node",
       "runtimeArgs": ["server/index.mjs"],
-      "env": { "MD_BRIDGE_PORT": "4519", "MD_BRIDGE_ROOT": "/tmp/rea-test", "MD_BRIDGE_TOKEN": "preview-only-token" },
+      "env": {
+        "EDIT_IN_CLAUDE_PORT": "4519",
+        "EDIT_IN_CLAUDE_ROOT": "/tmp/edit-in-claude-test"
+      },
       "port": 4519
     }
   ]

@@ -1,0 +1,31 @@
+// One mutable object holds everything the editor is currently doing. Modules
+// import it directly; anything that spans features is wired in app.js.
+export const app = {
+  crepe: null,
+  preserver: null,
+  path: null,
+  rel: null,
+  name: null,
+  baseHash: null,
+  savedText: '',
+  dirty: false,
+  saving: false,
+  saveTimer: null,
+  pendingDisk: null, // {content, hash} from an external change while dirty, or a 409
+  loading: false,
+  tabs: [],
+}
+
+// Open files stay as tabs across reloads. Invalid entries are dropped quietly.
+app.tabs = (() => {
+  try {
+    const t = JSON.parse(localStorage.getItem('eic-tabs') || '[]')
+    return Array.isArray(t) ? t.filter((x) => x && typeof x.path === 'string').slice(0, 30) : []
+  } catch {
+    return []
+  }
+})()
+
+export function storeTabs() {
+  localStorage.setItem('eic-tabs', JSON.stringify(app.tabs))
+}

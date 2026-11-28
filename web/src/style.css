@@ -167,17 +167,17 @@ body:has(.qp) .milkdown .milkdown-toolbar { visibility: hidden; }
 .milkdown .milkdown-toolbar .toolbar-item { flex-shrink: 0; }
 .milkdown .milkdown-toolbar .divider { flex: none; }
 .milkdown .milkdown-toolbar .divider:last-of-type { display: none; }
-.milkdown .milkdown-toolbar .toolbar-item[data-toolbar-item='rea-quote'] {
+.milkdown .milkdown-toolbar .toolbar-item[data-toolbar-item='eic-quote'] {
   order: -1; width: auto; display: inline-flex; align-items: center; gap: 5px;
   padding: 0 8px; background: var(--accent-soft); color: var(--fg); font-size: 12px; white-space: nowrap;
 }
-.milkdown .milkdown-toolbar .toolbar-item[data-toolbar-item='rea-quote']::after { content: 'AI 编辑'; }
-.milkdown .milkdown-toolbar .toolbar-item[data-toolbar-item='rea-quote'] svg { width: 16px; height: 16px; color: var(--accent); fill: currentColor; }
-.milkdown .milkdown-toolbar .toolbar-item[data-toolbar-item='rea-quote']:hover { background: var(--crepe-color-hover); }
+.milkdown .milkdown-toolbar .toolbar-item[data-toolbar-item='eic-quote']::after { content: 'AI 编辑'; }
+.milkdown .milkdown-toolbar .toolbar-item[data-toolbar-item='eic-quote'] svg { width: 16px; height: 16px; color: var(--accent); fill: currentColor; }
+.milkdown .milkdown-toolbar .toolbar-item[data-toolbar-item='eic-quote']:hover { background: var(--crepe-color-hover); }
 
-.rea-hl { background: var(--hl); border-radius: 2px; }
-.rea-flash, .rea-flash-block { background: var(--flash); border-radius: 3px; animation: flash 1.8s ease-out; }
-.rea-flash-block { outline: 2px solid var(--accent); outline-offset: 2px; }
+.eic-hl { background: var(--hl); border-radius: 2px; }
+.eic-flash, .eic-flash-block { background: var(--flash); border-radius: 3px; animation: flash 1.8s ease-out; }
+.eic-flash-block { outline: 2px solid var(--accent); outline-offset: 2px; }
 @keyframes flash { 0%, 60% { background: var(--flash); } 100% { background: transparent; } }
 
 /* ------------------------------------------------------------ quote popover */
@@ -275,6 +275,6 @@ button.empty-open { display: inline-flex; align-items: center; gap: 7px; height:
 .tab.dirty .tab-x:not(:hover, :focus-visible)::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--fg-2); }
 
 @media (prefers-reduced-motion: reduce) {
-  #editor.synced, .rea-flash, .rea-flash-block, .qp, .toast { animation: none; }
+  #editor.synced, .eic-flash, .eic-flash-block, .qp, .toast { animation: none; }
   .toast { transition: none; }
 }

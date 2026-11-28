@@ -1,7 +1,7 @@
 {
-  "name": "md-bridge",
+  "name": "edit-in-claude",
   "version": "0.1.0",
-  "description": "WorkBuddy-style markdown side editor: quote a selection plus a prompt into the main chat",
+  "description": "Edit Markdown right inside Claude Code: a live WYSIWYG side pane, quote a selection plus an instruction into the chat, jump back to every edit",
   "types": "./types/index.d.ts",
   "author": {
     "name": "Yixuan Guo"

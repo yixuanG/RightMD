@@ -17,7 +17,7 @@ async function loadRenderer() {
 export function renderMermaidPreview(language, source) {
   if (language.trim().toLowerCase() !== 'mermaid') return null
   const placeholder = document.createElement('div')
-  placeholder.id = `rea-diagram-${++previewId}`
+  placeholder.id = `eic-diagram-${++previewId}`
   placeholder.className = 'mermaid-preview'
   placeholder.setAttribute('aria-live', 'polite')
   placeholder.textContent = source.trim() ? '正在绘制图表…' : '输入 Mermaid 源码后显示图表'

@@ -1,0 +1,59 @@
+// Wiring. Every feature module gets the same ctx object and fills in its own
+// slice; that is how e.g. files.js can call ctx.tabs.add without importing it,
+// and why no two features need to import each other.
+import { api } from './api.js'
+import { createBanner } from './banner.js'
+import { createEditor } from './editor.js'
+import { createEmpty } from './empty.js'
+import { createEvents } from './events.js'
+import { createFiles } from './files.js'
+import { bindKeys } from './keys.js'
+import { createLocate } from './locate.js'
+import { createOutline } from './outline.js'
+import { createPicker } from './picker.js'
+import { createQuote } from './quote.js'
+import { buildShell } from './shell.js'
+import { createSource } from './source.js'
+import { app } from './state.js'
+import { createTabs } from './tabs.js'
+
+export function createApp() {
+  const ctx = {}
+  buildShell(ctx)
+  ctx.editor = createEditor(ctx)
+  ctx.banner = createBanner(ctx)
+  ctx.tabs = createTabs(ctx)
+  ctx.files = createFiles(ctx)
+  ctx.events = createEvents(ctx)
+  ctx.outline = createOutline(ctx)
+  ctx.source = createSource(ctx)
+  ctx.quote = createQuote(ctx)
+  ctx.locate = createLocate(ctx)
+  ctx.picker = createPicker(ctx)
+  ctx.empty = createEmpty(ctx)
+  bindKeys(ctx)
+
+  async function boot() {
+    ctx.outline.syncPreference()
+    const want = new URLSearchParams(location.search).get('file')
+    const current = want || (await api.get('/api/state').catch(() => ({}))).current
+    if (current) await ctx.files.openFile(current, { notify: !!want })
+    else await ctx.empty.show()
+  }
+
+  // Handy in devtools and used by the smoke test.
+  const debug = {
+    app,
+    toggleOutline: ctx.outline.toggle,
+    renderOutline: ctx.outline.render,
+    save: ctx.files.save,
+    openFile: ctx.files.openFile,
+    onEvent: ctx.events.handle,
+    hasLocalEdits: ctx.editor.hasLocalEdits,
+    locate: ctx.locate.locate,
+    currentOutput: ctx.editor.output,
+    openQuoteFromSelection: ctx.quote.open,
+  }
+
+  return { boot, debug, ctx }
+}

@@ -11,8 +11,8 @@ const HERE = path.dirname(fileURLToPath(import.meta.url))
 const PORT = 4600 + Math.floor(Math.random() * 300)
 const B = `http://127.0.0.1:${PORT}`
 const TOKEN = 'test-token-' + Math.random().toString(36).slice(2)
-const T = { 'x-md-bridge-token': TOKEN }
-const H = { 'content-type': 'application/json', 'x-md-bridge': '1', ...T }
+const T = { 'x-edit-in-claude-token': TOKEN }
+const H = { 'content-type': 'application/json', 'x-edit-in-claude': '1', ...T }
 let dir, child
 
 const j = async (p, init = {}) => {
@@ -36,14 +36,14 @@ const assertAssetHeaders = (res) => {
 }
 
 before(async () => {
-  dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rea-md-'))
+  dir = await fs.mkdtemp(path.join(os.tmpdir(), 'edit-in-claude-'))
   await fs.writeFile(path.join(dir, 'a.md'), '# Title\n\n* one\n* two\n')
   await fs.writeFile(path.join(dir, 'secret.txt'), 'plain text fixture\n')
   await fs.symlink('secret.txt', path.join(dir, 'a-link.md'))
   await fs.symlink('secret.txt', path.join(dir, 'a-link.png'))
-  child = spawn(process.execPath, [path.join(HERE, 'index.mjs')], { env: { ...process.env, MD_BRIDGE_PORT: String(PORT), MD_BRIDGE_ROOT: dir, MD_BRIDGE_TOKEN: TOKEN, HOME: dir } })
+  child = spawn(process.execPath, [path.join(HERE, 'index.mjs')], { env: { ...process.env, EDIT_IN_CLAUDE_PORT: String(PORT), EDIT_IN_CLAUDE_ROOT: dir, EDIT_IN_CLAUDE_TOKEN: TOKEN, HOME: dir } })
   await new Promise((res, rej) => {
-    child.stdout.on('data', (d) => String(d).includes('MD_BRIDGE_READY') && res())
+    child.stdout.on('data', (d) => String(d).includes('EDIT_IN_CLAUDE_READY') && res())
     child.on('exit', rej)
   })
 })
@@ -244,7 +244,7 @@ test('concurrent PUTs on one path are serialized: one wins, the other gets 409, 
   const { body: after } = await j('/api/file?path=c.md')
   assert.equal(after.hash, ok[0].body.hash)
   assert.match(disk, /^writer [1-4]\n$/)
-  const leftovers = (await fs.readdir(dir)).filter((n) => n.includes('.md-bridge-'))
+  const leftovers = (await fs.readdir(dir)).filter((n) => n.includes('.edit-in-claude-'))
   assert.deepEqual(leftovers, [])
 })
 
@@ -258,11 +258,11 @@ test('locate refuses an empty passage and accepts text or a line range', async (
 test('api calls without the session token, or with a wrong one, are refused', async () => {
   const none = await fetch(B + '/api/state')
   assert.equal(none.status, 401)
-  const wrong = await fetch(B + '/api/state', { headers: { 'x-md-bridge-token': 'nope' } })
+  const wrong = await fetch(B + '/api/state', { headers: { 'x-edit-in-claude-token': 'nope' } })
   assert.equal(wrong.status, 401)
   const sse = await fetch(B + '/api/events')
   assert.equal(sse.status, 401)
-  const write = await fetch(B + '/api/quote', { method: 'POST', headers: { 'content-type': 'application/json', 'x-md-bridge': '1' }, body: JSON.stringify({ text: 'x' }) })
+  const write = await fetch(B + '/api/quote', { method: 'POST', headers: { 'content-type': 'application/json', 'x-edit-in-claude': '1' }, body: JSON.stringify({ text: 'x' }) })
   assert.equal(write.status, 401)
 })
 
@@ -280,7 +280,7 @@ test('the /?t= link trades the token for a strict HttpOnly cookie that then auth
 })
 
 test('the server writes its token to a 0600 file under HOME', async () => {
-  const file = path.join(dir, '.claude', 'md-bridge', `token-${PORT}`)
+  const file = path.join(dir, '.claude', 'edit-in-claude', `token-${PORT}`)
   assert.equal((await fs.readFile(file, 'utf8')).trim(), TOKEN)
   assert.equal((await fs.stat(file)).mode & 0o777, 0o600)
 })
@@ -320,14 +320,96 @@ test('preview-arm grants a single-use cookie to a same-origin claim and refuses 
   assert.equal(st.status, 200)
 })
 
+test('HEAD /api/health answers like GET', async () => {
+  const status = await new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port: PORT, path: '/api/health', method: 'HEAD', headers: T }, (res) => {
+      res.resume()
+      resolve(res.statusCode)
+    })
+    req.on('error', reject)
+    req.end()
+  })
+  assert.equal(status, 200)
+})
+
+test('an unchanged PUT does not swallow a pending external change', async () => {
+  await fs.writeFile(path.join(dir, 'echo.md'), 'one\n')
+  const { body: f } = await j('/api/file?path=echo.md')
+  const ctrl = new AbortController()
+  const res = await fetch(`${B}/api/events?path=echo.md`, { signal: ctrl.signal, headers: T })
+  const events = []
+  const reader = (async () => {
+    const dec = new TextDecoder()
+    let buf = ''
+    try {
+      for await (const chunk of res.body) {
+        buf += dec.decode(chunk, { stream: true })
+        let i
+        while ((i = buf.indexOf('\n\n')) >= 0) {
+          const line = buf.slice(0, i)
+          buf = buf.slice(i + 2)
+          if (line.startsWith('data: ')) events.push(JSON.parse(line.slice(6)))
+        }
+      }
+    } catch {}
+  })()
+  await sleep(200)
+  await fs.writeFile(path.join(dir, 'echo.md'), 'two\n')
+  // Same content as disk, still inside the 250ms watcher debounce: the PUT
+  // reports "unchanged" and must not mark the external change as seen.
+  const same = await put({ path: 'echo.md', content: 'two\n', baseHash: f.hash })
+  assert.equal(same.status, 200)
+  assert.equal(same.body.unchanged, true)
+  await sleep(700)
+  const changed = events.filter((e) => e.type === 'file-changed')
+  assert.equal(changed.length, 1)
+  assert.equal(changed[0].content, 'two\n')
+  ctrl.abort()
+  await reader
+})
+
+test('creating a file through a dangling symlink is refused and writes nothing', async () => {
+  await fs.symlink('absent-create.txt', path.join(dir, 'dangling-create.md'))
+  const r = await post('/api/current', { path: 'dangling-create.md', create: true })
+  assert.equal(r.status, 400)
+  assert.equal(await fs.readlink(path.join(dir, 'dangling-create.md')), 'absent-create.txt')
+  await assert.rejects(fs.stat(path.join(dir, 'absent-create.txt')))
+})
+
+test('the CLI starts when the entry point is reached through a symlink', async () => {
+  const link = path.join(dir, 'start-link.mjs')
+  await fs.symlink(path.join(HERE, 'index.mjs'), link)
+  const port = PORT + 4
+  const child = spawn(process.execPath, [link], {
+    env: { ...process.env, EDIT_IN_CLAUDE_PORT: String(port), EDIT_IN_CLAUDE_ROOT: dir, HOME: dir },
+  })
+  try {
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('no EDIT_IN_CLAUDE_READY')), 5000)
+      child.stdout.on('data', (d) => {
+        if (String(d).includes('EDIT_IN_CLAUDE_READY')) {
+          clearTimeout(timer)
+          resolve()
+        }
+      })
+      child.on('exit', (code) => {
+        clearTimeout(timer)
+        reject(new Error(`exited ${code}`))
+      })
+    })
+  } finally {
+    child.kill()
+  }
+})
+
 test('keep-alive relay on an assigned preview port gates access and forwards quotes to the primary bridge', async () => {
   const relayPort = PORT + 1
   const relay = spawn(process.execPath, [path.join(HERE, 'index.mjs'), '--keep-alive'], {
-    env: { ...process.env, PORT: String(relayPort), MD_BRIDGE_PORT: String(PORT), MD_BRIDGE_ROOT: dir, HOME: dir },
+    env: { ...process.env, PORT: String(relayPort), EDIT_IN_CLAUDE_PORT: String(PORT), EDIT_IN_CLAUDE_ROOT: dir, HOME: dir },
   })
   try {
     await new Promise((res, rej) => {
-      relay.stdout.on('data', (d) => String(d).includes('MD_BRIDGE_RELAY') && res())
+      relay.stdout.on('data', (d) => String(d).includes('EDIT_IN_CLAUDE_RELAY') && res())
       relay.on('exit', rej)
     })
     assert.equal((await fetch(`http://127.0.0.1:${relayPort}/api/state`)).status, 401)
@@ -342,7 +424,7 @@ test('keep-alive relay on an assigned preview port gates access and forwards quo
     const cookie = claim.cookie.split(';')[0]
     const q = await fetch(`http://127.0.0.1:${relayPort}/api/quote`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-md-bridge': '1', cookie },
+      headers: { 'content-type': 'application/json', 'x-edit-in-claude': '1', cookie },
       body: JSON.stringify({ source: 'a.md', text: 'relayed quote', prompt: 'via preview' }),
     })
     assert.equal(q.status, 200)
@@ -353,4 +435,53 @@ test('keep-alive relay on an assigned preview port gates access and forwards quo
   } finally {
     relay.kill()
   }
+})
+
+test('saving keeps the original file permissions', async () => {
+  const file = path.join(dir, 'private.md')
+  await fs.writeFile(file, 'secret\n', { mode: 0o600 })
+  await fs.chmod(file, 0o600)
+  const { body: f } = await j('/api/file?path=private.md')
+  const r = await put({ path: 'private.md', content: 'still secret\n', baseHash: f.hash })
+  assert.equal(r.status, 200)
+  assert.equal((await fs.stat(file)).mode & 0o777, 0o600)
+})
+
+test('SSE reports an edit made through the real path of a symlinked file', async () => {
+  // Outside the root, so no watcher on the root directory can see it by accident.
+  const elsewhere = await fs.mkdtemp(path.join(os.tmpdir(), 'edit-in-claude-target-'))
+  await fs.writeFile(path.join(elsewhere, 'real.md'), 'one\n')
+  await fs.symlink(path.join(elsewhere, 'real.md'), path.join(dir, 'via-link.md'))
+  await j('/api/file?path=via-link.md')
+  // macOS reports the link's own creation late; let it drain so it cannot
+  // stand in for the edit below.
+  await sleep(1200)
+  const ctrl = new AbortController()
+  const res = await fetch(`${B}/api/events?path=via-link.md`, { signal: ctrl.signal, headers: T })
+  const events = []
+  const reader = (async () => {
+    const dec = new TextDecoder()
+    let buf = ''
+    try {
+      for await (const chunk of res.body) {
+        buf += dec.decode(chunk, { stream: true })
+        let i
+        while ((i = buf.indexOf('\n\n')) >= 0) {
+          const line = buf.slice(0, i)
+          buf = buf.slice(i + 2)
+          if (line.startsWith('data: ')) events.push(JSON.parse(line.slice(6)))
+        }
+      }
+    } catch {}
+  })()
+  await sleep(200)
+  await fs.writeFile(path.join(elsewhere, 'real.md'), 'two\n')
+  await sleep(700)
+  const changed = events.filter((e) => e.type === 'file-changed')
+  assert.equal(changed.length, 1)
+  assert.equal(changed[0].content, 'two\n')
+  assert.equal(changed[0].path, path.join(dir, 'via-link.md'))
+  ctrl.abort()
+  await reader
+  await fs.rm(elsewhere, { recursive: true, force: true })
 })

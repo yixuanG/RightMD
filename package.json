@@ -1,14 +1,29 @@
 {
-  "name": "rea-md-editor",
+  "name": "edit-in-claude",
   "version": "0.1.0",
-  "private": true,
+  "description": "Local-first Markdown side editor for coding agents: quote a selection plus an instruction into the chat, and jump back to every edit.",
+  "license": "MIT",
+  "author": "Yixuan Guo",
   "type": "module",
-  "description": "WorkBuddy-style WYSIWYG markdown side editor for Claude Code desktop, with selection-quote-to-chat",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "keywords": [
+    "markdown",
+    "editor",
+    "milkdown",
+    "claude-code",
+    "local-first",
+    "wysiwyg"
+  ],
   "scripts": {
     "dev": "vite web",
     "build": "vite build web",
     "start": "node server/index.mjs",
-    "test": "node --test server/*.test.mjs"
+    "install-mod": "node scripts/install-mod.mjs",
+    "test": "node --test server/*.test.mjs test/*.test.mjs",
+    "smoke": "node scripts/smoke.mjs",
+    "check": "npm run build && npm test"
   },
   "devDependencies": {
     "vite": "^8.3.8"
