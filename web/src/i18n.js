@@ -61,6 +61,9 @@ const zh = {
   'mermaid.empty': '输入 Mermaid 源码后显示图表',
   'mermaid.alt': 'Mermaid 图表',
   'mermaid.error': '图表无法预览，请检查 Mermaid 源码。',
+  'code.copy': '复制',
+  'code.searchLanguage': '搜索语言',
+  'code.noLanguage': '没有匹配的语言',
 
   'picker.placeholder': '搜索文件，或输入新文件的路径',
   'picker.aria': '搜索文件',
@@ -150,6 +153,9 @@ const en = {
   'mermaid.empty': 'Enter Mermaid source to see the diagram',
   'mermaid.alt': 'Mermaid diagram',
   'mermaid.error': 'This diagram cannot be previewed. Check the Mermaid source.',
+  'code.copy': 'Copy',
+  'code.searchLanguage': 'Search language',
+  'code.noLanguage': 'No matching language',
 
   'picker.placeholder': 'Search files, or type a path to create one',
   'picker.aria': 'Search files',

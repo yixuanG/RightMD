@@ -66,7 +66,10 @@ export const routes = [
     method: 'POST',
     path: '/api/root',
     handler: async ({ res, body }) => {
-      const dir = path.resolve(String((await body()).root || ''))
+      const root = (await body()).root
+      // An empty root would resolve to the server's own cwd: refuse it instead.
+      if (typeof root !== 'string' || !root.trim()) throw httpError(400, 'root required')
+      const dir = path.resolve(root)
       const st = await fsp.stat(dir).catch(() => null)
       if (!st?.isDirectory()) throw httpError(400, 'not a directory')
       setRoot(dir)
@@ -257,8 +260,12 @@ export const routes = [
       const abs = resolvePath(b.path)
       const text = typeof b.text === 'string' ? b.text.trim() : ''
       if (!text && !b.lines) throw httpError(400, 'text or lines required')
-      if (b.lines != null && !/^\d+(-\d+)?$/.test(String(b.lines)))
-        throw httpError(400, 'lines must look like 12 or 12-14')
+      if (b.lines != null) {
+        const m = String(b.lines).match(/^(\d+)(?:-(\d+))?$/)
+        const first = Number(m?.[1])
+        const last = Number(m?.[2] ?? m?.[1])
+        if (!m || first < 1 || last < first) throw httpError(400, 'lines must look like 12 or 12-14 (from 1, ascending)')
+      }
       const isFile = await fsp.stat(abs).then((s) => s.isFile()).catch(() => false)
       if (!isFile) throw httpError(404, `not found: ${rel(abs)}`)
       if (state.current !== abs) {

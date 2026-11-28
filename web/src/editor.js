@@ -2,6 +2,7 @@
 // and the lossless writeback (preserve.js) that keeps untouched blocks byte-exact.
 import { Crepe } from '@milkdown/crepe'
 import { setCodeMirrorTheme } from '@milkdown/crepe/feature/code-mirror'
+import { oneDark } from '@codemirror/theme-one-dark'
 import { editorViewCtx, remarkCtx, schemaCtx, serializerCtx } from '@milkdown/kit/core'
 import { $prose, getMarkdown, replaceAll } from '@milkdown/kit/utils'
 import { Plugin, PluginKey } from '@milkdown/kit/prose/state'
@@ -16,6 +17,10 @@ import { t } from './i18n.js'
 import { isDark } from './prefs.js'
 
 export const hlKey = new PluginKey('eic-highlight')
+
+// Code blocks: Crepe's own dark theme in dark mode, CodeMirror's plain one in light.
+const codeTheme = () => (isDark() ? oneDark : [])
+addEventListener('eic-theme', () => app.crepe?.editor.action(setCodeMirrorTheme(codeTheme())))
 
 // One decoration slot: an inline range (quote selection) or a set of whole
 // blocks (locate by line range), cleared by dispatching meta = null.
@@ -70,6 +75,10 @@ export function createEditor(ctx) {
         [Crepe.Feature.CodeMirror]: {
           renderPreview: renderMermaidPreview,
           previewLabel: t('mermaid.previewLabel'),
+          previewLoading: t('mermaid.drawing'),
+          copyText: t('code.copy'),
+          searchPlaceholder: t('code.searchLanguage'),
+          noResultText: t('code.noLanguage'),
           previewToggleText: (previewOnly) => (previewOnly ? t('mermaid.editSource') : t('mermaid.previewOnly')),
         },
         [Crepe.Feature.Toolbar]: {
@@ -92,7 +101,7 @@ export function createEditor(ctx) {
       })
     })
     await crepe.create()
-    if (!isDark()) crepe.editor.action(setCodeMirrorTheme([]))
+    crepe.editor.action(setCodeMirrorTheme(codeTheme()))
     app.crepe = crepe
     return crepe
   }

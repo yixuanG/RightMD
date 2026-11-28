@@ -92,7 +92,7 @@ test('md_locate tool forwards top-level path and text arguments to /api/locate',
     }
     return { value: { status: 200, ok: true, headers: {}, text: '{"ok":true}' } }
   })
-  const res = await $.tool.run({ tool: 'mcp__edit-in-claude__md_locate', path: 'mod/README.md', text: 'Mermaid 图表' })
+  const res = await $.tool.run({ tool: 'mcp__edit-in-claude__md_locate', tool_use_id: 'locate-1', path: 'mod/README.md', text: 'Mermaid 图表' })
   expect(res).toEqual({ result: 'shown in the editor: mod/README.md' })
   expect(located).toEqual({ path: 'mod/README.md', text: 'Mermaid 图表' })
 })
@@ -177,5 +177,47 @@ test('a reference deleted from the prompt leaves its quote out', async ($, on) =
   await $.prompt.submit({ text: 'never mind', wait: false, origin: { kind: 'composer' } })
   await clock.settle()
   expect(sent[0]).toEqual([])
+})
+
+test('a direct send carries the whole quote and stages nothing', async ($, on) => {
+  const clock = mock.clock(on)
+  const quote = { id: 9, source: 'b.md', text: 'passage', prompt: 'Fix it', lines: '4', mode: 'send' }
+  let waiting = true
+  const sent: { text: string; context: readonly string[] }[] = []
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('tool.register', (_, e) => ({ value: { tool: e.name } }))
+  on('process.hookEnv', () => ({ value: { HOME: '/mock-home' } }))
+  on('process.run', () => ({ value: { stdout: 'test-session', stderr: '', exitCode: 0, isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('http.fetch', (_, e) => {
+    const pathname = new URL(e.url).pathname
+    let result: unknown = { ok: true }
+    if (pathname === '/api/quotes') result = { quotes: waiting ? [quote] : [] }
+    if (pathname === '/api/state') result = { root: '/', current: '/b.md', currentRel: 'b.md' }
+    if (pathname === '/api/quotes/ack') waiting = false
+    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify(result) } }
+  })
+  on('prompt.submit', (_, e) => {
+    sent.push({ text: e.text, context: e.context ?? [] })
+    return { text: e.text, context: e.context }
+  })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.advance(600)
+  expect(waiting).toBe(false)
+  expect(sent[0]?.text).toBe('<selection_quote source="b.md" lines="4">\npassage\n</selection_quote>\nFix it')
+})
+
+test('an expired staged quote is not attached', async ($, on) => {
+  const clock = mock.clock(on)
+  const old = [{ ref: '‹a.md:1›', quote: 'stale passage', at: Date.now() - 25 * 3600 * 1000 }]
+  on('state.get', () => ({ value: { version: 1, value: { shape: 'staged-1', value: old } } }))
+  let context: readonly string[] = ['unset']
+  on('prompt.submit', (_, e) => {
+    context = e.context ?? []
+    return { text: e.text, context: e.context }
+  })
+  await $.prompt.submit({ text: '‹a.md:1› inspect', wait: false, origin: { kind: 'composer' } })
+  await clock.settle()
+  expect(context).toEqual([])
 })
 
