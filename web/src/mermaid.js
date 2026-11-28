@@ -1,3 +1,39 @@
+import { t } from './i18n.js'
+import { isDark } from './prefs.js'
+const FONT = "-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', sans-serif"
+const LIGHT = {
+  darkMode: false,
+  background: '#f1efe7',
+  primaryColor: '#faf9f5',
+  primaryTextColor: '#1f1e1d',
+  primaryBorderColor: '#b56e52',
+  secondaryColor: '#f1efe7',
+  tertiaryColor: '#eae6dc',
+  lineColor: '#757168',
+  textColor: '#1f1e1d',
+  mainBkg: '#faf9f5',
+  noteBkgColor: '#f5ebd6',
+  noteBorderColor: '#c9a66b',
+  noteTextColor: '#1f1e1d',
+  fontFamily: FONT,
+}
+const DARK = {
+  darkMode: true,
+  background: '#2b2a26',
+  primaryColor: '#35332e',
+  primaryTextColor: '#eceae4',
+  primaryBorderColor: '#c47a5e',
+  secondaryColor: '#262521',
+  tertiaryColor: '#3d3b34',
+  lineColor: '#9c988e',
+  textColor: '#eceae4',
+  mainBkg: '#35332e',
+  noteBkgColor: '#3d3524',
+  noteBorderColor: '#b58a3b',
+  noteTextColor: '#eceae4',
+  fontFamily: FONT,
+}
+
 let previewId = 0
 let renderer
 
@@ -8,7 +44,9 @@ async function loadRenderer() {
     securityLevel: 'strict',
     htmlLabels: false,
     suppressErrorRendering: true,
-    theme: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'neutral',
+    // Warm nodes on the editor's own surfaces, matching style.css.
+    theme: 'base',
+    themeVariables: isDark() ? DARK : LIGHT,
     secure: [...mermaid.mermaidAPI.defaultConfig.secure, 'htmlLabels', 'themeCSS'],
   })
   return mermaid
@@ -20,7 +58,7 @@ export function renderMermaidPreview(language, source) {
   placeholder.id = `eic-diagram-${++previewId}`
   placeholder.className = 'mermaid-preview'
   placeholder.setAttribute('aria-live', 'polite')
-  placeholder.textContent = source.trim() ? '正在绘制图表…' : '输入 Mermaid 源码后显示图表'
+  placeholder.textContent = source.trim() ? t('mermaid.drawing') : t('mermaid.empty')
   if (!source.trim()) return placeholder
 
   // Milkdown sanitizes and copies this placeholder into the preview panel.
@@ -39,13 +77,13 @@ export function renderMermaidPreview(language, source) {
       const width = Number(viewBox?.trim().split(/[\s,]+/)[2])
       const image = new Image()
       if (width > 0) image.width = Math.ceil(width)
-      image.alt = diagram.querySelector('title')?.textContent || 'Mermaid 图表'
+      image.alt = diagram.querySelector('title')?.textContent || t('mermaid.alt')
       image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
       await image.decode()
       if (panel.isConnected) panel.replaceChildren(image)
     } catch {
       panel.classList.add('mermaid-preview-error')
-      panel.textContent = '图表无法预览，请检查 Mermaid 源码。'
+      panel.textContent = t('mermaid.error')
     }
   }, 240)
   return placeholder

@@ -1,6 +1,7 @@
 // Heading outline. A side rail on wide panes, an overlay drawer on narrow ones.
 import { $, h, scrollBehavior } from './dom.js'
 import { app } from './state.js'
+import { t } from './i18n.js'
 
 const narrowPane = matchMedia('(max-width: 700px)')
 
@@ -29,7 +30,7 @@ export function createOutline(ctx) {
     })
     const min = Math.min(...items.map((i) => i.level))
     o.replaceChildren(
-      h('div', { class: 'ol-head' }, '大纲'),
+      h('div', { class: 'ol-head' }, t('outline')),
       ...(items.length
         ? items.map((it) =>
             h(
@@ -50,7 +51,7 @@ export function createOutline(ctx) {
               it.text,
             ),
           )
-        : [h('div', { class: 'ol-none' }, '没有标题')]),
+        : [h('div', { class: 'ol-none' }, t('outline.none'))]),
     )
   }
 

@@ -290,6 +290,12 @@ async function main() {
       ],
     })
 
+    // Pin the editor's own settings so the recording never depends on this
+    // machine's language or theme: English UI, light theme.
+    await send('Page.addScriptToEvaluateOnNewDocument', {
+      source: `try { localStorage.setItem('eic-prefs', JSON.stringify({ theme: 'light', lang: 'en' })) } catch {}`,
+    })
+
     const url = `http://127.0.0.1:${port}/?t=${encodeURIComponent(token)}&file=${encodeURIComponent(docPath)}`
     await send('Page.navigate', { url })
 
@@ -405,9 +411,9 @@ async function main() {
     await sleep(250)
     await typeSlowly(TYPED_SENTENCE, 38)
 
-    // Wait for the real 1.2s autosave to write to disk and show "已保存"
+    // Wait for the real 1.2s autosave to write to disk and show "Saved"
     await waitFor(() =>
-      evaluate(`document.querySelector('#status').textContent === '已保存' && !window.__eic.hasLocalEdits()`),
+      evaluate(`document.querySelector('#status').textContent === 'Saved' && !window.__eic.hasLocalEdits()`),
     )
     await sleep(1200)
 
@@ -472,7 +478,7 @@ async function main() {
       clickCount: 1,
     })
 
-    // Pause so the selection + Milkdown floating toolbar ("AI 编辑") are clearly visible
+    // Pause so the selection + Milkdown floating toolbar ("AI edit") are clearly visible
     await sleep(900)
 
     // Press ⌘L to open the quote popover
@@ -497,7 +503,7 @@ async function main() {
     await typeSlowly(QUOTE_INSTRUCTION, 40)
     await sleep(1500)
 
-    // Confirm insert with Enter ("加入对话")
+    // Confirm insert with Enter ("Add to chat")
     await send('Input.dispatchKeyEvent', {
       type: 'keyDown',
       key: 'Enter',
@@ -512,7 +518,7 @@ async function main() {
     })
 
     await waitFor(() =>
-      evaluate(`!document.querySelector('.qp') && document.querySelector('#toasts').innerText.includes('引用已加入对话队列')`),
+      evaluate(`!document.querySelector('.qp') && document.querySelector('#toasts').innerText.includes('Quote queued for the chat')`),
     )
 
     // Simulate the Claude Code mod polling /api/quotes and acknowledging delivery
@@ -521,7 +527,7 @@ async function main() {
     if (quotes.length) {
       await apiFetch('/api/quotes/ack', 'POST', { ids: quotes.map((q) => q.id) })
     }
-    await waitFor(() => evaluate(`document.querySelector('#status').textContent === '引用已投递'`))
+    await waitFor(() => evaluate(`document.querySelector('#status').textContent === 'Quote delivered'`))
     await sleep(1400)
 
     // ------------------------------------------------------------------
@@ -536,7 +542,7 @@ async function main() {
 
     await waitFor(() =>
       evaluate(
-        `document.querySelector('.milkdown').innerText.includes('webhook.async_delivery=false') && document.querySelector('#toasts').innerText.includes('已同步磁盘上的改动')`,
+        `document.querySelector('.milkdown').innerText.includes('webhook.async_delivery=false') && document.querySelector('#toasts').innerText.includes('Synced changes from disk')`,
       ),
     )
     await sleep(2000)

@@ -3,6 +3,7 @@
 import { $, h, modal } from './dom.js'
 import { api } from './api.js'
 import { app } from './state.js'
+import { t } from './i18n.js'
 
 export function createPicker(ctx) {
   async function loadFileList() {
@@ -45,14 +46,14 @@ export function createPicker(ctx) {
     ctx.quote.close()
     const input = h('input', {
       id: 'file-search',
-      placeholder: '搜索文件，或输入新文件的路径',
-      'aria-label': '搜索文件',
+      placeholder: t('picker.placeholder'),
+      'aria-label': t('picker.aria'),
       spellcheck: 'false',
       autofocus: true,
     })
-    const list = h('div', { class: 'pick-list' }, h('div', { class: 'pick-none', role: 'status' }, '正在读取项目文件…'))
+    const list = h('div', { class: 'pick-list' }, h('div', { class: 'pick-none', role: 'status' }, t('picker.loading')))
     const error = h('div', { class: 'pick-error', role: 'status', hidden: true })
-    const close = modal('打开文件', h('div', { class: 'picker' }, input, error, list))
+    const close = modal(t('file.open'), h('div', { class: 'picker' }, input, error, list))
     let items
     let sel = 0
     let busy = false
@@ -70,11 +71,11 @@ export function createPicker(ctx) {
         }
         if ((await ctx.tabs.switchTo(path)) || app.pendingDisk) close()
         else {
-          error.textContent = '无法打开文件。请检查当前文件的保存状态或所选路径。'
+          error.textContent = t('picker.openError')
           error.hidden = false
         }
       } catch (e) {
-        error.textContent = `新建失败。${e.message}`
+        error.textContent = t('picker.createFailed', { msg: e.message })
         error.hidden = false
       } finally {
         busy = false
@@ -99,11 +100,11 @@ export function createPicker(ctx) {
           ? h(
               'button',
               { class: `pick-item create${sel === shown.length ? ' sel' : ''}`, onclick: () => choose(q, true) },
-              `新建 ${q}`,
+              t('picker.create', { name: q }),
             )
           : null,
         !shown.length && !creatable
-          ? h('div', { class: 'pick-none', role: 'status' }, q ? '没有匹配的文件' : '输入文件名，例如 notes.md，即可新建。')
+          ? h('div', { class: 'pick-none', role: 'status' }, q ? t('picker.noMatch') : t('picker.typeToCreate'))
           : null,
       )
       list.querySelector('.sel')?.scrollIntoView({ block: 'nearest' })
@@ -132,7 +133,7 @@ export function createPicker(ctx) {
       items = files.items
       if (input.isConnected) render()
     } catch (e) {
-      list.replaceChildren(h('div', { class: 'pick-none', role: 'status' }, `无法读取文件。${e.message}`))
+      list.replaceChildren(h('div', { class: 'pick-none', role: 'status' }, t('picker.readError', { msg: e.message })))
     }
   }
 
