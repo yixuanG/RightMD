@@ -6,6 +6,17 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Quotes no longer paste a `<selection_quote>` block into the prompt box. The box
+  shows a short reference (`‹docs/plan.md:12-14›`) with the instruction, and the
+  passage is attached as context when that prompt is sent.
+- Headings use the system sans font instead of a serif stack.
+
+### Added
+
+- Settings menu (theme, language), English UI, Claude-aligned palette.
+
 ## [0.1.0] - 2026-11-28
 
 First public snapshot, published as **EditInClaude** (`edit-in-claude`).

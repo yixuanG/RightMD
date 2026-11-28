@@ -17,7 +17,7 @@ Writing specs, design docs, or notes with a coding agent usually means bouncing 
 ## Features
 
 - **WYSIWYG Markdown editing**: powered by [Milkdown Crepe](https://milkdown.dev/) with file tabs (auto-saves before switching), `⌘P` fuzzy quick open and file creation, heading outline, read-only source view, live Mermaid diagram previews, LaTeX math, light/dark themes, and 1.2s autosave.
-- **Selection-to-chat quoting (`⌘L`)**: highlight any passage and attach a one-line instruction; it arrives in Claude Code as a `<selection_quote>` block with file path, nearest heading, and line range — inserted into the composer, sent immediately, or parked to ride along with your next message if the desktop composer rejects direct fill.
+- **Selection-to-chat quoting (`⌘L`)**: highlight any passage and attach a one-line instruction; the composer shows a short reference like `‹docs/plan.md:12-14›` next to your instruction, and the passage itself (file path, nearest heading, line range) is attached as context when you send — inserted into the composer, sent immediately, or parked to ride along with your next message if the desktop composer rejects direct fill.
 - **Agent-to-editor jump-back**: `/md-locate` or the `md_locate` tool opens the target file if needed, scrolls to the excerpt or line range, and flashes it in place.
 - **Byte-exact preservation**: untouched Markdown blocks and YAML frontmatter are written back byte-for-byte; only edited blocks are re-serialized so diffs stay minimal.
 - **Conflict-safe local sync**: every write checks `baseHash` under a per-path lock, external edits stream over SSE, and concurrent changes open a diff bar (load disk version vs. overwrite) instead of silently clobbering edits.
@@ -92,13 +92,18 @@ echo "http://127.0.0.1:4517/?t=$(cat ~/.claude/edit-in-claude/token-4517)"
 | Editor shortcut | `⌘S` / `Ctrl+S` | Save immediately (autosave also triggers 1.2s after edits) |
 | Editor settings | Gear icon, top right | Theme (System / Light / Dark) and UI language (中文 / English), stored in this browser only |
 
-Quotes delivered to the chat follow this format:
+The composer shows only a reference and your instruction:
+
+```text
+‹docs/plan.md:12-14› Tighten this section and add a rollback step.
+```
+
+When you send, the passage rides along as context for Claude. Delete the reference before sending and the passage stays out:
 
 ```xml
-<selection_quote source="docs/plan.md" heading="## Rollout" lines="12-14">
+<selection_quote source="docs/plan.md" heading="## Rollout" lines="12-14" ref="‹docs/plan.md:12-14›">
 Selected passage from the editor
 </selection_quote>
-Tighten this section and add a rollback step.
 ```
 
 ## Configuration

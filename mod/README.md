@@ -23,11 +23,20 @@ main conversation.
 
 ## Quote format
 
+The prompt box gets a reference and the instruction:
+
 ```
-<selection_quote source="docs/plan.md" heading="## Approach" lines="12-14">
+‹docs/plan.md:12-14› your instruction
+```
+
+The quote is kept in session state (`staged`) and attached as context by the
+mod's `prompt.submit` hook when a prompt still containing the reference is
+sent (a deleted reference drops it):
+
+```
+<selection_quote source="docs/plan.md" heading="## Approach" lines="12-14" ref="‹docs/plan.md:12-14›">
 the selected text
 </selection_quote>
-your instruction
 ```
 
 ## Editor actions
