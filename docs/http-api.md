@@ -2,7 +2,7 @@
 
 The bridge listens on `127.0.0.1:4517` by default (`EDIT_IN_CLAUDE_PORT`).
 
-Every `/api` call needs the session token, either as `x-edit-in-claude-token: <token>`
+Every `/api` call except `GET /api/preview-claim` (see below) needs the session token, either as `x-edit-in-claude-token: <token>`
 or as the `eic_<port>` HttpOnly cookie. The token is in
 `~/.claude/edit-in-claude/token-<port>` (mode 0600) and printed nowhere else.
 Mutations also need `x-edit-in-claude: 1`; the Host header must be `127.0.0.1:<port>`
@@ -61,6 +61,7 @@ A `PUT` whose `content` already matches the disk returns
 | POST | `/api/preview-arm` | opens a 15s window |
 | GET | `/api/preview-claim` | same-origin document claims the cookie once |
 | GET | `/api/health` | `{ ok, root, pid, quotes }` |
+| any | `/api/noop` | `204`; the editor's `beforeunload` beacon |
 
 `preview-arm` + `preview-claim` are how the Desktop Preview pane gets a session
 without putting the token in its URL.

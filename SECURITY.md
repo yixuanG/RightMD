@@ -18,8 +18,8 @@ multi-user server and must never be exposed beyond `127.0.0.1`.
   are resolved first and the target's extension is checked; a Markdown symlink
   pointing at another file type is refused.
 - Image responses (`/api/asset`) carry
-  `Content-Security-Policy: default-src 'none'; sandbox` and `nosniff`, and SVG
-  is served `inline` only after the path checks.
+  `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox`
+  and `nosniff`, and SVG is served `inline` only after the path checks.
 - Mermaid renders with `securityLevel: 'strict'`, no HTML labels, and the
   result is displayed as an `<img>` so SVG scripts cannot run.
 
