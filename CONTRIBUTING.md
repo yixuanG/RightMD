@@ -41,6 +41,7 @@ Open `http://localhost:4517/?t=<token>` once to get the cookie. It is host-scope
 
 ```bash
 npm test                      # server + preserve suites (no network)
+npm run check                 # build + npm test, what CI runs
 claude plugin test mod        # mod hook tests (needs the Claude Code CLI)
 npm run smoke                 # drives the real UI in headless Chrome (optional)
 ```

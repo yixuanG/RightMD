@@ -125,8 +125,9 @@ let launch: { node: string; server: string } | null = null
 let launchError = ''
 
 // Where the bridge lives is machine-specific, so it is resolved at runtime:
-//   1. EDIT_IN_CLAUDE_SERVER / EDIT_IN_CLAUDE_NODE from the session environment
+//   1. EDIT_IN_CLAUDE_SERVER from the session environment
 //   2. ~/.claude/edit-in-claude/config.json, written by `npm run install-mod`
+// EDIT_IN_CLAUDE_NODE overrides the node binary in either case.
 export async function resolveLaunch($: EngineInterface): Promise<{ node: string; server: string } | null> {
   if (launch) return launch
   const env = await $.process.hookEnv().catch(() => ({}) as Record<string, string>)
@@ -140,7 +141,7 @@ export async function resolveLaunch($: EngineInterface): Promise<{ node: string;
     try {
       const cfg = JSON.parse(r.stdout) as { server?: string; node?: string }
       if (cfg.server) {
-        launch = { node: cfg.node || 'node', server: cfg.server }
+        launch = { node: env.EDIT_IN_CLAUDE_NODE || cfg.node || 'node', server: cfg.server }
         return launch
       }
     } catch {}

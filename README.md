@@ -1,12 +1,14 @@
 # EditInClaude
 
+English | [简体中文](README.zh-CN.md)
+
 [![CI](https://github.com/yixuanG/edit-in-claude/actions/workflows/ci.yml/badge.svg)](https://github.com/yixuanG/edit-in-claude/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D22.12-brightgreen.svg)](package.json)
 
 Local-first WYSIWYG Markdown side editor for Claude Code (CLI and Desktop): edit `.md` files beside the chat, press `⌘L` to quote a selection with an instruction into the conversation, and jump back to every edit the agent makes.
 
-![EditInClaude editor](docs/editor.png)
+![EditInClaude demo](docs/demo.gif)
 
 ## Why
 
