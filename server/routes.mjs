@@ -1,0 +1,285 @@
+// The HTTP API. One entry per endpoint: add a route here and it is live.
+// Handlers run after the session token check (see app.mjs) and throw httpError
+// for anything that is not a 200.
+//
+//   { method, path, handler({ req, res, url, body }) }
+//
+// `method: '*'` accepts any verb. `body()` parses the JSON body on demand.
+import fsp from 'node:fs/promises'
+import path from 'node:path'
+
+import { PREVIEW_ARM_MS } from './config.mjs'
+import { httpError } from './errors.mjs'
+import { readBody, send } from './http.mjs'
+import { readFile, writeFile } from './files.mjs'
+import { listMarkdown, resolveFilePath, resolvePath } from './paths.mjs'
+import {
+  ackQuotes,
+  enqueueQuote,
+  getRoot,
+  recordReport,
+  rel,
+  setRoot,
+  sseClients,
+  state,
+  touchRecent,
+} from './store.mjs'
+import { broadcast, watchFile } from './watch.mjs'
+
+const IMG = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.svg': 'image/svg+xml',
+  '.avif': 'image/avif',
+}
+
+export const routes = [
+  {
+    method: 'POST',
+    path: '/api/preview-arm',
+    handler: ({ res }) => {
+      state.previewArmUntil = Date.now() + PREVIEW_ARM_MS
+      return send(res, 200, { ok: true })
+    },
+  },
+  {
+    method: '*',
+    path: '/api/health',
+    handler: ({ res }) =>
+      send(res, 200, { ok: true, root: getRoot(), pid: process.pid, quotes: state.quotes.length }),
+  },
+  {
+    method: 'GET',
+    path: '/api/state',
+    handler: ({ res }) =>
+      send(res, 200, {
+        root: getRoot(),
+        current: state.current,
+        currentRel: state.current && rel(state.current),
+        recent: state.recent.map((a) => ({ path: a, rel: rel(a), name: path.basename(a) })),
+      }),
+  },
+  {
+    method: 'POST',
+    path: '/api/root',
+    handler: async ({ res, body }) => {
+      const dir = path.resolve(String((await body()).root || ''))
+      const st = await fsp.stat(dir).catch(() => null)
+      if (!st?.isDirectory()) throw httpError(400, 'not a directory')
+      setRoot(dir)
+      broadcast({ type: 'root', root: dir })
+      return send(res, 200, { root: dir })
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/current',
+    handler: async ({ res, body }) => {
+      const b = await body()
+      const abs = resolvePath(b.path)
+      // Only ENOENT means "not there"; a permission error must not turn into a create.
+      const st = await fsp.stat(abs).catch((e) => {
+        if (e.code === 'ENOENT') return null
+        throw e
+      })
+      if (st && !st.isFile()) throw httpError(400, `not a file: ${abs}`)
+      if (!st) {
+        if (!b.create) throw httpError(404, `not found: ${abs}`)
+        // Resolve symlinks exactly like PUT: never create a file through a link.
+        const target = await resolveFilePath(abs, true)
+        await fsp.mkdir(path.dirname(target), { recursive: true })
+        try {
+          await fsp.writeFile(target, '', { encoding: 'utf8', flag: 'wx' })
+        } catch (e) {
+          if (e.code !== 'EEXIST') throw e
+          // Appeared between the check and the create: keep what is there.
+          const appeared = await fsp.stat(target).catch(() => null)
+          if (!appeared?.isFile()) throw httpError(409, `path is not a file: ${target}`)
+        }
+      }
+      state.current = abs
+      touchRecent(abs)
+      broadcast({ type: 'open', path: abs, rel: rel(abs) })
+      return send(res, 200, { path: abs, rel: rel(abs) })
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/files',
+    handler: async ({ res }) => {
+      const files = await listMarkdown(getRoot())
+      return send(res, 200, {
+        root: getRoot(),
+        files: files.map((a) => ({ path: a, rel: rel(a), name: path.basename(a) })),
+      })
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/file',
+    handler: async ({ res, url }) => {
+      const abs = resolvePath(url.searchParams.get('path'))
+      const info = await resolveFilePath(abs)
+        .then(readFile)
+        .catch((e) => {
+          throw e.status ? e : httpError(404, `not found: ${abs}`)
+        })
+      state.lastHash.set(abs, info.hash)
+      touchRecent(abs)
+      watchFile(abs)
+      return send(res, 200, { path: abs, rel: rel(abs), name: path.basename(abs), ...info })
+    },
+  },
+  {
+    method: 'PUT',
+    path: '/api/file',
+    handler: async ({ res, body }) => {
+      const b = await body()
+      const requested = resolvePath(b.path)
+      if (typeof b.content !== 'string') throw httpError(400, 'content required')
+      const abs = await resolveFilePath(requested, true)
+      const out = await writeFile(abs, b.content, { baseHash: b.baseHash, force: !!b.force })
+      // Only a real write updates the watcher's view. An "unchanged" PUT must not
+      // swallow an external change that is still inside the watch debounce.
+      if (out.status === 200 && !out.body.unchanged) {
+        state.lastHash.set(requested, out.body.hash)
+        watchFile(requested)
+      }
+      return send(res, out.status, out.body)
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/events',
+    handler: ({ req, res, url }) => {
+      const only = url.searchParams.get('path')
+      res.writeHead(200, {
+        'content-type': 'text/event-stream',
+        'cache-control': 'no-store',
+        connection: 'keep-alive',
+      })
+      res.write(`data: ${JSON.stringify({ type: 'hello', current: state.current })}\n\n`)
+      const client = { res, path: only ? resolvePath(only) : null }
+      sseClients.add(client)
+      const ping = setInterval(() => res.write(': ping\n\n'), 20_000)
+      req.on('close', () => {
+        clearInterval(ping)
+        sseClients.delete(client)
+      })
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/quote',
+    handler: async ({ res, body }) => {
+      const b = await body()
+      if (typeof b.text !== 'string' || !b.text.trim()) throw httpError(400, 'text required')
+      const q = enqueueQuote({
+        source: b.source ? rel(resolvePath(b.source)) : 'untitled.md',
+        text: b.text,
+        prompt: typeof b.prompt === 'string' ? b.prompt : '',
+        lines: typeof b.lines === 'string' ? b.lines : undefined,
+        heading: typeof b.heading === 'string' ? b.heading : undefined,
+        mode: b.mode === 'send' ? 'send' : 'insert',
+      })
+      broadcast({ type: 'quote-queued', id: q.id })
+      return send(res, 200, { id: q.id, queued: state.quotes.length })
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/quotes',
+    handler: ({ res, url }) => {
+      state.lastPollAt = Date.now()
+      state.pollCount += 1
+      state.pollFrom = url.searchParams.get('mod') || 'unknown'
+      return send(res, 200, { quotes: state.quotes })
+    },
+  },
+  {
+    // the mod reports what happened when it tried to deliver a quote
+    method: 'POST',
+    path: '/api/mod-report',
+    handler: async ({ res, body }) => {
+      recordReport(await body())
+      return send(res, 200, { ok: true })
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/mod-report',
+    handler: ({ res }) =>
+      send(res, 200, {
+        reports: state.modReports,
+        lastPollAt: state.lastPollAt,
+        pollCount: state.pollCount,
+        pollFrom: state.pollFrom,
+      }),
+  },
+  {
+    method: 'POST',
+    path: '/api/quotes/ack',
+    handler: async ({ res, body }) => {
+      const b = await body()
+      const ids = new Set(Array.isArray(b.ids) ? b.ids : [])
+      ackQuotes(ids)
+      broadcast({ type: 'quote-delivered', ids: [...ids] })
+      return send(res, 200, { remaining: state.quotes.length })
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/asset',
+    handler: async ({ res, url }) => {
+      const base = resolvePath(url.searchParams.get('base'))
+      const src = decodeURIComponent(String(url.searchParams.get('src') || '').split(/[?#]/)[0])
+      const requested = path.resolve(path.dirname(base), src)
+      if (!IMG[path.extname(requested).toLowerCase()]) throw httpError(400, 'not an image')
+      const abs = await fsp.realpath(requested).catch(() => null)
+      if (!abs) throw httpError(404, 'image not found')
+      const ext = path.extname(abs).toLowerCase()
+      if (!IMG[ext]) throw httpError(400, 'not an image')
+      const buf = await fsp.readFile(abs).catch(() => null)
+      if (!buf) throw httpError(404, 'image not found')
+      if (ext === '.svg') res.setHeader('content-disposition', 'inline')
+      return send(res, 200, buf, { 'content-type': IMG[ext], 'cache-control': 'max-age=60' })
+    },
+  },
+  { method: '*', path: '/api/noop', handler: ({ res }) => send(res, 204, '') },
+  {
+    method: 'POST',
+    path: '/api/locate',
+    handler: async ({ res, body }) => {
+      const b = await body()
+      const abs = resolvePath(b.path)
+      const text = typeof b.text === 'string' ? b.text.trim() : ''
+      if (!text && !b.lines) throw httpError(400, 'text or lines required')
+      if (b.lines != null && !/^\d+(-\d+)?$/.test(String(b.lines)))
+        throw httpError(400, 'lines must look like 12 or 12-14')
+      const isFile = await fsp.stat(abs).then((s) => s.isFile()).catch(() => false)
+      if (!isFile) throw httpError(404, `not found: ${rel(abs)}`)
+      if (state.current !== abs) {
+        state.current = abs
+        touchRecent(abs)
+        broadcast({ type: 'open', path: abs, rel: rel(abs) })
+      }
+      broadcast({ type: 'locate', path: abs, text: String(b.text || ''), lines: b.lines })
+      return send(res, 200, { ok: true })
+    },
+  },
+]
+
+// First route whose path and method match; a handler returning a promise is
+// awaited by app.mjs.
+export function matchRoute(method, pathname) {
+  const route = routes.find((r) => r.path === pathname && (r.method === '*' || r.method === method))
+  if (!route) return null
+  return async (req, res, url) => {
+    let parsed = null
+    const body = async () => (parsed ??= await readBody(req))
+    return route.handler({ req, res, url, body })
+  }
+}

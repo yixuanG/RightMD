@@ -320,6 +320,88 @@ test('preview-arm grants a single-use cookie to a same-origin claim and refuses 
   assert.equal(st.status, 200)
 })
 
+test('HEAD /api/health answers like GET', async () => {
+  const status = await new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port: PORT, path: '/api/health', method: 'HEAD', headers: T }, (res) => {
+      res.resume()
+      resolve(res.statusCode)
+    })
+    req.on('error', reject)
+    req.end()
+  })
+  assert.equal(status, 200)
+})
+
+test('an unchanged PUT does not swallow a pending external change', async () => {
+  await fs.writeFile(path.join(dir, 'echo.md'), 'one\n')
+  const { body: f } = await j('/api/file?path=echo.md')
+  const ctrl = new AbortController()
+  const res = await fetch(`${B}/api/events?path=echo.md`, { signal: ctrl.signal, headers: T })
+  const events = []
+  const reader = (async () => {
+    const dec = new TextDecoder()
+    let buf = ''
+    try {
+      for await (const chunk of res.body) {
+        buf += dec.decode(chunk, { stream: true })
+        let i
+        while ((i = buf.indexOf('\n\n')) >= 0) {
+          const line = buf.slice(0, i)
+          buf = buf.slice(i + 2)
+          if (line.startsWith('data: ')) events.push(JSON.parse(line.slice(6)))
+        }
+      }
+    } catch {}
+  })()
+  await sleep(200)
+  await fs.writeFile(path.join(dir, 'echo.md'), 'two\n')
+  // Same content as disk, still inside the 250ms watcher debounce: the PUT
+  // reports "unchanged" and must not mark the external change as seen.
+  const same = await put({ path: 'echo.md', content: 'two\n', baseHash: f.hash })
+  assert.equal(same.status, 200)
+  assert.equal(same.body.unchanged, true)
+  await sleep(700)
+  const changed = events.filter((e) => e.type === 'file-changed')
+  assert.equal(changed.length, 1)
+  assert.equal(changed[0].content, 'two\n')
+  ctrl.abort()
+  await reader
+})
+
+test('creating a file through a dangling symlink is refused and writes nothing', async () => {
+  await fs.symlink('absent-create.txt', path.join(dir, 'dangling-create.md'))
+  const r = await post('/api/current', { path: 'dangling-create.md', create: true })
+  assert.equal(r.status, 400)
+  assert.equal(await fs.readlink(path.join(dir, 'dangling-create.md')), 'absent-create.txt')
+  await assert.rejects(fs.stat(path.join(dir, 'absent-create.txt')))
+})
+
+test('the CLI starts when the entry point is reached through a symlink', async () => {
+  const link = path.join(dir, 'start-link.mjs')
+  await fs.symlink(path.join(HERE, 'index.mjs'), link)
+  const port = PORT + 4
+  const child = spawn(process.execPath, [link], {
+    env: { ...process.env, MD_BRIDGE_PORT: String(port), MD_BRIDGE_ROOT: dir, HOME: dir },
+  })
+  try {
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('no MD_BRIDGE_READY')), 5000)
+      child.stdout.on('data', (d) => {
+        if (String(d).includes('MD_BRIDGE_READY')) {
+          clearTimeout(timer)
+          resolve()
+        }
+      })
+      child.on('exit', (code) => {
+        clearTimeout(timer)
+        reject(new Error(`exited ${code}`))
+      })
+    })
+  } finally {
+    child.kill()
+  }
+})
+
 test('keep-alive relay on an assigned preview port gates access and forwards quotes to the primary bridge', async () => {
   const relayPort = PORT + 1
   const relay = spawn(process.execPath, [path.join(HERE, 'index.mjs'), '--keep-alive'], {

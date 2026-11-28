@@ -1,66 +1,91 @@
-# md-bridge
+# md-bridge (mod)
 
-Claude Code 桌面端的 Markdown 侧栏编辑器桥接 mod。在编辑器里选中一段文字、写一句要求，就能把「引用 + 要求」送进主对话。
+The Claude Code desktop mod behind the Markdown side editor. Select a passage in
+the editor, write one instruction, and the quote plus the instruction land in the
+main conversation.
 
-| 部分 | 作用 |
+> The editor UI is in Chinese for now. The code and the protocol are
+> language-neutral; strings live in `mod/hooks/register.tsx` and `web/src/`.
+
+| Part | What it does |
 |---|---|
-| 本地服务 | 会话开始时启动 `server/index.mjs`（只监听 127.0.0.1:4517），根目录是当前会话的工作目录 |
-| 引用投递 | 每 600ms 读一次引用队列。能写进输入框就写进去；桌面端输入框写不进去时，引用会跟着你的下一条消息作为上下文一起发给 Claude |
-| 右侧内嵌预览（`md-editor`） | 在 Claude Desktop 右侧 Preview 启动 `md-editor`，直接附着当前 4517 桥接服务并自动完成本机会话授权，左边对话、右边编辑 |
-| 侧栏面板 | 在 Claude Code 输入 `/md` 即可打开面板。从面板点「打开编辑器」进入本地网页编辑器 |
-| 对话里的文件入口 | Claude 的 `Write` 或 `Edit` 完成后，Markdown 或文本文件的操作行下方有「在 Markdown 编辑器打开」 |
-| `/md <路径>` 或 `/md --new <路径>` | 选择已有文件或新建文件，再从面板进入编辑器 |
-| `/md-locate <原文>` | 在当前文件里滚动并高亮这段原文 |
-| `/md-locate <文件>:12-14` 或 `/md-locate <文件> <原文>` | 切换到指定文件并高亮。路径含空格时用双引号括起，例如 `/md-locate "设计 方案.md":12-14` |
-| `md_locate` 工具 | Claude 改完文件后，可以在编辑器里指向改动处 |
-| `md_bridge_status` 工具 | 查看 mod 版本、挂起引用和投递结果 |
-| 标签栏 | 切换前先保存当前文件。保存遇到冲突时保留当前编辑，处理后再切换 |
+| Local server | Starts `server/index.mjs` at session start (listens on 127.0.0.1:4517 only); the workspace root is the session's working directory |
+| Quote delivery | Reads the quote queue every 600ms. If the composer accepts it, the quote is written in; if the desktop composer refuses, the quote rides along with your next message as context |
+| Right-pane preview (`md-editor`) | Starts `md-editor` in Claude Desktop's right Preview pane, attaches to the 4517 bridge and completes local session auth; chat on the left, editor on the right |
+| Side pane | Type `/md` in Claude Code to open the pane. "打开编辑器" opens the local web editor |
+| File links in chat | After a `Write` or `Edit` on a Markdown/text file, the tool row gets "在 Markdown 编辑器打开" |
+| `/md <path>` or `/md --new <path>` | Pick an existing file or create one, then open the editor from the pane |
+| `/md-locate <text>` | Scroll and flash that passage in the current file |
+| `/md-locate <file>:12-14` or `/md-locate <file> <text>` | Switch to that file and highlight. Quote paths with spaces: `/md-locate "design notes.md":12-14` |
+| `md_locate` tool | Lets Claude point at a change after editing a file |
+| `md_bridge_status` tool | Mod build, parked quotes, delivery reports |
+| Tab strip | Saves the current file before switching. A save conflict keeps your edits and blocks the switch |
 
-## 引用格式
+## Quote format
 
 ```
-<selection_quote source="docs/plan.md" heading="## 方案" lines="12-14">
-被选中的原文
+<selection_quote source="docs/plan.md" heading="## Approach" lines="12-14">
+the selected text
 </selection_quote>
-你写的要求
+your instruction
 ```
 
-## 编辑器里的操作
+## Editor actions
 
-| 操作 | 快捷键 |
+| Action | Shortcut |
 |---|---|
-| 引用选中内容（AI 编辑） | ⌘L，或选区浮条上的「AI 编辑」 |
-| 加入对话或直接发送 | ↵ 加入对话，⌘↵ 直接发送，⇧↵ 换行，Esc 关闭 |
-| 搜索、切换、新建文件 | 点顶部文件名，或按 ⌘P |
-| 保存 | ⌘S（另有 1.2 秒自动保存） |
-| 大纲 | 点工具栏的「大纲」，再点标题跳转。窄侧栏里从左边展开 |
+| Quote the selection (AI edit) | ⌘L, or "AI 编辑" on the selection toolbar |
+| Insert into chat / send directly | ↵ inserts, ⌘↵ sends, ⇧↵ newline, Esc closes |
+| Search, switch, create files | Click the file name, or ⌘P |
+| Save | ⌘S (autosave every 1.2s) |
+| Outline | "大纲" in the toolbar, then click a heading. Slides in from the left on a narrow pane |
 
-## Mermaid 图表
+## Mermaid
 
-把图表写进语言标为 `mermaid` 的 Markdown 代码块。编辑器在源码下方显示预览，修改代码后会自动重绘。点「仅看图表」收起源码，点「编辑源码」展开。保存时保留原来的 Mermaid 代码块。
+Write the diagram in a Markdown code block tagged `mermaid`. The editor shows a
+preview under the source and redraws as you type. "仅看图表" hides the source,
+"编辑源码" brings it back. Saving keeps the original Mermaid block.
 
 ````markdown
 ```mermaid
 flowchart LR
-  A[打开文件] --> B[编辑内容] --> C[引用到对话]
+  A[Open file] --> B[Edit] --> C[Quote to chat]
 ```
 ````
 
-## 安全
+## Security
 
-- 服务只绑定 127.0.0.1，并校验 Host 头，防 DNS rebinding。
-- API 和文件变更订阅需要当前服务的会话凭证。写操作另需 `x-md-bridge: 1` 请求头。
-- 只读写 `.md` / `.markdown` / `.mdx` / `.txt`。软链接按真实目标校验类型。图片接口带 CSP 沙箱。
-- 保存时比对 hash：磁盘上的文件被别人改过，就拦下这次保存，显示冲突条和差异。
+- Binds 127.0.0.1 only and checks the Host header (DNS-rebinding guard).
+- API calls and the change stream need this server's session token. Writes also
+  need the `x-md-bridge: 1` header.
+- Only `.md` / `.markdown` / `.mdx` / `.txt`. Symlinks are checked against their
+  real target. Image responses are CSP-sandboxed.
+- Saves compare hashes: if the file changed on disk, the save is refused and the
+  editor shows a conflict bar with a diff.
 
-## 开发
+## Development
 
 ```bash
 npm run build
+npm run install-mod        # copies mod/ into the newest session and writes the server config
+npm test                   # server + preserve tests
+claude plugin test mod     # mod hook tests
 ```
 
-```bash
-node --test server/index.test.mjs test/preserve.test.mjs
-```
+`install-mod` copies `mod/` to `~/.claude/dev-mods/<session>/md-bridge` and
+writes `~/.claude/md-bridge/config.json` (absolute paths to `server` and `node`).
+Changes saved during a turn are picked up when the turn ends.
 
-mod 源码在仓库的 `mod/`，改完要复制到会话的 dev-mods 目录才会热重载。回合进行中保存的改动，要等回合结束才会重载。
+The Desktop right-pane preview needs a launch configuration. Copy
+`.claude/launch.example.json` to `.claude/launch.json` in the checkout root;
+`runtimeArgs` are relative to that root, and `runtimeExecutable` must be a
+`node` that resolves from the app's environment (use the absolute path when your
+`node` comes from a version manager). The `md-editor-test` profile in the
+example uses `/tmp/rea-test` as its workspace.
+
+If the checkout is somewhere else, point the mod at it directly:
+
+```
+MD_BRIDGE_SERVER=/path/to/repo/server/index.mjs
+MD_BRIDGE_NODE=/path/to/node
+```

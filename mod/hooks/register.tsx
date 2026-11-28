@@ -12,8 +12,6 @@ import type { BridgeStatus, Delivered } from '../types'
 const PANE = 'md-bridge'
 const PORT = 4517
 const BASE = `http://127.0.0.1:${PORT}`
-const NODE = '/Users/mac/.nvm/versions/node/v24.22.3/bin/node'
-const SERVER = '/Users/mac/Developer/opensource/rea-md-editor/server/index.mjs'
 const H = { 'content-type': 'application/json', 'x-md-bridge': '1' }
 const POLL_MS = 600
 const BUILD = 'v6'
@@ -63,7 +61,8 @@ function errText(text: string): string {
 let token = ''
 async function loadToken($: EngineInterface): Promise<string> {
   const env = await $.process.hookEnv().catch(() => ({}) as Record<string, string>)
-  const home = env.HOME || '/Users/mac'
+  const home = env.HOME
+  if (!home) return ''
   const r = await $.process.run(['cat', `${home}/.claude/md-bridge/token-${PORT}`]).catch(() => null)
   const loaded = r?.exitCode === 0 ? r.stdout.trim() : ''
   if (loaded && token && loaded !== token) {
@@ -122,15 +121,48 @@ async function flushAcks($: EngineInterface) {
 let spawning = false
 let polling = false
 let failures = 0
+let launch: { node: string; server: string } | null = null
+let launchError = ''
+
+// Where the bridge lives is machine-specific, so it is resolved at runtime:
+//   1. MD_BRIDGE_SERVER / MD_BRIDGE_NODE from the session environment
+//   2. ~/.claude/md-bridge/config.json, written by `npm run install-mod`
+export async function resolveLaunch($: EngineInterface): Promise<{ node: string; server: string } | null> {
+  if (launch) return launch
+  const env = await $.process.hookEnv().catch(() => ({}) as Record<string, string>)
+  if (env.MD_BRIDGE_SERVER) {
+    launch = { node: env.MD_BRIDGE_NODE || 'node', server: env.MD_BRIDGE_SERVER }
+    return launch
+  }
+  const home = env.HOME || '~'
+  const r = await $.process.run(['cat', `${home}/.claude/md-bridge/config.json`]).catch(() => null)
+  if (r?.exitCode === 0) {
+    try {
+      const cfg = JSON.parse(r.stdout) as { server?: string; node?: string }
+      if (cfg.server) {
+        launch = { node: cfg.node || 'node', server: cfg.server }
+        return launch
+      }
+    } catch {}
+  }
+  launchError = `没有找到编辑器服务。先在仓库里运行 npm run install-mod，或设置 MD_BRIDGE_SERVER=${home}/path/to/server/index.mjs`
+  $.ui.log(`md-bridge: ${launchError}`, { to: 'debug' })
+  return null
+}
 
 async function ensureServer($: EngineInterface, cwd: string) {
   if (spawning) return
   spawning = true
+  const target = await resolveLaunch($)
+  if (!target) {
+    spawning = false
+    return
+  }
   const base = await $.process.hookEnv().catch(() => ({}) as Record<string, string>)
   const env = { ...base, MD_BRIDGE_ROOT: cwd, MD_BRIDGE_PORT: String(PORT) }
   void (async () => {
     try {
-      const child = $.process.spawn({ argv: [NODE, SERVER], env })
+      const child = $.process.spawn({ argv: [target.node, target.server], env })
       for await (const { text } of child) $.ui.log(`md-bridge: ${text.trim()}`, { to: 'debug' })
     } catch (err) {
       $.ui.log(`md-bridge: server failed to start: ${String(err)}`, { to: 'debug' })
@@ -299,7 +331,7 @@ export const register: Register = (on) => {
       try {
         r = await bridge($, `/api/current`, { method: 'POST', headers: H, body: JSON.stringify({ path: arg, create }) })
       } catch (err) {
-        return { text: `编辑器服务没起来：${String(err)}` }
+        return { text: launchError || `编辑器服务没起来：${String(err)}` }
       }
       if (!r.ok) {
         const msg = errText(r.text)
@@ -356,7 +388,7 @@ export const register: Register = (on) => {
     return (
       <Box flexDirection="column">
         <Text>
-          {s.up ? '● 编辑器服务运行中' : '○ 编辑器服务未连接，正在重试…'}
+          {s.up ? '● 编辑器服务运行中' : launchError ? `○ ${launchError}` : '○ 编辑器服务未连接，正在重试…'}
         </Text>
         {s.up && <Text dimColor>根目录 {s.root}</Text>}
         <Text>{s.current ? `当前文件 ${s.current}` : '还没打开文件：输入 /md <路径>'}</Text>

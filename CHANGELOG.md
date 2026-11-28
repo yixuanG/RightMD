@@ -1,0 +1,28 @@
+# Changelog
+
+All notable changes to this project are documented here.
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project uses [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-11-28
+
+First public snapshot.
+
+### Added
+
+- WYSIWYG Markdown editor (Milkdown Crepe) served from a local `127.0.0.1` bridge.
+- Select text → "AI 编辑" (⌘L): deliver a `<selection_quote>` plus an instruction
+  into the Claude Code chat, insert or send.
+- `/md`, `/md-locate`, the `md_locate` tool and the side pane from the mod.
+- File tabs, ⌘P quick open (with create), heading outline, source view.
+- Byte-preserving save: untouched blocks round-trip exactly; edited blocks only.
+- Hash-based conflict detection with diff, take-disk, and force options.
+- Live external-change sync over SSE.
+- Mermaid and LaTeX preview.
+- Desktop right-pane preview through a keep-alive relay with its own session.
+- Per-run session token, cookie handshake, Host guard, extension and symlink checks.
+
+[Unreleased]: https://github.com/OWNER/REPO/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/OWNER/REPO/releases/tag/v0.1.0

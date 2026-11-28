@@ -1,0 +1,167 @@
+#!/usr/bin/env node
+// End-to-end smoke test: starts a throwaway bridge, opens the real editor in
+// headless Chrome over the DevTools protocol, and checks the UI wiring that
+// unit tests cannot see. Not part of CI — it needs a Chrome install.
+//
+//   npm run smoke
+import { spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const CHROME =
+  process.env.CHROME_PATH ||
+  [
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/usr/bin/google-chrome',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+  ].find((p) => existsSync(p))
+
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+const PORT = 4530 + Math.floor(Math.random() * 60)
+const Token = 'smoke-' + Math.random().toString(36).slice(2)
+const ROOT = path.join(os.tmpdir(), `md-bridge-smoke-${process.pid}`)
+const PROFILE = path.join(os.tmpdir(), `md-bridge-chrome-${process.pid}`)
+
+function die(message) {
+  console.error(`smoke: ${message}`)
+  process.exit(1)
+}
+
+if (!CHROME) die('Chrome not found. Set CHROME_PATH to the executable.')
+
+function connect(wsUrl) {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(wsUrl)
+    ws.onopen = () => resolve(ws)
+    ws.onerror = reject
+  })
+}
+
+async function main() {
+  await fs.rm(ROOT, { recursive: true, force: true })
+  await fs.mkdir(ROOT, { recursive: true })
+  await fs.writeFile(`${ROOT}/notes.md`, '# Notes\n\nFirst paragraph.\n\n## Section\n\nSecond paragraph here.\n')
+  await fs.writeFile(`${ROOT}/other.md`, '# Other\n\nAnother file.\n')
+
+  const server = spawn(process.execPath, [path.join(REPO, 'server/index.mjs')], {
+    cwd: REPO,
+    env: { ...process.env, MD_BRIDGE_PORT: String(PORT), MD_BRIDGE_ROOT: ROOT, MD_BRIDGE_TOKEN: Token },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  const chrome = spawn(
+    CHROME,
+    [
+      '--headless=new',
+      `--remote-debugging-port=${PORT + 1}`,
+      `--user-data-dir=${PROFILE}`,
+      '--no-first-run',
+      '--no-default-browser-check',
+      '--disable-gpu',
+      'about:blank',
+    ],
+    { stdio: 'ignore' },
+  )
+
+  const cleanup = async () => {
+    chrome.kill()
+    server.kill()
+    await sleep(150)
+    await fs.rm(PROFILE, { recursive: true, force: true }).catch(() => {})
+    await fs.rm(ROOT, { recursive: true, force: true }).catch(() => {})
+  }
+
+  try {
+    await new Promise((resolve, reject) => {
+      server.stdout.on('data', (d) => String(d).includes('MD_BRIDGE_READY') && resolve())
+      server.stderr.on('data', (d) => process.stderr.write(`[server] ${d}`))
+      server.on('exit', (code) => reject(new Error(`server exited ${code}`)))
+    })
+
+    let ws
+    for (let i = 0; i < 50 && !ws; i++) {
+      await sleep(200)
+      const targets = await fetch(`http://127.0.0.1:${PORT + 1}/json`)
+        .then((r) => r.json())
+        .catch(() => [])
+      const page = targets.find((t) => t.type === 'page')
+      if (page) ws = await connect(page.webSocketDebuggerUrl).catch(() => null)
+    }
+    if (!ws) throw new Error('no DevTools target')
+
+    let id = 0
+    const pending = new Map()
+    const consoleErrors = []
+    ws.onmessage = (m) => {
+      const msg = JSON.parse(m.data)
+      if (msg.id && pending.has(msg.id)) {
+        const { resolve, reject } = pending.get(msg.id)
+        pending.delete(msg.id)
+        msg.error ? reject(new Error(msg.error.message)) : resolve(msg.result)
+      } else if (msg.method === 'Runtime.consoleAPICalled' && msg.params.type === 'error') {
+        consoleErrors.push(msg.params.args.map((a) => a.value ?? a.description).join(' '))
+      } else if (msg.method === 'Runtime.exceptionThrown') {
+        consoleErrors.push(msg.params.exceptionDetails.exception?.description ?? msg.params.exceptionDetails.text)
+      }
+    }
+    const send = (method, params = {}) =>
+      new Promise((resolve, reject) => {
+        const n = ++id
+        pending.set(n, { resolve, reject })
+        ws.send(JSON.stringify({ id: n, method, params }))
+      })
+    const evaluate = async (expression) => {
+      const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })
+      if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? 'eval failed')
+      return r.result.value
+    }
+
+    await send('Runtime.enable')
+    await send('Page.enable')
+    await send('Page.navigate', { url: `http://localhost:${PORT}/?t=${Token}&file=${ROOT}/notes.md` })
+    await sleep(2500)
+
+    const checks = {
+      shell: await evaluate(`!!document.querySelector('#shell')`),
+      boot: await evaluate(`!!(window.__rea && window.__rea.save && window.__rea.locate)`),
+      editor: await evaluate(`document.querySelector('.milkdown')?.innerText.includes('First paragraph') ?? false`),
+      source: await evaluate(
+        `(() => { const s = document.querySelector('#source'); document.querySelector('#btn-source').click(); const ok = s.textContent.includes('# Notes'); document.querySelector('#btn-source').click(); return ok })()`,
+      ),
+      outline: await evaluate(
+        `(() => { document.querySelector('#btn-outline').click(); const n = document.querySelectorAll('.ol-item').length; document.querySelector('#btn-outline').click(); return n })()`,
+      ),
+      switchFile: await evaluate(
+        `window.__rea.openFile(${JSON.stringify(`${ROOT}/other.md`)}).then(() => document.querySelector('#fname').textContent)`,
+      ),
+      tabs: await evaluate(`!document.querySelector('#tabs').hidden && document.querySelectorAll('.tab').length`),
+      picker: await evaluate(
+        `(() => { document.querySelector('#btn-files').click(); const ok = !!document.querySelector('#file-search'); document.querySelector('dialog.modal-wrap')?.close(); return ok })()`,
+      ),
+      locate: await evaluate(
+        `(async () => { await window.__rea.openFile(${JSON.stringify(`${ROOT}/notes.md`)}); window.__rea.locate('Second paragraph here.', ''); await new Promise(r => setTimeout(r, 80)); return !!document.querySelector('.rea-flash') })()`,
+      ),
+    }
+
+    const bad = Object.entries(checks).filter(([, v]) => !v)
+    for (const [name, value] of Object.entries(checks)) console.log(`${value ? 'ok  ' : 'FAIL'} ${name} ${value === true ? '' : `(${value})`}`)
+    if (consoleErrors.length) {
+      console.log('\nconsole errors:')
+      for (const e of consoleErrors) console.log(`  ${e}`)
+    }
+    if (bad.length || consoleErrors.length) throw new Error('smoke failed')
+    console.log('\nsmoke ok')
+  } finally {
+    await cleanup()
+  }
+}
+
+main().catch((e) => {
+  console.error(e.message || e)
+  process.exit(1)
+})
