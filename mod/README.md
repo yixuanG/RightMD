@@ -11,14 +11,15 @@ main conversation.
 |---|---|
 | Local server | Starts `server/index.mjs` at session start (listens on 127.0.0.1:4517 only); the workspace root is the session's working directory |
 | Quote delivery | Reads the quote queue every 600ms. If the composer accepts it, the quote is written in; if the desktop composer refuses, the quote rides along with your next message as context |
-| Right-pane preview (`md-editor`) | Starts `md-editor` in Claude Desktop's right Preview pane, attaches to the 4517 bridge and completes local session auth; chat on the left, editor on the right |
-| Side pane | Type `/md` in Claude Code to open the pane. "打开编辑器" opens the local web editor |
-| File links in chat | After a `Write` or `Edit` on a Markdown/text file, the tool row gets "在 Markdown 编辑器打开" |
-| `/md <path>` or `/md --new <path>` | Pick an existing file or create one, then open the editor from the pane |
+| Default Markdown editor on Desktop | On Claude Desktop the editor is the right-hand pane's Markdown editor, shown in the app's built-in browser: a click on a `.md` link in a reply, `/md`, and Claude showing a `.md` file in the file pane all open it there (at the linked line). Other file links in those replies still open in the app's file pane, and so does a `.md` file while the editor cannot be reached |
+| Right-pane preview (`md-editor`) | Optional: starts `md-editor` in Claude Desktop's right Preview pane from a launch configuration, attaches to the 4517 bridge and completes local session auth |
+| Status pane | `/md --status` opens it: bridge status, current file, recent quotes. Where there is no built-in browser (the terminal), `/md` opens it with a link to the editor |
+| File links in chat | After a `Write` or `Edit` on a Markdown/text file, the tool row gets "在右侧 Markdown 编辑器打开" |
+| `/md <path>` or `/md --new <path>` | Open an existing file, or create one, in the editor in the right-hand pane |
 | `/md-locate <text>` | Scroll and flash that passage in the current file |
 | `/md-locate <file>:12-14` or `/md-locate <file> <text>` | Switch to that file and highlight. Quote paths with spaces: `/md-locate "design notes.md":12-14` |
 | `md_locate` tool | Lets Claude point at a change after editing a file |
-| `md_status` tool | Mod build, parked quotes, delivery reports |
+| `md_status` tool | Mod build, where the server starts from, parked quotes, delivery reports |
 | Tab strip | Saves the current file before switching. A save conflict keeps your edits and blocks the switch |
 
 ## Quote format
@@ -83,9 +84,16 @@ npm test                   # server + preserve tests
 claude plugin test mod     # mod hook tests
 ```
 
-`install-mod` copies `mod/` to `~/.claude/dev-mods/<session>/edit-in-claude` and
-writes `~/.claude/edit-in-claude/config.json` (absolute paths to `server` and `node`).
-Changes saved during a turn are picked up when the turn ends.
+`install-mod` installs the plugin for every session at user scope, from this checkout
+as a local marketplace, and writes `~/.claude/edit-in-claude/config.json` (absolute
+paths to `server` and `node`). Claude Code runs the plugin from a copy it makes at
+install time, so after editing `mod/` run `install-mod` again, then `/reload-plugins`
+in an open session. `install-mod -- --session <id>` copies `mod/` into one session's
+dev-mods folder instead; changes saved there during a turn load when the turn ends.
+
+The mod finds the server without the config when it runs from the checkout (for
+example `claude --plugin-dir mod`), and finds a Node 22.12+ on PATH, under nvm, Volta
+or Homebrew when none is configured.
 
 The Desktop right-pane preview needs a launch configuration. Copy
 `.claude/launch.example.json` to `.claude/launch.json` in the checkout root;

@@ -199,6 +199,18 @@ test('open/current broadcasts and can create a new file', async () => {
   assert.equal(st.body.current, path.join(dir, 'notes/new.md'))
 })
 
+test('open/current says how many open editors switched to the file', async () => {
+  const ctrl = new AbortController()
+  const res = await fetch(`${B}/api/events`, { signal: ctrl.signal, headers: T })
+  const drained = res.body.pipeTo(new WritableStream()).catch(() => {})
+  await sleep(200)
+  assert.equal((await post('/api/current', { path: 'a.md' })).body.editors, 1)
+  ctrl.abort()
+  await drained
+  await sleep(200)
+  assert.equal((await post('/api/current', { path: 'a.md' })).body.editors, 0)
+})
+
 test('a second window saving from a stale baseHash right after another window saved -> 409', async () => {
   await fs.writeFile(path.join(dir, 'w.md'), 'base\n')
   const { body: f } = await j('/api/file?path=w.md')
@@ -296,6 +308,7 @@ test('locate in another file makes it current and accepts a line range alone', a
   await fs.writeFile(path.join(dir, 'other.md'), '# Other\n\nline three\n')
   const r = await post('/api/locate', { path: 'other.md', lines: '3' })
   assert.equal(r.status, 200)
+  assert.deepEqual(r.body, { ok: true, path: path.join(dir, 'other.md'), rel: 'other.md', editors: 0 })
   const st = await j('/api/state')
   assert.equal(st.body.current, path.join(dir, 'other.md'))
 })

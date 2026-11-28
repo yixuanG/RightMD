@@ -7,11 +7,48 @@ import { normLine } from './preserve.js'
 import { app } from './state.js'
 import { t } from './i18n.js'
 
+// Resolves once every image has loaded or failed, or after `ms`.
+function settled(images, ms) {
+  const each = images.map(
+    (img) =>
+      new Promise((resolve) => {
+        img.addEventListener('load', resolve, { once: true })
+        img.addEventListener('error', resolve, { once: true })
+      }),
+  )
+  return Promise.race([Promise.all(each), new Promise((resolve) => setTimeout(resolve, ms))])
+}
+
 export function createLocate(ctx) {
   let clearTimer
+  let latest = 0
 
   function cancelPendingClear() {
     clearTimeout(clearTimer)
+  }
+
+  // Scrolls `target` to the middle. Images still loading (a file that was just opened)
+  // push it down when they arrive, so it scrolls again then, unless the person has
+  // scrolled or another locate has come since.
+  function reveal(view, target) {
+    const scroll = () => target?.scrollIntoView?.({ behavior: scrollBehavior(), block: 'center' })
+    scroll()
+    const run = ++latest
+    const loading = [...view.dom.querySelectorAll('img')].filter((img) => !img.complete)
+    if (!loading.length) return
+    let moved = false
+    const stop = () => {
+      moved = true
+    }
+    const sc = $('#scroller')
+    const inputs = ['wheel', 'touchmove', 'pointerdown']
+    for (const type of inputs) sc.addEventListener(type, stop, { passive: true })
+    addEventListener('keydown', stop)
+    settled(loading, 3000).then(() => {
+      for (const type of inputs) sc.removeEventListener(type, stop)
+      removeEventListener('keydown', stop)
+      if (!moved && run === latest && !view.isDestroyed && target?.isConnected) scroll()
+    })
   }
 
   function locate(text, lines) {
@@ -73,7 +110,7 @@ export function createLocate(ctx) {
     if (!meta) return toast(lines && !text ? t('locate.noText') : t('locate.notFound'))
     clearTimeout(clearTimer)
     view.dispatch(view.state.tr.setMeta(hlKey, meta))
-    target?.scrollIntoView?.({ behavior: scrollBehavior(), block: 'center' })
+    reveal(view, target)
     clearTimer = setTimeout(() => {
       if (!view.isDestroyed) view.dispatch(view.state.tr.setMeta(hlKey, null))
     }, 1800)

@@ -5,6 +5,8 @@ export type BridgeStatus = {
   currentAbs: string
   pending: number
   parked?: number
+  // the bridge is rooted outside this session's folder: another session owns the editor
+  elsewhere?: boolean
 }
 
 export type Delivered = {

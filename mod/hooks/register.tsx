@@ -2,14 +2,22 @@
 // - starts the local bridge server (server/index.mjs) for the session
 // - drains the editor's selection-quote queue into the main prompt box
 //   ($.prompt.fill) or sends it straight away ($.prompt.submit). The box gets a
-//   short reference like ‹docs/plan.md:12-14›; the quoted passage itself is
-//   attached as context when the prompt carrying that reference is sent. A
-//   direct send carries the whole quote in its text: a mod's own submissions
-//   never pass through its own prompt.submit hook, so nothing could attach it.
-// - a pane beside the chat: bridge status, current file, recent quotes
+//   short reference; the quoted passage itself is attached as context when the
+//   prompt carrying that reference is sent. A direct send carries the whole
+//   quote in its text: a mod's own submissions never pass through its own
+//   prompt.submit hook, so nothing could attach it.
+// - on Claude Desktop, the editor is the right-hand pane's Markdown editor: a click on a
+//   Markdown file in a reply, /md <path>, and Claude showing a Markdown file in the file
+//   pane all open it in the app's built-in browser, docked on the right
+// - a status pane, for where that browser is not there: bridge status, current file,
+//   recent quotes
 // - /md <path> opens a file in the editor, /md-locate <text> jumps back to a passage
+//
+// One bridge (port 4517) serves every session on the machine and is rooted at one
+// folder. A quote goes only to a session working in the folder it was made under, and
+// /md or /md-locate typed in another session moves the editor to that session's folder.
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register } from 'claude-code'
+import type { EngineInterface, McpToolResult, Register } from 'claude-code'
 
 import type { BridgeStatus, Delivered, Staged } from '../types'
 
@@ -21,6 +29,13 @@ const POLL_MS = 600
 const BUILD = 'v8'
 const TOOL = 'md_status'
 const EDITABLE_FILE = /\.(md|markdown|mdx|txt)$/i
+// Files this editor opens in place of the desktop app's own file pane. Plain text stays there.
+const MD_FILE = /\.(md|markdown|mdx)$/i
+// Claude Desktop's MCP servers: its built-in browser, which docks in the right-hand pane,
+// and the session's side panes.
+const BROWSER = 'Claude_Browser'
+const VIEW = 'ccd_view'
+const EDITOR_ORIGIN = new RegExp(`^http://(localhost|127\\.0\\.0\\.1):${PORT}$`)
 
 const status = atom(
   { plugin: 'edit-in-claude', key: 'status' } as const,
@@ -44,6 +59,24 @@ type Quote = {
   lines?: string
   heading?: string
   mode: 'insert' | 'send'
+  // the bridge's root when the quote was made (older bridges leave it out)
+  root?: string
+}
+
+// The session's working folder and the person's home; session.start sets them again
+// after every reload.
+let sessionCwd = ''
+let homeDir = ''
+
+const trimSlash = (p: string) => (p.length > 1 ? p.replace(/\/+$/, '') : p)
+
+// Whether a session working in `dir` owns a bridge rooted at `root`: the same folder,
+// or one inside it.
+export function holds(dir: string, root: string): boolean {
+  if (!dir || !root) return false
+  const d = trimSlash(dir)
+  const r = trimSlash(root)
+  return d === '/' || r === d || r.startsWith(`${d}/`)
 }
 
 const attr = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')
@@ -88,9 +121,11 @@ function errText(text: string): string {
 // writes to ~/.claude/edit-in-claude/token-<port> (0600). Read it lazily; on a 401 the
 // server was restarted with a new token, so read it again and retry once.
 let token = ''
+// The person's home. `$.process.hookEnv()` carries only Claude's own variables, so it is
+// read from the session's environment.
+const getHome = ($: EngineInterface) => $.env.get('HOME').then((h) => h ?? '', () => '')
 async function loadToken($: EngineInterface): Promise<string> {
-  const env = await $.process.hookEnv().catch(() => ({}) as Record<string, string>)
-  const home = env.HOME
+  const home = await getHome($)
   if (!home) return ''
   const r = await $.process.run(['cat', `${home}/.claude/edit-in-claude/token-${PORT}`]).catch(() => null)
   const loaded = r?.exitCode === 0 ? r.stdout.trim() : ''
@@ -112,10 +147,11 @@ async function bridge($: EngineInterface, p: string, init: Init = {}) {
   if (!refreshed || (p === '/api/quotes/ack' && refreshed !== sentToken)) return r
   return go(refreshed)
 }
-const editorUrl = (file: string) => {
+const editorUrl = (file: string, lines?: string) => {
   const q = new URLSearchParams()
   if (token) q.set('t', token)
   if (file) q.set('file', file)
+  if (file && lines) q.set('lines', lines)
   const s = q.toString()
   return `http://localhost:${PORT}/${s ? `?${s}` : ''}`
 }
@@ -153,31 +189,77 @@ let failures = 0
 let launch: { node: string; server: string } | null = null
 let launchError = ''
 
-// Where the bridge lives is machine-specific, so it is resolved at runtime:
+const isFile = ($: EngineInterface, p: string) =>
+  $.process.run(['test', '-f', p]).then((r) => r.exitCode === 0, () => false)
+
+// The server needs Node 22.12 or newer.
+export function nodeOk(version: string): boolean {
+  const m = /^v?(\d+)\.(\d+)\./.exec(version.trim())
+  const major = Number(m?.[1] ?? 0)
+  return major > 22 || (major === 22 && Number(m?.[2] ?? 0) >= 12)
+}
+
+// A recent enough node: the one on PATH, else nvm's newest, Volta's or Homebrew's. The
+// desktop app's PATH often lacks a version manager's node.
+async function findNode($: EngineInterface, home: string): Promise<string> {
+  const candidates = ['node']
+  if (home) {
+    const nvm = await $.process.run(['ls', `${home}/.nvm/versions/node`]).catch(() => null)
+    const versions = (nvm?.exitCode === 0 ? nvm.stdout.split('\n') : [])
+      .filter((v) => /^v\d+\.\d+\.\d+$/.test(v))
+      .sort((a, b) => b.slice(1).localeCompare(a.slice(1), 'en', { numeric: true }))
+    candidates.push(...versions.map((v) => `${home}/.nvm/versions/node/${v}/bin/node`), `${home}/.volta/bin/node`)
+  }
+  candidates.push('/opt/homebrew/bin/node', '/usr/local/bin/node')
+  for (const node of candidates) {
+    const r = await $.process.run([node, '-p', 'process.versions.node']).catch(() => null)
+    if (r?.exitCode === 0 && nodeOk(r.stdout)) return node
+  }
+  return ''
+}
+
+// Where the bridge lives, found with no setup step:
 //   1. EDIT_IN_CLAUDE_SERVER from the session environment
-//   2. ~/.claude/edit-in-claude/config.json, written by `npm run install-mod`
-// EDIT_IN_CLAUDE_NODE overrides the node binary in either case.
+//   2. the server beside this mod, when the mod runs from the repository (installed from
+//      the checkout's folder, or from a clone of the repository)
+//   3. ~/.claude/edit-in-claude/config.json, written by `npm run install-mod`
+// The node that runs it: EDIT_IN_CLAUDE_NODE, else the config's, else one found on the machine.
 export async function resolveLaunch($: EngineInterface): Promise<{ node: string; server: string } | null> {
   if (launch) return launch
-  const env = await $.process.hookEnv().catch(() => ({}) as Record<string, string>)
-  if (env.EDIT_IN_CLAUDE_SERVER) {
-    launch = { node: env.EDIT_IN_CLAUDE_NODE || 'node', server: env.EDIT_IN_CLAUDE_SERVER }
-    return launch
+  const found = await findLaunch($)
+  if ('error' in found) {
+    launchError = found.error
+    $.ui.log(`edit-in-claude: ${launchError}`, { to: 'debug' })
+    return null
   }
-  const home = env.HOME || '~'
-  const r = await $.process.run(['cat', `${home}/.claude/edit-in-claude/config.json`]).catch(() => null)
+  launch = found
+  launchError = ''
+  return launch
+}
+
+export async function findLaunch($: EngineInterface): Promise<{ node: string; server: string } | { error: string }> {
+  const home = await getHome($)
+  let cfg: { server?: string; node?: string } = {}
+  const r = home ? await $.process.run(['cat', `${home}/.claude/edit-in-claude/config.json`]).catch(() => null) : null
   if (r?.exitCode === 0) {
     try {
-      const cfg = JSON.parse(r.stdout) as { server?: string; node?: string }
-      if (cfg.server) {
-        launch = { node: env.EDIT_IN_CLAUDE_NODE || cfg.node || 'node', server: cfg.server }
-        return launch
-      }
+      cfg = JSON.parse(r.stdout) as typeof cfg
     } catch {}
   }
-  launchError = `没有找到编辑器服务。先在仓库里运行 npm run install-mod，或设置 EDIT_IN_CLAUDE_SERVER=${home}/path/to/server/index.mjs`
-  $.ui.log(`edit-in-claude: ${launchError}`, { to: 'debug' })
-  return null
+  let server = (await $.env.get('EDIT_IN_CLAUDE_SERVER').catch(() => undefined)) ?? ''
+  if (!server) {
+    const root = (await $.process.hookEnv().catch(() => ({}) as Record<string, string>)).CLAUDE_PLUGIN_ROOT
+    const beside = root ? normalizePath(`${root}/../server/index.mjs`) : ''
+    if (beside && (await isFile($, beside))) server = beside
+  }
+  if (!server && cfg.server && (await isFile($, cfg.server))) server = cfg.server
+  if (!server) return { error: '没有找到编辑器服务：从仓库安装这个插件，或设置 EDIT_IN_CLAUDE_SERVER=/path/to/server/index.mjs' }
+  const node =
+    (await $.env.get('EDIT_IN_CLAUDE_NODE').catch(() => undefined)) ||
+    (cfg.node && (await isFile($, cfg.node)) ? cfg.node : '') ||
+    (await findNode($, home))
+  if (!node) return { error: '没有找到 Node.js 22.12 或更新的版本：装好后重开会话，或设置 EDIT_IN_CLAUDE_NODE=/path/to/node' }
+  return { node, server }
 }
 
 async function ensureServer($: EngineInterface, cwd: string) {
@@ -208,12 +290,13 @@ async function poll($: EngineInterface, cwd: string) {
   try {
     const qr = await bridge($, `/api/quotes?mod=${BUILD}`)
     if (!qr.ok) throw new Error(`quotes ${qr.status}`)
-    const { quotes } = JSON.parse(qr.text) as { quotes: Quote[] }
     const st = JSON.parse((await bridge($, `/api/state`)).text) as {
       root: string
       current: string | null
       currentRel: string | null
     }
+    // Other sessions poll the same queue: take only the quotes made for this folder.
+    const quotes = (JSON.parse(qr.text) as { quotes: Quote[] }).quotes.filter((q) => holds(cwd, q.root ?? st.root))
     failures = 0
     const next: BridgeStatus = {
       up: true,
@@ -222,6 +305,7 @@ async function poll($: EngineInterface, cwd: string) {
       currentAbs: st.current ?? '',
       pending: quotes.length,
       parked: quotes.filter((q) => parked.has(q.id) && !pendingAck.has(q.id)).length,
+      elsewhere: !holds(cwd, st.root),
     }
     const prev = await read($, status)
     if (JSON.stringify(prev) !== JSON.stringify(next)) await update($, status, () => next)
@@ -294,6 +378,274 @@ function locateIn($: EngineInterface, t: LocateTarget) {
   return bridge($, `/api/locate`, { method: 'POST', headers: H, body: JSON.stringify(t) })
 }
 
+// Before the person uses the editor from this session, root the bridge at this
+// session's folder if it is rooted somewhere else. Quotes made before the move keep
+// their root, so they still go to the session they were made for.
+async function claim($: EngineInterface): Promise<void> {
+  if (!sessionCwd) return
+  const r = await bridge($, `/api/state`)
+  if (!r.ok) throw new Error(errText(r.text))
+  if (holds(sessionCwd, (JSON.parse(r.text) as { root: string }).root)) return
+  const moved = await bridge($, `/api/root`, { method: 'POST', headers: H, body: JSON.stringify({ root: sessionCwd }) })
+  if (!moved.ok) throw new Error(errText(moved.text))
+  await update($, status, (s) => ({ ...s, root: sessionCwd, elsewhere: false }))
+}
+
+// ---- The editor in Claude Desktop's right-hand pane ----
+
+type Opened = { ok: true; rel: string } | { ok: false; stage: 'bridge' | 'file' | 'pane'; error: string }
+
+const textOf = (r: McpToolResult) => r.content.map((b) => (b.type === 'text' ? (b.text ?? '') : '')).join('\n')
+
+// Calls one of Claude Desktop's own tools; a failure it reports throws with its text.
+async function desktop($: EngineInterface, server: string, tool: string, args: Record<string, unknown>): Promise<string> {
+  const r = await $.mcp.call(server, tool, args)
+  const text = textOf(r)
+  if (r.isError) throw new Error(text || `${tool} failed`)
+  return text
+}
+
+// The JSON object a desktop tool's answer opens with; a line of prose may follow it.
+export function leadingJson(text: string): unknown {
+  const start = text.indexOf('{')
+  if (start < 0) return null
+  let depth = 0
+  let inString = false
+  let escaped = false
+  for (let i = start; i < text.length; i++) {
+    const c = text[i]
+    if (inString) {
+      if (escaped) escaped = false
+      else if (c === '\\') escaped = true
+      else if (c === '"') inString = false
+    } else if (c === '"') inString = true
+    else if (c === '{') depth += 1
+    else if (c === '}' && --depth === 0) {
+      try {
+        return JSON.parse(text.slice(start, i + 1))
+      } catch {
+        return null
+      }
+    }
+  }
+  return null
+}
+
+// The bridge token the editor in this session's browser pane was last loaded with. A
+// page loaded with an older one lost its session when the bridge restarted.
+let paneToken = ''
+
+// Shows the editor in the right-hand pane, on `abs` when given. `editors` is how many open
+// editor pages already switched to it on their own. The pane keeps one editor tab: a live
+// one comes to the front, a stale one is reloaded, and the first is opened.
+async function showEditor($: EngineInterface, abs: string, lines: string | undefined, editors: number) {
+  const context = leadingJson(await desktop($, BROWSER, 'tabs_context', {})) as {
+    tabs?: { tabId: string; origin: string }[]
+  } | null
+  const tab = context?.tabs?.find((t) => EDITOR_ORIGIN.test(t.origin))
+  if (tab && editors > 0 && paneToken === token) {
+    // The page already switched (and, at a line, located) on the bridge's events.
+    await desktop($, BROWSER, 'tabs_select', { tabId: tab.tabId })
+  } else {
+    const url = editorUrl(abs, lines)
+    if (tab) await desktop($, BROWSER, 'navigate', { tabId: tab.tabId, url })
+    else await desktop($, BROWSER, 'preview_start', { url })
+    paneToken = token
+  }
+  await desktop($, VIEW, 'show_pane', { pane: 'preview' })
+}
+
+// Opens `file` (absolute, or relative to the session folder) in the editor in the
+// right-hand pane, rooting the bridge at this session's folder first. Without a file the
+// editor opens on the one it showed last.
+async function openInEditor($: EngineInterface, file: string, opts: { create?: boolean; lines?: string } = {}): Promise<Opened> {
+  const down = (err: unknown): Opened => ({ ok: false, stage: 'bridge', error: launchError || `编辑器服务没起来：${String(err)}` })
+  try {
+    await claim($)
+  } catch (err) {
+    return down(err)
+  }
+  let abs = ''
+  let shown = ''
+  let editors = 0
+  if (file) {
+    // At a line, one /api/locate both switches the editor to the file and points at the
+    // line. A locate sent after a separate switch reaches an editor page while it is
+    // changing files, and gets lost there.
+    const atLine = !!opts.lines && !opts.create
+    let r: { ok: boolean; text: string }
+    try {
+      r = await bridge($, atLine ? `/api/locate` : `/api/current`, {
+        method: 'POST',
+        headers: H,
+        body: JSON.stringify(atLine ? { path: file, text: '', lines: opts.lines } : { path: file, create: !!opts.create }),
+      })
+    } catch (err) {
+      return down(err)
+    }
+    if (!r.ok) {
+      const msg = errText(r.text)
+      return { ok: false, stage: 'file', error: msg.startsWith('not found') ? `没找到 ${file}` : `打不开 ${file}：${msg}` }
+    }
+    // An older bridge answers a locate with { ok } alone.
+    const cur = JSON.parse(r.text) as { path?: string; rel?: string; editors?: number }
+    abs = cur.path ?? file
+    shown = cur.rel ?? file
+    editors = cur.editors ?? 0
+  }
+  try {
+    await showEditor($, abs, opts.lines, editors)
+  } catch (err) {
+    return { ok: false, stage: 'pane', error: `右侧面板打不开：${String(err)}` }
+  }
+  return { ok: true, rel: shown }
+}
+
+// The desktop app's own file pane, at a line when given.
+function showFilePane($: EngineInterface, path: string, lines?: string) {
+  const line = lines ? Number(lines.split('-')[0]) : 0
+  return desktop($, VIEW, 'show_pane', line ? { pane: 'file', path, line } : { pane: 'file', path })
+}
+
+// A click in the chat on a file. Markdown (or any file the editor takes, when the click
+// asked for the editor) opens in the editor; anything else, and anything while the editor
+// cannot be reached, in the app's own file pane.
+async function openFromChat($: EngineInterface, path: string, lines?: string, inEditor = MD_FILE.test(path)) {
+  if (inEditor) {
+    const r = await openInEditor($, path, { lines })
+    if (r.ok) return
+    if (r.stage === 'file') {
+      $.ui.toast(r.error)
+      return
+    }
+    $.ui.toast(`${r.error}。先用自带的文件面板打开`)
+  }
+  try {
+    await showFilePane($, path, lines)
+  } catch (err) {
+    $.ui.toast(`打不开 ${path}：${String(err)}`)
+  }
+}
+
+// ---- File links in Claude's replies ----
+
+type FileTarget = { path: string; lines?: string }
+
+function normalizePath(p: string): string {
+  const out: string[] = []
+  for (const seg of p.split('/')) {
+    if (!seg || seg === '.') continue
+    if (seg === '..') out.pop()
+    else out.push(seg)
+  }
+  return `/${out.join('/')}`
+}
+
+// A link's destination as a file on this machine: relative to the session folder,
+// absolute, under ~ or a file: URL, with an optional line (`:12`, `:12-14`, `#L12`).
+// Web links, other schemes and in-page anchors are not files.
+export function linkTarget(href: string, cwd: string, home: string): FileTarget | null {
+  let h = href.trim()
+  if (h.startsWith('<') && h.endsWith('>')) h = h.slice(1, -1).trim()
+  if (!h || h.startsWith('#')) return null
+  if (/^file:/i.test(h)) h = h.replace(/^file:(\/\/(localhost)?)?/i, '')
+  else if (/^[a-z][a-z0-9+.-]*:\/\//i.test(h) || /^(mailto|tel|data|javascript|about|blob|vscode|cursor|claude):/i.test(h)) {
+    return null
+  }
+  let lines: string | undefined
+  const hash = h.indexOf('#')
+  if (hash >= 0) {
+    const m = /^L(\d+)(?:-L?(\d+))?$/.exec(h.slice(hash + 1))
+    if (m) lines = m[2] ? `${m[1]}-${m[2]}` : m[1]
+    h = h.slice(0, hash)
+  }
+  const at = /^(.+?):(\d+)(?:-(\d+))?(?::\d+)?$/.exec(h)
+  if (at?.[1] && at[2]) {
+    h = at[1]
+    lines ??= at[3] ? `${at[2]}-${at[3]}` : at[2]
+  }
+  try {
+    h = decodeURIComponent(h)
+  } catch {}
+  if (!h) return null
+  if (h === '~' || h.startsWith('~/')) {
+    if (!home) return null
+    h = home + h.slice(1)
+  } else if (!h.startsWith('/')) {
+    if (!cwd) return null
+    h = `${cwd}/${h}`
+  }
+  return { path: normalizePath(h), lines }
+}
+
+const enc = (s: string) => encodeURIComponent(s).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)
+
+// An absolute file: URL already in the form a URL parser leaves alone, so the link the
+// surface reports pressed is the one listed as pressable.
+export function fileHref(t: FileTarget): string {
+  return `file://${t.path.split('/').map(enc).join('/')}${t.lines ? `#L${t.lines}` : ''}`
+}
+
+export function fromFileHref(href: string): FileTarget | null {
+  const m = /^file:\/\/(?:localhost)?(\/[^#?]*)(?:\?[^#]*)?(?:#L(\d+(?:-\d+)?))?$/i.exec(href)
+  if (!m?.[1]) return null
+  try {
+    return { path: m[1].split('/').map(decodeURIComponent).join('/'), lines: m[2] }
+  } catch {
+    return null
+  }
+}
+
+// The text with fenced blocks and code spans blanked out, at the same length, so links
+// are looked for in prose only.
+function maskCode(text: string): string {
+  let fence: { ch: string; len: number } | null = null
+  const lines = text.split('\n').map((line) => {
+    const run = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1] ?? ''
+    const ch = run.charAt(0)
+    if (fence) {
+      if (ch === fence.ch && run.length >= fence.len && /^ {0,3}(`{3,}|~{3,})\s*$/.test(line)) fence = null
+      return ' '.repeat(line.length)
+    }
+    if (run && !(ch === '`' && line.slice(line.indexOf(run) + run.length).includes('`'))) {
+      fence = { ch, len: run.length }
+      return ' '.repeat(line.length)
+    }
+    return line
+  })
+  return lines.join('\n').replace(/(`+)([\s\S]*?[^`])\1(?!`)/g, (m) => ' '.repeat(m.length))
+}
+
+// [label](destination "title"), one level of brackets in the label and of parentheses in
+// the destination. Groups: 1 `!` of an image, 2 label, 3 space, 4 destination.
+const LINK =
+  /(!?)\[((?:\\.|[^\\[\]]|\[(?:\\.|[^\\[\]])*\])*)\]\((\s*)(<[^<>\n]*>|(?:\\.|[^\s()\\]|\((?:\\.|[^\s()\\])*\))+)(?:\s+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?\s*\)/g
+
+// A reply block with its file links turned into absolute file: URLs the mod answers.
+// Null when it links no Markdown file: the app then draws the block as it would.
+export function rewriteLinks(text: string, cwd: string, home: string): { text: string; hrefs: string[] } | null {
+  const masked = maskCode(text)
+  const hrefs = new Set<string>()
+  let hasMarkdown = false
+  let out = ''
+  let last = 0
+  for (const m of masked.matchAll(LINK)) {
+    const [, bang, label = '', space = '', dest = ''] = m
+    if (bang || m.index === undefined || !dest) continue
+    const start = m.index + 1 + label.length + 2 + space.length
+    const end = start + dest.length
+    const target = linkTarget(text.slice(start, end), cwd, home)
+    if (!target) continue
+    const href = fileHref(target)
+    if (href.length > 2048 || (hrefs.size >= 256 && !hrefs.has(href))) continue
+    if (MD_FILE.test(target.path)) hasMarkdown = true
+    hrefs.add(href)
+    out += text.slice(last, start) + href
+    last = end
+  }
+  return hasMarkdown ? { text: out + text.slice(last), hrefs: [...hrefs] } : null
+}
+
 export const register: Register = (on) => {
   on('session.start', async ($, e, next) => {
     const started = await next(e)
@@ -316,8 +668,13 @@ export const register: Register = (on) => {
       },
       isDeferred: true,
     })
-    await $.command.register({ name: 'md', description: '在侧栏 Markdown 编辑器里打开文件：/md <路径>，/md --new <路径> 新建' })
+    await $.command.register({
+      name: 'md',
+      description: '在右侧 Markdown 编辑器里打开文件：/md <路径>，/md --new <路径> 新建，/md --status 看编辑器状态',
+    })
     await $.command.register({ name: 'md-locate', description: '在编辑器里定位并高亮一段原文：/md-locate <原文>' })
+    sessionCwd = e.cwd
+    homeDir = await getHome($)
     await ensureServer($, e.cwd)
     $.clock.every(POLL_MS, () => poll($, e.cwd))
     return started
@@ -325,7 +682,11 @@ export const register: Register = (on) => {
 
   on('tool.run', { tool: 'mcp__edit-in-claude__md_status' }, async ($) => {
     const r = await bridge($, `/api/mod-report`).catch((err: unknown) => ({ ok: false, text: String(err) }))
-    return { result: JSON.stringify({ build: BUILD, parked: [...parked], bridge: r.ok ? JSON.parse(r.text) : r.text }) }
+    // `launch`: where the bridge would start from now, looked up afresh
+    const found = await findLaunch($)
+    return {
+      result: JSON.stringify({ build: BUILD, launch: found, parked: [...parked], bridge: r.ok ? JSON.parse(r.text) : r.text }),
+    }
   })
 
   // Quotes the box would not take are attached to the person's next prompt.
@@ -369,24 +730,30 @@ export const register: Register = (on) => {
     return ran
   })
 
+  // /md <path>, /md --new <path>, /md (the file shown last), /md --status (the status pane)
   on('command.run', { command: 'md' }, async ($, e) => {
     let arg = e.args.trim()
     const create = /^--new\s+/.test(arg)
     if (create) arg = arg.replace(/^--new\s+/, '')
-    if (arg) {
-      let r: { ok: boolean; text: string }
-      try {
-        r = await bridge($, `/api/current`, { method: 'POST', headers: H, body: JSON.stringify({ path: arg, create }) })
-      } catch (err) {
-        return { text: launchError || `编辑器服务没起来：${String(err)}` }
-      }
-      if (!r.ok) {
-        const msg = errText(r.text)
-        return { text: msg.startsWith('not found') ? `没找到 ${arg}。要新建就用 /md --new ${arg}` : `打不开：${msg}` }
-      }
+    const openPane = async (text: string) => {
+      await $.ui.open({ id: PANE, title: 'Markdown 编辑器' })
+      return { text }
     }
-    await $.ui.open({ id: PANE, title: 'Markdown 编辑器' })
-    return { text: arg ? `已选中 ${arg}。点侧栏的「打开编辑器」继续。` : '点侧栏的「打开编辑器」选文件。' }
+    if (arg === '--status') {
+      await claim($).catch(() => {})
+      return openPane('编辑器状态在侧栏面板里。')
+    }
+    const r = await openInEditor($, arg, { create })
+    if (r.ok) return { text: arg ? `已在右侧编辑器打开 ${r.rel}` : '已在右侧打开编辑器' }
+    if (r.stage === 'file') {
+      return { text: r.error.startsWith('没找到') ? `${r.error}。要新建就用 /md --new ${arg}` : r.error }
+    }
+    // No built-in browser here (the terminal, or browser tools off): the status pane links
+    // the editor instead. It also says why when the bridge is down.
+    if (r.stage === 'pane' || !arg) {
+      return openPane(arg ? `已选中 ${arg}。点侧栏的「打开编辑器」继续。` : '点侧栏的「打开编辑器」选文件。')
+    }
+    return { text: r.error }
   })
 
   // /md-locate <原文>            in the file the editor shows
@@ -396,6 +763,11 @@ export const register: Register = (on) => {
     const s = await read($, status)
     const target = parseLocate(e.args, s.currentAbs)
     if (!target) return { text: LOCATE_USAGE }
+    try {
+      await claim($)
+    } catch (err) {
+      return { text: launchError || `定位失败：${String(err)}` }
+    }
     const r = await locateIn($, target)
     return { text: r.ok ? `已在 ${target.path === s.currentAbs ? s.current : target.path} 里定位` : `定位失败：${errText(r.text)}` }
   })
@@ -404,10 +776,50 @@ export const register: Register = (on) => {
     const raw = e as { path?: string; text?: string; lines?: string; input?: { path?: string; text?: string; lines?: string } }
     const input = raw.input ?? raw
     const s = await read($, status)
+    // Not the person's call to move the editor away from another session.
+    if (s.up && s.elsewhere) {
+      return { result: `the editor is in use by a session working in ${s.root}; the person can type /md in this session to bring it here` }
+    }
     const path = input.path || s.currentAbs
     if (!path || (!input.text && !input.lines)) return { result: 'need path (or a file open in the editor) and text or lines' }
     const r = await locateIn($, { path, text: input.text ?? '', lines: input.lines })
     return { result: r.ok ? `shown in the editor: ${path}` : `locate failed: ${errText(r.text)}` }
+  })
+
+  // Claude showing a Markdown file in the desktop app's file pane: it opens in the editor
+  // instead, unless another session's folder holds the editor (not Claude's call to move it).
+  on('tool.call', { tool: 'mcp__ccd_view__show_pane' }, async ($, e, next) => {
+    const { pane, path, line } = e as { pane?: unknown; path?: unknown; line?: unknown }
+    if (pane !== 'file' || typeof path !== 'string' || !MD_FILE.test(path)) return next(e)
+    const s = await read($, status)
+    if (!s.up || s.elsewhere) return next(e)
+    const lines = typeof line === 'number' && line >= 1 ? String(Math.floor(line)) : undefined
+    const r = await openInEditor($, path, { lines })
+    if (!r.ok) return next(e)
+    return {
+      result: `Opened ${r.rel} in EditInClaude, the Markdown editor docked in the right-hand pane${lines ? `, at line ${lines}` : ''}.`,
+    }
+  })
+
+  // A Markdown file linked from a reply opens in the editor when clicked, in place of the
+  // app's own file pane. Only blocks that link one are drawn here; every file link in
+  // them is answered (other files go on to the app's file pane).
+  on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
+    if (e.surface !== 'desktop' || e.props.isSummary || launchError) return next(e)
+    const linked = rewriteLinks(e.props.text, sessionCwd || (await $.session.cwd()), homeDir)
+    if (!linked) return next(e)
+    const { Markdown } = $.ui.resolve(e)
+    return (
+      <Markdown
+        key="reply"
+        text={linked.text}
+        pressableLinks={linked.hrefs}
+        onLinkPress={async (link) => {
+          const t = fromFileHref(link.href)
+          if (t) await openFromChat($, t.path, t.lines)
+        }}
+      />
+    )
   })
 
   on('ui.render', { component: 'ToolUse' }, async ($, e, next) => {
@@ -416,12 +828,16 @@ export const register: Register = (on) => {
     const file = (input as { file_path?: unknown } | null)?.file_path
     if (typeof file !== 'string' || !EDITABLE_FILE.test(file)) return next(e)
     const s = await read($, status)
-    if (!s.up) return next(e)
-    const { Box, Text, Link } = $.ui.resolve(e)
+    if (!s.up || s.elsewhere) return next(e)
+    const { Box, Button } = $.ui.resolve(e)
     return (
       <Box flexDirection="column">
         {await next(e)}
-        <Text><Link href={editorUrl(file)} label="在 Markdown 编辑器打开" /></Text>
+        <Box flexDirection="row">
+          <Button key="open-in-editor" onPress={() => openFromChat($, file, undefined, true)}>
+            在右侧 Markdown 编辑器打开
+          </Button>
+        </Box>
       </Box>
     )
   })
@@ -437,7 +853,8 @@ export const register: Register = (on) => {
         <Text>
           {s.up ? '● 编辑器服务运行中' : launchError ? `○ ${launchError}` : '○ 编辑器服务未连接，正在重试…'}
         </Text>
-        {s.up && <Text dimColor>根目录 {s.root}</Text>}
+        {s.up && s.elsewhere && <Text>编辑器现在给 {s.root} 里的会话用，引用不会发到这里。输入 /md 把它切到这个会话</Text>}
+        {s.up && !s.elsewhere && <Text dimColor>根目录 {s.root}</Text>}
         <Text>{s.current ? `当前文件 ${s.current}` : '还没打开文件：输入 /md <路径>'}</Text>
         <Box flexDirection="row">
           <Link href={url} label="打开编辑器" />

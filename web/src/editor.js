@@ -57,13 +57,18 @@ export function createEditor(ctx) {
   }
   const view = () => ctxGet(editorViewCtx)
 
+  // The file the mounted document belongs to. Images resolve against it as they are drawn,
+  // which is during mount, before app.path moves to the new file.
+  let assetBase = ''
+
   function resolveAsset(url) {
-    if (!url || /^(https?:|data:|blob:)/i.test(url) || !app.path) return url
-    return `/api/asset?base=${encodeURIComponent(app.path)}&src=${encodeURIComponent(url)}`
+    if (!url || /^(https?:|data:|blob:)/i.test(url) || !assetBase) return url
+    return `/api/asset?base=${encodeURIComponent(assetBase)}&src=${encodeURIComponent(url)}`
   }
 
-  async function mount(body) {
+  async function mount(body, path) {
     if (app.crepe) await app.crepe.destroy()
+    assetBase = path
     $('#editor').innerHTML = ''
     const crepe = new Crepe({
       root: $('#editor'),

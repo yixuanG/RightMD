@@ -29,6 +29,28 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 - Settings menu (theme, language), English UI, Claude-aligned palette.
 
+### Added (Claude Desktop)
+
+- Claude Desktop: the editor is the default Markdown editor of the right-hand pane. A
+  click on a `.md` link in a reply, `/md <path>`, and Claude showing a `.md` file in the
+  file pane open it in the app's built-in browser, at the linked line. `/md --status`
+  opens the status pane.
+- `md_status` reports where the server starts from.
+
+### Fixed (Claude Desktop)
+
+- The mod read `HOME` from `$.process.hookEnv()`, which carries only Claude's own
+  variables, so it never found its config or token and the server did not start. It
+  reads the session environment now, finds the server beside the mod or from the
+  config, and finds a recent Node on its own.
+- `install-mod` replaces the installed copy on every run, so edits to `mod/` reach sessions.
+- Relative images in the first file opened after a page load, or after switching to a
+  file in another folder, resolved against the wrong file (or none) and broke.
+- Opening a file at a line from the chat while the editor showed another file switched
+  files but lost the jump: the mod now sends one `/api/locate`, which answers with the
+  file and how many editors it reached.
+- A jump scrolls again once images above the passage finish loading.
+
 ## [0.1.0] - 2026-11-28
 
 First public snapshot, published as **EditInClaude** (`edit-in-claude`).

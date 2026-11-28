@@ -60,10 +60,14 @@ async function onFileMaybeChanged(abs) {
   broadcast({ type: 'file-changed', path: abs, ...info }, abs)
 }
 
+// Returns how many open editors the event reached.
 export function broadcast(event, onlyPath) {
   const data = `data: ${JSON.stringify(event)}\n\n`
+  let reached = 0
   for (const c of sseClients) {
     if (onlyPath && c.path && c.path !== onlyPath) continue
     c.res.write(data)
+    reached += 1
   }
+  return reached
 }

@@ -105,8 +105,9 @@ export const routes = [
       }
       state.current = abs
       touchRecent(abs)
-      broadcast({ type: 'open', path: abs, rel: rel(abs) })
-      return send(res, 200, { path: abs, rel: rel(abs) })
+      // `editors`: open editor pages that switched to the file on their own
+      const editors = broadcast({ type: 'open', path: abs, rel: rel(abs) })
+      return send(res, 200, { path: abs, rel: rel(abs), editors })
     },
   },
   {
@@ -273,8 +274,10 @@ export const routes = [
         touchRecent(abs)
         broadcast({ type: 'open', path: abs, rel: rel(abs) })
       }
-      broadcast({ type: 'locate', path: abs, text: String(b.text || ''), lines: b.lines })
-      return send(res, 200, { ok: true })
+      // Sent together with the open above: an editor switching files may miss a locate
+      // that comes in a later request. `editors`: open editor pages it reached.
+      const editors = broadcast({ type: 'locate', path: abs, text: String(b.text || ''), lines: b.lines })
+      return send(res, 200, { ok: true, path: abs, rel: rel(abs), editors })
     },
   },
 ]

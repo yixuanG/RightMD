@@ -68,7 +68,7 @@ export function createFiles(ctx) {
     try {
       const { body } = splitFrontmatter(file.content)
       if (sameFile) ctx.editor.replace(body)
-      else await ctx.editor.mount(body)
+      else await ctx.editor.mount(body, file.path)
       app.preserver = app.preserver && sameFile ? app.preserver : ctx.editor.makePreserver()
       app.preserver.rebase(file.content, ctx.editor.view().state.doc)
       Object.assign(app, {
