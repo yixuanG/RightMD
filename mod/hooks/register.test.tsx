@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine, TestBody } from 'claude-code/testing'
-import { fileHref, fromFileHref, leadingJson, linkTarget, nodeOk, parseLocate, quoteRef, rewriteLinks } from './register'
+import { chipRuns, chipSpans, deleteWhole, fileHref, fromFileHref, leadingJson, linkTarget, nodeOk, parseLocate, quoteRef, rewriteLinks } from './register'
 
 type On = Parameters<TestBody>[1]
 type McpCall = { server: string; tool: string; args: Record<string, unknown> }
@@ -316,10 +316,43 @@ test('md_locate tool forwards top-level path and text arguments to /api/locate',
   expect(located).toEqual({ path: 'mod/README.md', text: 'Mermaid 图表' })
 })
 
-test('quote references are short and numbered when the same passage repeats', () => {
-  expect(quoteRef({ source: 'docs/plan.md', lines: '12-14' })).toBe('‹docs/plan.md:12-14›')
-  expect(quoteRef({ source: 'notes.md' })).toBe('‹notes.md›')
-  expect(quoteRef({ source: 'a.md', lines: '3' }, ['‹a.md:3›'])).toBe('‹a.md:3 #2›')
+test('a quote is a chip label in the box, numbered when others wait', () => {
+  expect(quoteRef()).toBe('Ⓣ 文字选区')
+  expect(quoteRef(['Ⓣ 文字选区'])).toBe('Ⓣ 文字选区 2')
+  expect(quoteRef(['Ⓣ 文字选区', 'Ⓣ 文字选区 2'])).toBe('Ⓣ 文字选区 3')
+})
+
+test('chips are found where they stand, the longer label first', () => {
+  const refs = ['Ⓣ 文字选区', 'Ⓣ 文字选区 2']
+  const text = 'Ⓣ 文字选区 2 对照 Ⓣ 文字选区 改'
+  expect(chipSpans(text, refs)).toEqual([
+    { ref: 'Ⓣ 文字选区 2', start: 0, end: 8 },
+    { ref: 'Ⓣ 文字选区', start: 12, end: 18 },
+  ])
+  // only the second chip is staged: the first label alone is not it
+  expect(chipSpans('Ⓣ 文字选区 2 改', ['Ⓣ 文字选区 2']).map((c) => c.ref)).toEqual(['Ⓣ 文字选区 2'])
+  expect(chipSpans('Ⓣ 文字选区 23', ['Ⓣ 文字选区 2'])).toEqual([])
+  expect(chipSpans('no chip here', refs)).toEqual([])
+})
+
+test('a chip is painted as a pill: padded, tinted, with the draft untouched', () => {
+  const runs = chipRuns('改 Ⓣ 文字选区 这里', ['Ⓣ 文字选区'])
+  expect(runs.map((r) => [r.start, r.end, r.virtualText ?? ''])).toEqual([
+    [2, 2, ' '],
+    [2, 8, ''],
+    [8, 8, ' '],
+  ])
+  expect(runs.every((r) => r.backgroundColor)).toBe(true)
+})
+
+test('a deletion that cuts into a chip takes the whole chip', () => {
+  const refs = ['Ⓣ 文字选区']
+  const text = 'a Ⓣ 文字选区 b'
+  expect(deleteWhole(text, 7, 8, refs)).toEqual({ start: 2, end: 8 }) // Backspace at its end
+  expect(deleteWhole(text, 2, 3, refs)).toEqual({ start: 2, end: 8 }) // Delete at its start
+  expect(deleteWhole(text, 0, 1, refs)).toBe(null) // outside
+  expect(deleteWhole(text, 2, 8, refs)).toBe(null) // already the whole chip
+  expect(deleteWhole(text, 4, 4, refs)).toBe(null) // an insertion
 })
 
 test('an inserted quote shows a reference and is attached when that prompt is sent', async ($, on) => {
@@ -352,13 +385,13 @@ test('an inserted quote shows a reference and is attached when that prompt is se
   })
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await clock.advance(600)
-  expect(box).toBe('‹README.zh-CN.md:13› 字体不要用仿宋')
+  expect(box).toBe('Ⓣ 文字选区 字体不要用仿宋')
   expect(waiting).toBe(false)
 
   await $.prompt.submit({ text: box, wait: false, origin: { kind: 'composer' } })
   await clock.settle()
   expect(sent[0]).toEqual([
-    '<selection_quote source="README.zh-CN.md" heading="## 解决什么问题" lines="13" ref="‹README.zh-CN.md:13›">\n## 解决什么问题\n</selection_quote>',
+    '<selection_quote source="README.zh-CN.md" heading="## 解决什么问题" lines="13" ref="Ⓣ 文字选区">\n## 解决什么问题\n</selection_quote>',
   ])
 
   // Sent once: the same reference typed again brings nothing along.
@@ -428,15 +461,82 @@ test('a direct send carries the whole quote and stages nothing', async ($, on) =
 
 test('an expired staged quote is not attached', async ($, on) => {
   const clock = mock.clock(on)
-  const old = [{ ref: '‹a.md:1›', quote: 'stale passage', at: Date.now() - 25 * 3600 * 1000 }]
-  on('state.get', () => ({ value: { version: 1, value: { shape: 'staged-1', value: old } } }))
+  const old = [{ ref: 'Ⓣ 文字选区', quote: 'stale passage', at: Date.now() - 25 * 3600 * 1000 }]
+  on('state.get', () => ({ value: { version: 1, value: { shape: 'staged-2', value: old } } }))
   let context: readonly string[] = ['unset']
   on('prompt.submit', (_, e) => {
     context = e.context ?? []
     return { text: e.text, context: e.context }
   })
-  await $.prompt.submit({ text: '‹a.md:1› inspect', wait: false, origin: { kind: 'composer' } })
+  await $.prompt.submit({ text: 'Ⓣ 文字选区 inspect', wait: false, origin: { kind: 'composer' } })
   await clock.settle()
   expect(context).toEqual([])
 })
 
+
+const band = (surface: 'desktop' | 'terminal') =>
+  ({
+    plugin: 'edit-in-claude',
+    surface,
+    component: 'AbovePrompt',
+    requestId: 'band',
+    props: {
+      hasSurvey: false,
+      isCollapsed: false,
+      isWorking: false,
+      maxRows: 12,
+      bodyColumns: 80,
+      scroll: { offset: 0, bodyRows: 12, totalRows: 0 },
+      view: {},
+    },
+  }) as const
+
+test('the band above the prompt shows each chip with its file, passage and a locate button', async ($, on) => {
+  const chip = { ref: 'Ⓣ 文字选区', quote: 'q', at: Date.now(), source: 'docs/1112-方案.md', lines: '12-14', text: '罗列直播间\n第二行' }
+  const posted: Record<string, unknown>[] = []
+  let box = 'Ⓣ 文字选区 这里应该这样改'
+  // session state as a store: seeded with one staged quote, then holding what is written
+  const held = new Map<string, { version: number; value: unknown }>([
+    ['staged', { version: 1, value: { shape: 'staged-2', value: [chip] } }],
+  ])
+  on('state.get', (_, e, next) => {
+    const value = held.get(e.key)
+    return value ? { value } : next(e)
+  })
+  on('state.set', (_, e) => {
+    const version = (held.get(e.key)?.version ?? 0) + 1
+    held.set(e.key, { version, value: e.value })
+    return { value: { isSet: true, version } }
+  })
+  on('process.hookEnv', () => ({ value: {} }))
+  on('process.run', () => ran('test-token'))
+  on('http.fetch', (_, e) => {
+    if (new URL(e.url).pathname === '/api/locate') posted.push(JSON.parse(typeof e.init?.body === 'string' ? e.init.body : '{}') as Record<string, unknown>)
+    return { value: { status: 200, ok: true, headers: {}, text: '{"ok":true}' } }
+  })
+  on('prompt.read', () => ({ value: { text: box, cursor: box.length } }))
+  on('prompt.fill', (_, e) => {
+    box = e.text
+    return { isFilled: true }
+  })
+
+  for (const surface of ['desktop', 'terminal'] as const) {
+    const row = await $.ui.mount(band(surface))
+    expect(await row.find({ type: 'Text', text: ' Ⓣ 文字选区 ' })).toBeTruthy()
+    await row.press({ key: 'locate-Ⓣ 文字选区' })
+    expect(posted.at(-1)).toEqual({ path: 'docs/1112-方案.md', text: '罗列直播间\n第二行', lines: '12-14' })
+    await row.unmount()
+  }
+
+  // ✕ drops the quote and takes its chip out of the box
+  const row = await $.ui.mount(band('desktop'))
+  await row.press({ key: 'drop-Ⓣ 文字选区' })
+  expect(box).toBe('这里应该这样改')
+  await row.unmount()
+})
+
+test('no staged quote, no band row', async ($) => {
+  const row = await $.ui.mount(band('desktop'))
+  expect(await row.find({ type: 'Text' })).toBe(undefined)
+  await row.unmount()
+})

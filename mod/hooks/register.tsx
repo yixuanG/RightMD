@@ -17,7 +17,7 @@
 // folder. A quote goes only to a session working in the folder it was made under, and
 // /md or /md-locate typed in another session moves the editor to that session's folder.
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, McpToolResult, Register } from 'claude-code'
+import type { EngineInterface, McpToolResult, PromptDecoration, Register } from 'claude-code'
 
 import type { BridgeStatus, Delivered, Staged } from '../types'
 
@@ -26,7 +26,7 @@ const PORT = 4517
 const BASE = `http://127.0.0.1:${PORT}`
 const H = { 'content-type': 'application/json', 'x-edit-in-claude': '1' }
 const POLL_MS = 600
-const BUILD = 'v8'
+const BUILD = 'v9'
 const TOOL = 'md_status'
 const EDITABLE_FILE = /\.(md|markdown|mdx|txt)$/i
 // Files this editor opens in place of the desktop app's own file pane. Plain text stays there.
@@ -47,7 +47,10 @@ const delivered = atom({ plugin: 'edit-in-claude', key: 'delivered' } as const, 
 })
 // References put in the prompt box, waiting for the prompt that carries them.
 // Kept in session state so a mod reload does not lose a quote already shown.
-const staged = atom({ plugin: 'edit-in-claude', key: 'staged' } as const, [] as Staged[], { shape: 'staged-1' })
+const staged = atom({ plugin: 'edit-in-claude', key: 'staged' } as const, [] as Staged[], { shape: 'staged-2' })
+// The chips now standing in the prompt box, in the order they appear; null until the
+// box has been seen (then the band shows every staged quote).
+const shown = atom({ plugin: 'edit-in-claude', key: 'shown' } as const, null as string[] | null, { shape: 'shown-1' })
 const STAGED_MAX = 20
 const STAGED_TTL = 24 * 60 * 60 * 1000
 
@@ -93,20 +96,76 @@ export function formatQuote(q: Quote, ref?: string): string {
   return q.prompt ? `${body}\n${q.prompt}` : `${body}\n`
 }
 
-// The short form the prompt box shows: ‹path:lines›, numbered when the same
-// passage is already waiting in the box.
-export function quoteRef(q: Pick<Quote, 'source' | 'lines'>, taken: readonly string[] = []): string {
-  const base = q.lines ? `${q.source}:${q.lines}` : q.source
-  let ref = `‹${base}›`
-  for (let n = 2; taken.includes(ref); n++) ref = `‹${base} #${n}›`
+// What the prompt box shows for a quote: a short chip label, numbered when another
+// chip is already waiting. The passage, its file and lines stay out of the box: the
+// band above the prompt shows them, and the quote is attached when the prompt is sent.
+export const CHIP = 'Ⓣ 文字选区'
+export function quoteRef(taken: readonly string[] = []): string {
+  let ref = CHIP
+  for (let n = 2; taken.includes(ref); n++) ref = `${CHIP} ${n}`
   return ref
 }
 
-async function stage($: EngineInterface, ref: string, quote: string) {
+export type Span = { ref: string; start: number; end: number }
+
+// Where each chip stands in `text`. A longer label wins over one it starts with
+// ("Ⓣ 文字选区 2" over "Ⓣ 文字选区"), and a label running on into a digit is not that chip.
+export function chipSpans(text: string, refs: readonly string[]): Span[] {
+  const spans: Span[] = []
+  if (!text.includes('Ⓣ')) return spans
+  const byLength = [...new Set(refs)].sort((a, b) => b.length - a.length)
+  for (let i = text.indexOf('Ⓣ'); i >= 0; i = text.indexOf('Ⓣ', i + 1)) {
+    const ref = byLength.find((r) => text.startsWith(r, i) && !/\d/.test(text[i + r.length] ?? ''))
+    if (!ref) continue
+    spans.push({ ref, start: i, end: i + ref.length })
+    i += ref.length - 1
+  }
+  return spans
+}
+
+// The runs that draw each chip as a pill: a tinted label with a cell of padding on
+// either side (virtual: not in the draft, so offsets and the sent text are unchanged).
+export function chipRuns(text: string, refs: readonly string[]): PromptDecoration[] {
+  return chipSpans(text, refs).flatMap(({ start, end }) => [
+    { start, end: start, virtualText: ' ', backgroundColor: PILL },
+    { start, end, bold: true, backgroundColor: PILL },
+    { start: end, end, virtualText: ' ', backgroundColor: PILL },
+  ])
+}
+const PILL = 'promptBorder'
+// Rows the desktop band keeps clear above its chips for the hover card: its two lines
+// and the border's two edges.
+const CARD_ROWS = 4
+
+// A deletion that cuts into a chip takes the whole chip, as one key would a pill.
+export function deleteWhole(text: string, start: number, end: number, refs: readonly string[]): { start: number; end: number } | null {
+  if (end <= start) return null
+  const cut = chipSpans(text, refs).filter((c) => start < c.end && end > c.start && !(start <= c.start && end >= c.end))
+  if (!cut.length) return null
+  return { start: Math.min(start, ...cut.map((c) => c.start)), end: Math.max(end, ...cut.map((c) => c.end)) }
+}
+
+// The staged labels, kept beside the atom so the hook on every keystroke reads no state.
+let chipRefs: string[] = []
+const live = (list: readonly Staged[], now = Date.now()) => list.filter((s) => now - s.at < STAGED_TTL)
+
+async function stage($: EngineInterface, entry: Omit<Staged, 'at'>) {
   const now = Date.now()
-  await update($, staged, (list) =>
-    [...list.filter((s) => now - s.at < STAGED_TTL), { ref, quote, at: now }].slice(-STAGED_MAX),
-  )
+  const list = await update($, staged, (list) => [...live(list, now), { ...entry, at: now }].slice(-STAGED_MAX))
+  chipRefs = list.map((s) => s.ref)
+}
+
+async function unstage($: EngineInterface, refs: readonly string[]) {
+  if (!refs.length) return
+  const list = await update($, staged, (list) => list.filter((s) => !refs.includes(s.ref)))
+  chipRefs = list.map((s) => s.ref)
+}
+
+// Remembers which chips the box holds, for the band; writes only on a change.
+async function see($: EngineInterface, text: string) {
+  const refs = chipSpans(text, chipRefs).map((c) => c.ref)
+  const prev = await read($, shown)
+  if (!prev || prev.join('\n') !== refs.join('\n')) await update($, shown, () => refs)
 }
 
 function errText(text: string): string {
@@ -321,13 +380,24 @@ async function poll($: EngineInterface, cwd: string) {
         }
       } else {
         void report($, { kind: 'try', id: q.id, build: BUILD })
-        const ref = quoteRef(q, (await read($, staged)).map((s) => s.ref))
+        const taken = live(await read($, staged)).map((s) => s.ref)
+        const ref = quoteRef(taken)
         const text = q.prompt ? `${ref} ${q.prompt}` : `${ref} `
         const box = await $.prompt.read()
         const before = box.text.slice(0, box.cursor)
         const lead = before && !/\s$/.test(before) ? ' ' : ''
-        const filled = await $.prompt.fill({ text: lead + text, mode: 'insert' })
-        if (filled.isFilled) await stage($, ref, formatQuote(q, ref))
+        const filled = await $.prompt.fill({
+          text: lead + text,
+          mode: 'insert',
+          decorations: chipRuns(lead + text, [ref]),
+        })
+        if (filled.isFilled) {
+          await stage($, { ref, quote: formatQuote(q, ref), source: q.source, lines: q.lines, text: q.text })
+          // the fill painted the new chip alone: paint them all over the box as it stands
+          const runs = chipRuns(filled.text, chipRefs)
+          if (runs.length > 3) void $.prompt.paint({ text: filled.text, decorations: runs }).catch(() => {})
+          await see($, filled.text)
+        }
         void report($, { kind: 'fill', id: q.id, isFilled: filled.isFilled, refusal: filled.refusal ?? null, boxLen: filled.text.length })
         if (!filled.isFilled && filled.refusal === 'dialog') break // a dialog holds the keys: retry next tick
         if (!filled.isFilled) {
@@ -674,6 +744,7 @@ export const register: Register = (on) => {
     })
     await $.command.register({ name: 'md-locate', description: '在编辑器里定位并高亮一段原文：/md-locate <原文>' })
     sessionCwd = e.cwd
+    chipRefs = live(await read($, staged)).map((s) => s.ref)
     homeDir = await getHome($)
     await ensureServer($, e.cwd)
     $.clock.every(POLL_MS, () => poll($, e.cwd))
@@ -696,11 +767,13 @@ export const register: Register = (on) => {
 
     // References the person kept in the prompt bring their quote along, unless
     // the quote has expired.
-    const now = Date.now()
-    const hits = (await read($, staged)).filter((s) => now - s.at < STAGED_TTL && e.text.includes(s.ref))
+    const fresh = live(await read($, staged))
+    const inText = new Set(chipSpans(e.text, fresh.map((s) => s.ref)).map((c) => c.ref))
+    const hits = fresh.filter((s) => inText.has(s.ref))
     const withRefs = hits.length ? { ...e, context: [...(e.context ?? []), ...hits.map((s) => s.quote)] } : e
-    const unstage = async () => {
-      if (hits.length) await update($, staged, (list) => list.filter((s) => !hits.some((h) => h.ref === s.ref)))
+    const sent = async () => {
+      await unstage($, hits.map((h) => h.ref))
+      await see($, '')
     }
 
     let quotes: Quote[] = []
@@ -712,7 +785,7 @@ export const register: Register = (on) => {
     }
     if (!quotes.length) {
       const ran = await next(withRefs)
-      if (ran.drop === undefined) await unstage()
+      if (ran.drop === undefined) await sent()
       return ran
     }
     const ids = quotes.map((q) => q.id)
@@ -720,7 +793,7 @@ export const register: Register = (on) => {
     const extra = quotes.map((q) => formatQuote(q)).filter((text) => !e.text.includes(text.trimEnd()))
     const ran = await next(extra.length ? { ...withRefs, context: [...(withRefs.context ?? []), ...extra] } : withRefs)
     if (ran.drop !== undefined) return ran
-    await unstage()
+    await sent()
     ids.forEach((id) => pendingAck.add(id))
     void flushAcks($)
     void report($, { kind: 'attached', ids })
@@ -728,6 +801,114 @@ export const register: Register = (on) => {
       [...list, ...quotes.map((q) => ({ id: q.id, source: q.source, lines: q.lines ?? '', prompt: q.prompt, mode: 'attach' as const, at: Date.now() }))].slice(-8),
     )
     return ran
+  })
+
+  // Typing in the box: the chips stay painted, and a key that cuts into one takes it whole.
+  on('prompt.edit', async ($, e, next) => {
+    if (!chipRefs.length) return next(e)
+    const whole = deleteWhole(e.text, e.start, e.end, chipRefs)
+    const r = await next(e)
+    const box = whole && !e.inputText ? { ...r, text: e.text.slice(0, whole.start) + e.text.slice(whole.end), cursor: whole.start } : r
+    void see($, box.text).catch(() => {})
+    const runs = chipRuns(box.text, chipRefs)
+    return runs.length ? { ...box, decorations: [...(r.decorations ?? []), ...runs] } : box
+  })
+
+  // The box changed with no edit (history, a clear, a fill): paint the chips it holds.
+  on('prompt.change', async ($, e, next) => {
+    const r = await next(e)
+    if (!chipRefs.length) return r
+    const runs = chipRuns(e.text, chipRefs)
+    if (runs.length) void $.prompt.paint({ text: e.text, decorations: runs }).catch(() => {})
+    void see($, e.text).catch(() => {})
+    return r
+  })
+
+  // The chips in the box, as a row above it: each shows its file and passage (on the
+  // desktop, in a card that opens over the chip under the pointer), with a button that
+  // scrolls the editor to the passage and flashes it, and one that drops the quote.
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    if (e.props.hasSurvey) return next(e)
+    const inBox = await read($, shown)
+    const all = live(await read($, staged))
+    const chips = inBox ? inBox.flatMap((ref) => all.filter((s) => s.ref === ref)) : all
+    if (!chips.length) return next(e)
+    const { Box, Text, Button } = $.ui.resolve(e)
+
+    const locate = async (c: Staged) => {
+      const r = await locateIn($, { path: c.source ?? '', text: c.text ?? '', lines: c.lines }).catch(() => null)
+      if (!r?.ok) $.ui.toast(r ? `定位失败：${errText(r.text)}` : '定位失败：编辑器服务没连上')
+    }
+    const drop = async (c: Staged) => {
+      await unstage($, [c.ref])
+      const box = await $.prompt.read()
+      const at = chipSpans(box.text, [c.ref])[0]
+      if (!at) return see($, box.text)
+      const end = box.text[at.end] === ' ' ? at.end + 1 : at.end
+      const text = box.text.slice(0, at.start) + box.text.slice(end)
+      await $.prompt.fill({ text, mode: 'replace', cursor: Math.min(at.start, text.length), decorations: chipRuns(text, chipRefs) })
+      await see($, text)
+    }
+    const name = (c: Staged) => (c.source ?? '').split('/').pop() || c.source || ''
+    const excerpt = (c: Staged) => (c.text ?? '').replace(/\s+/g, ' ').trim()
+
+    if (e.surface !== 'desktop') {
+      // no pointer to open a card with: one line a chip, everything on it
+      const room = Math.max(12, e.props.bodyColumns - 44)
+      return (
+        <Box flexDirection="column">
+          {chips.map((c) => (
+            <Box key={c.ref} flexDirection="row" gap={1}>
+              <Text bold backgroundColor={PILL}>{` ${c.ref} `}</Text>
+              <Text dimColor wrap="truncate-end">
+                {name(c)}
+                {c.lines ? `:${c.lines}` : ''} · {excerpt(c).slice(0, room)}
+              </Text>
+              <Button key={`locate-${c.ref}`} plain onPress={() => locate(c)}>⌖ 定位</Button>
+              <Button key={`drop-${c.ref}`} plain onPress={() => drop(c)}>✕</Button>
+            </Box>
+          ))}
+        </Box>
+      )
+    }
+    const width = Math.min(46, Math.max(24, e.props.bodyColumns - 2))
+    return (
+      <Box flexDirection="column">
+        {/* two rows the card opens into */}
+        <Box height={CARD_ROWS} />
+        <Box flexDirection="row" gap={1}>
+          {chips.map((c) => (
+            <Box key={c.ref} flexDirection="row" hover={{ backgroundColor: 'subtle' }}>
+              <Text bold backgroundColor={PILL}>{` ${c.ref} `}</Text>
+              <Box
+                position="absolute"
+                top={-CARD_ROWS}
+                left={0}
+                width={width}
+                display="none"
+                hover={{ display: 'flex' }}
+                flexDirection="column"
+                paddingX={1}
+                borderStyle="round"
+                borderColor={PILL}
+              >
+                <Text dimColor wrap="truncate-end">
+                  ▤ {name(c)}
+                  {c.lines ? ` · ${c.lines} 行` : ''}
+                </Text>
+                <Box flexDirection="row" justifyContent="space-between" gap={1}>
+                  <Text wrap="truncate-end">{excerpt(c).slice(0, 200)}</Text>
+                  <Box flexDirection="row" flexShrink={0} gap={1}>
+                    <Button key={`locate-${c.ref}`} plain onPress={() => locate(c)}>⌖ 定位</Button>
+                    <Button key={`drop-${c.ref}`} plain onPress={() => drop(c)}>✕</Button>
+                  </Box>
+                </Box>
+              </Box>
+            </Box>
+          ))}
+        </Box>
+      </Box>
+    )
   })
 
   // /md <path>, /md --new <path>, /md (the file shown last), /md --status (the status pane)
