@@ -1,5 +1,39 @@
 import { t } from './i18n.js'
 import { isDark } from './prefs.js'
+const FONT = "-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', sans-serif"
+const LIGHT = {
+  darkMode: false,
+  background: '#f1efe7',
+  primaryColor: '#faf9f5',
+  primaryTextColor: '#1f1e1d',
+  primaryBorderColor: '#b56e52',
+  secondaryColor: '#f1efe7',
+  tertiaryColor: '#eae6dc',
+  lineColor: '#757168',
+  textColor: '#1f1e1d',
+  mainBkg: '#faf9f5',
+  noteBkgColor: '#f5ebd6',
+  noteBorderColor: '#c9a66b',
+  noteTextColor: '#1f1e1d',
+  fontFamily: FONT,
+}
+const DARK = {
+  darkMode: true,
+  background: '#2b2a26',
+  primaryColor: '#35332e',
+  primaryTextColor: '#eceae4',
+  primaryBorderColor: '#c47a5e',
+  secondaryColor: '#262521',
+  tertiaryColor: '#3d3b34',
+  lineColor: '#9c988e',
+  textColor: '#eceae4',
+  mainBkg: '#35332e',
+  noteBkgColor: '#3d3524',
+  noteBorderColor: '#b58a3b',
+  noteTextColor: '#eceae4',
+  fontFamily: FONT,
+}
+
 let previewId = 0
 let renderer
 
@@ -10,7 +44,9 @@ async function loadRenderer() {
     securityLevel: 'strict',
     htmlLabels: false,
     suppressErrorRendering: true,
-    theme: isDark() ? 'dark' : 'neutral',
+    // Warm nodes on the editor's own surfaces, matching style.css.
+    theme: 'base',
+    themeVariables: isDark() ? DARK : LIGHT,
     secure: [...mermaid.mermaidAPI.defaultConfig.secure, 'htmlLabels', 'themeCSS'],
   })
   return mermaid

@@ -197,3 +197,6 @@ export function t(key, vars) {
   const s = strings[lang][key] ?? zh[key] ?? key
   return vars ? s.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? '')) : s
 }
+
+// CSS-drawn labels (the editor toolbar's AI button) read their text from here.
+document.documentElement.style.setProperty('--eic-ai-label', JSON.stringify(t('ai.edit')))
