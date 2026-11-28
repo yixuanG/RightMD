@@ -1,5 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
-import { parseLocate } from './register'
+import { parseLocate, quoteRef } from './register'
 
 const toolRow = {
   plugin: 'edit-in-claude',
@@ -96,3 +96,86 @@ test('md_locate tool forwards top-level path and text arguments to /api/locate',
   expect(res).toEqual({ result: 'shown in the editor: mod/README.md' })
   expect(located).toEqual({ path: 'mod/README.md', text: 'Mermaid 图表' })
 })
+
+test('quote references are short and numbered when the same passage repeats', () => {
+  expect(quoteRef({ source: 'docs/plan.md', lines: '12-14' })).toBe('‹docs/plan.md:12-14›')
+  expect(quoteRef({ source: 'notes.md' })).toBe('‹notes.md›')
+  expect(quoteRef({ source: 'a.md', lines: '3' }, ['‹a.md:3›'])).toBe('‹a.md:3 #2›')
+})
+
+test('an inserted quote shows a reference and is attached when that prompt is sent', async ($, on) => {
+  const clock = mock.clock(on)
+  const quote = { id: 7, source: 'README.zh-CN.md', heading: '## 解决什么问题', text: '## 解决什么问题', prompt: '字体不要用仿宋', lines: '13', mode: 'insert' }
+  let waiting = true
+  let box = ''
+  const sent: (readonly string[])[] = []
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('tool.register', (_, e) => ({ value: { tool: e.name } }))
+  on('process.hookEnv', () => ({ value: { HOME: '/mock-home' } }))
+  on('process.run', () => ({ value: { stdout: 'test-session', stderr: '', exitCode: 0, isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('http.fetch', (_, e) => {
+    const pathname = new URL(e.url).pathname
+    let result: unknown = { ok: true }
+    if (pathname === '/api/quotes') result = { quotes: waiting ? [quote] : [] }
+    if (pathname === '/api/state') result = { root: '/', current: '/README.zh-CN.md', currentRel: 'README.zh-CN.md' }
+    if (pathname === '/api/quotes/ack') waiting = false
+    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify(result) } }
+  })
+  on('prompt.read', () => ({ value: { text: box, cursor: box.length } }))
+  on('prompt.fill', (_, e) => {
+    box += e.text
+    return { isFilled: true }
+  })
+  on('prompt.submit', (_, e) => {
+    sent.push(e.context ?? [])
+    return { text: e.text, context: e.context }
+  })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.advance(600)
+  expect(box).toBe('‹README.zh-CN.md:13› 字体不要用仿宋')
+  expect(waiting).toBe(false)
+
+  await $.prompt.submit({ text: box, wait: false, origin: { kind: 'composer' } })
+  await clock.settle()
+  expect(sent[0]).toEqual([
+    '<selection_quote source="README.zh-CN.md" heading="## 解决什么问题" lines="13" ref="‹README.zh-CN.md:13›">\n## 解决什么问题\n</selection_quote>',
+  ])
+
+  // Sent once: the same reference typed again brings nothing along.
+  await $.prompt.submit({ text: box, wait: false, origin: { kind: 'composer' } })
+  await clock.settle()
+  expect(sent[1]).toEqual([])
+})
+
+test('a reference deleted from the prompt leaves its quote out', async ($, on) => {
+  const clock = mock.clock(on)
+  const quote = { id: 8, source: 'a.md', text: 'passage', prompt: '', lines: '2', mode: 'insert' }
+  let waiting = true
+  const sent: (readonly string[])[] = []
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('tool.register', (_, e) => ({ value: { tool: e.name } }))
+  on('process.hookEnv', () => ({ value: { HOME: '/mock-home' } }))
+  on('process.run', () => ({ value: { stdout: 'test-session', stderr: '', exitCode: 0, isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('http.fetch', (_, e) => {
+    const pathname = new URL(e.url).pathname
+    let result: unknown = { ok: true }
+    if (pathname === '/api/quotes') result = { quotes: waiting ? [quote] : [] }
+    if (pathname === '/api/state') result = { root: '/', current: '/a.md', currentRel: 'a.md' }
+    if (pathname === '/api/quotes/ack') waiting = false
+    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify(result) } }
+  })
+  on('prompt.read', () => ({ value: { text: '', cursor: 0 } }))
+  on('prompt.fill', () => ({ isFilled: true }))
+  on('prompt.submit', (_, e) => {
+    sent.push(e.context ?? [])
+    return { text: e.text, context: e.context }
+  })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.advance(600)
+  await $.prompt.submit({ text: 'never mind', wait: false, origin: { kind: 'composer' } })
+  await clock.settle()
+  expect(sent[0]).toEqual([])
+})
+

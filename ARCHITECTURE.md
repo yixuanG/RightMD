@@ -23,8 +23,10 @@ Three layers, one machine, no cloud:
 
 **1. Selection quote → chat.**
 The editor `POST /api/quote` with the selected Markdown, its heading and line
-range. The mod polls `GET /api/quotes`, formats a `<selection_quote …>` block,
-and either fills the prompt box (`mode: insert`) or submits it (`mode: send`).
+range. The mod polls `GET /api/quotes` and puts a short reference
+(`‹path:lines›`) plus the instruction in the prompt box (`mode: insert`) or
+submits it (`mode: send`); the `<selection_quote …>` block is attached as
+context when the prompt carrying the reference is sent.
 If the desktop composer refuses, the quote is parked and rides along with the
 next prompt as context. Delivered quotes are acknowledged with
 `POST /api/quotes/ack`.

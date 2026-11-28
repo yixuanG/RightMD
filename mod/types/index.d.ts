@@ -16,8 +16,15 @@ export type Delivered = {
   at: number
 }
 
+// A quote shown in the prompt box as `ref`, attached as `quote` when sent.
+export type Staged = {
+  ref: string
+  quote: string
+  at: number
+}
+
 declare module 'claude-code' {
   interface PluginState {
-    'edit-in-claude': { status: Shaped<BridgeStatus>; delivered: Shaped<Delivered[]> }
+    'edit-in-claude': { status: Shaped<BridgeStatus>; delivered: Shaped<Delivered[]>; staged: Shaped<Staged[]> }
   }
 }
