@@ -8,9 +8,9 @@ export const HERE = path.dirname(fileURLToPath(import.meta.url))
 export const DIST = path.resolve(HERE, '../web/dist')
 
 export const HOST = '127.0.0.1'
-export const PORT = Number(process.env.MD_BRIDGE_PORT || 4517)
-export const ROOT = path.resolve(process.env.MD_BRIDGE_ROOT || process.cwd())
-export const TOKEN = process.env.MD_BRIDGE_TOKEN || ''
+export const PORT = Number(process.env.EDIT_IN_CLAUDE_PORT || 4517)
+export const ROOT = path.resolve(process.env.EDIT_IN_CLAUDE_ROOT || process.cwd())
+export const TOKEN = process.env.EDIT_IN_CLAUDE_TOKEN || ''
 
 // Desktop Preview may hand us its own PORT and pass --keep-alive; see relay.mjs.
 export const KEEP_ALIVE = process.argv.includes('--keep-alive')
@@ -22,8 +22,8 @@ export const SELF_WRITE_TTL = 15_000
 
 // One cookie name per listening port, so the bridge (4517) and a relay (4518)
 // never overwrite each other's session.
-export const COOKIE = `mdb_${PORT}`
+export const COOKIE = `eic_${PORT}`
 export const PREVIEW_ARM_MS = 15_000
 
 export const tokenFile = (port = PORT, home = process.env.HOME || os.homedir()) =>
-  path.join(home, '.claude', 'md-bridge', `token-${port}`)
+  path.join(home, '.claude', 'edit-in-claude', `token-${port}`)

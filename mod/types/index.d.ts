@@ -18,6 +18,6 @@ export type Delivered = {
 
 declare module 'claude-code' {
   interface PluginState {
-    'md-bridge': { status: Shaped<BridgeStatus>; delivered: Shaped<Delivered[]> }
+    'edit-in-claude': { status: Shaped<BridgeStatus>; delivered: Shaped<Delivered[]> }
   }
 }

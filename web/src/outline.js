@@ -9,12 +9,12 @@ export function createOutline(ctx) {
     $('#outline').hidden = !show
     $('#btn-outline').classList.toggle('on', show)
     $('#btn-outline').setAttribute('aria-pressed', String(show))
-    if (!narrowPane.matches) localStorage.setItem('rea-outline', show ? '1' : '0')
+    if (!narrowPane.matches) localStorage.setItem('eic-outline', show ? '1' : '0')
     if (show) render()
   }
 
   function syncPreference() {
-    toggle(!narrowPane.matches && localStorage.getItem('rea-outline') === '1')
+    toggle(!narrowPane.matches && localStorage.getItem('eic-outline') === '1')
   }
   narrowPane.addEventListener('change', syncPreference)
 

@@ -1,5 +1,5 @@
 {
-  "name": "rea-md-editor",
+  "name": "edit-in-claude",
   "version": "0.1.0",
   "description": "Local-first Markdown side editor for coding agents: quote a selection plus an instruction into the chat, and jump back to every edit.",
   "license": "MIT",

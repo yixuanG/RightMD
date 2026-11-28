@@ -4,4 +4,4 @@ import { createApp } from './app.js'
 
 const app = createApp()
 app.boot()
-window.__rea = app.debug
+window.__eic = app.debug

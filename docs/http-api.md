@@ -1,11 +1,11 @@
 # HTTP API
 
-The bridge listens on `127.0.0.1:4517` by default (`MD_BRIDGE_PORT`).
+The bridge listens on `127.0.0.1:4517` by default (`EDIT_IN_CLAUDE_PORT`).
 
-Every `/api` call needs the session token, either as `x-md-bridge-token: <token>`
-or as the `mdb_<port>` HttpOnly cookie. The token is in
-`~/.claude/md-bridge/token-<port>` (mode 0600) and printed nowhere else.
-Mutations also need `x-md-bridge: 1`; the Host header must be `127.0.0.1:<port>`
+Every `/api` call needs the session token, either as `x-edit-in-claude-token: <token>`
+or as the `eic_<port>` HttpOnly cookie. The token is in
+`~/.claude/edit-in-claude/token-<port>` (mode 0600) and printed nowhere else.
+Mutations also need `x-edit-in-claude: 1`; the Host header must be `127.0.0.1:<port>`
 or `localhost:<port>`.
 
 Errors are JSON: `{ "error": "message" }`, with `409` responses also carrying

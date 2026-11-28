@@ -1,11 +1,11 @@
-// md-bridge local server: CLI entry point.
+// edit-in-claude local server: CLI entry point.
 // Listens on 127.0.0.1 only. Serves the built editor, reads/writes markdown files
 // with conflict detection, pushes external changes over SSE, and keeps a queue of
 // selection quotes that the Claude Code mod drains into the main prompt box.
 //
-//   MD_BRIDGE_PORT   listen port               (default 4517)
-//   MD_BRIDGE_ROOT   workspace root            (default cwd)
-//   MD_BRIDGE_TOKEN  fixed session token       (default: random per run)
+//   EDIT_IN_CLAUDE_PORT   listen port               (default 4517)
+//   EDIT_IN_CLAUDE_ROOT   workspace root            (default cwd)
+//   EDIT_IN_CLAUDE_TOKEN  fixed session token       (default: random per run)
 //   --keep-alive     attach to an existing bridge, or relay if Preview moves us
 import fsSync from 'node:fs'
 import fsp from 'node:fs/promises'
@@ -25,7 +25,7 @@ import { getRoot, state } from './store.mjs'
 async function attachExisting() {
   const tok = (await fsp.readFile(tokenFile(), 'utf8').catch(() => '')).trim()
   if (tok) {
-    const headers = { 'content-type': 'application/json', 'x-md-bridge': '1', 'x-md-bridge-token': tok }
+    const headers = { 'content-type': 'application/json', 'x-edit-in-claude': '1', 'x-edit-in-claude-token': tok }
     await fetch(`http://${HOST}:${PORT}/api/root`, {
       method: 'POST',
       headers,
@@ -33,7 +33,7 @@ async function attachExisting() {
     }).catch(() => {})
     await fetch(`http://${HOST}:${PORT}/api/preview-arm`, { method: 'POST', headers, body: '{}' }).catch(() => {})
   }
-  console.log(`MD_BRIDGE_ATTACHED http://${HOST}:${PORT} root=${getRoot()}`)
+  console.log(`EDIT_IN_CLAUDE_ATTACHED http://${HOST}:${PORT} root=${getRoot()}`)
   const timer = setInterval(async () => {
     const alive = await fetch(`http://${HOST}:${PORT}/`).then((r) => r.status < 500, () => false)
     if (!alive) {
@@ -58,7 +58,7 @@ export function start() {
         void attachExisting()
         return
       }
-      console.log(`MD_BRIDGE_ALREADY_RUNNING http://${HOST}:${PORT}`)
+      console.log(`EDIT_IN_CLAUDE_ALREADY_RUNNING http://${HOST}:${PORT}`)
       process.exit(0)
     }
     throw e
@@ -67,9 +67,9 @@ export function start() {
     if (KEEP_ALIVE) state.previewArmUntil = Date.now() + PREVIEW_ARM_MS
     // only the server that owns the port writes the token file
     writeTokenFile().then(
-      () => console.log(`MD_BRIDGE_READY http://${HOST}:${PORT} root=${getRoot()}`),
+      () => console.log(`EDIT_IN_CLAUDE_READY http://${HOST}:${PORT} root=${getRoot()}`),
       (e) => {
-        console.error(`MD_BRIDGE_TOKEN_FAILED ${e.message}`)
+        console.error(`EDIT_IN_CLAUDE_TOKEN_FAILED ${e.message}`)
         process.exit(1)
       },
     )

@@ -8,11 +8,11 @@ multi-user server and must never be exposed beyond `127.0.0.1`.
 - It binds `127.0.0.1` only, and rejects requests whose `Host` header is not
   `127.0.0.1:<port>` or `localhost:<port>` (DNS-rebinding guard).
 - Every `/api` call carries a per-run token: a random value, or
-  `MD_BRIDGE_TOKEN` when set. The token is written to
-  `~/.claude/md-bridge/token-<port>` with mode `0600`.
+  `EDIT_IN_CLAUDE_TOKEN` when set. The token is written to
+  `~/.claude/edit-in-claude/token-<port>` with mode `0600`.
 - The browser receives the token once via `/?t=<token>` and keeps it as an
   HttpOnly, SameSite=Strict cookie; the URL is then rewritten without it.
-- Mutating calls also require `x-md-bridge: 1`, which forces a CORS preflight
+- Mutating calls also require `x-edit-in-claude: 1`, which forces a CORS preflight
   that the server never answers for other origins.
 - Only `.md`, `.markdown`, `.mdx` and `.txt` are readable or writable. Symlinks
   are resolved first and the target's extension is checked; a Markdown symlink
@@ -29,7 +29,7 @@ multi-user server and must never be exposed beyond `127.0.0.1`.
   separates other websites from the bridge; it does not defend against local
   processes with your filesystem access.
 - The workspace root is whatever the mod passes as the session `cwd`, or
-  `MD_BRIDGE_ROOT`. It is also the base for relative paths, but an absolute path
+  `EDIT_IN_CLAUDE_ROOT`. It is also the base for relative paths, but an absolute path
   is used as given: an authenticated caller can open any `.md` / `.txt` file the
   user can read or write, inside the root or not. The token, not the root, is
   the boundary.

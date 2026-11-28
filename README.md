@@ -1,4 +1,4 @@
-# md-bridge
+# EditInClaude
 
 [![CI](https://github.com/OWNER/REPO/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/REPO/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -19,7 +19,7 @@ Local-first Markdown side editor for coding agents (currently built for Claude C
 ## Features
 
 - **Editor**: [Milkdown Crepe](https://milkdown.dev/) WYSIWYG editing, file tabs (saves before switching), `⌘P` fuzzy quick open with file creation, heading outline, read-only source view showing the exact save output, live Mermaid previews, LaTeX math, dark/light theme, 1.2s autosave.
-- **Agent bridge**: `⌘L` quote popover, `/md` side pane, `md_locate` and `md_bridge_status` tools, inline "open in editor" links under Claude Desktop `Write`/`Edit` calls, and a Desktop Preview relay (`--keep-alive`) for side-by-side chat and editing.
+- **Agent bridge**: `⌘L` quote popover, `/md` side pane, `md_locate` and `md_status` tools, inline "open in editor" links under Claude Desktop `Write`/`Edit` calls, and a Desktop Preview relay (`--keep-alive`) for side-by-side chat and editing.
 - **Sync & safety**: SSE file watching, hash-checked writes, strict extension allowlist (`.md`, `.markdown`, `.mdx`, `.txt`) with symlink target checks, per-run loopback token auth.
 
 | Action | Shortcut |
@@ -39,13 +39,13 @@ git clone https://github.com/OWNER/REPO.git
 cd REPO
 npm ci
 npm run build
-MD_BRIDGE_ROOT=~/notes npm start
+EDIT_IN_CLAUDE_ROOT=~/notes npm start
 ```
 
-On startup the server listens on `127.0.0.1:4517` and writes a per-run token to `~/.claude/md-bridge/token-4517` (mode `0600`). Open the token URL once:
+On startup the server listens on `127.0.0.1:4517` and writes a per-run token to `~/.claude/edit-in-claude/token-4517` (mode `0600`). Open the token URL once:
 
 ```bash
-cat ~/.claude/md-bridge/token-4517
+cat ~/.claude/edit-in-claude/token-4517
 # http://127.0.0.1:4517/?t=<the token>
 ```
 
@@ -61,7 +61,7 @@ npm run install-mod -- --list        # list detected session folders
 npm run install-mod -- --session ID  # a specific session
 ```
 
-This copies `mod/` into `~/.claude/dev-mods/<session>/md-bridge` and writes `~/.claude/md-bridge/config.json` with this checkout's `server/index.mjs` and `node` paths. Reload the session (or let the current turn finish) to activate it; the mod then starts the bridge with the session's working directory as root.
+This copies `mod/` into `~/.claude/dev-mods/<session>/edit-in-claude` and writes `~/.claude/edit-in-claude/config.json` with this checkout's `server/index.mjs` and `node` paths. Reload the session (or let the current turn finish) to activate it; the mod then starts the bridge with the session's working directory as root.
 
 ## Using it from the chat
 
@@ -74,7 +74,7 @@ This copies `mod/` into `~/.claude/dev-mods/<session>/md-bridge` and writes `~/.
 | `/md-locate <file>:12-14` | Open `<file>` and highlight lines 12–14 (quote paths with spaces) |
 | `/md-locate <file> <excerpt>` | Open `<file>` and highlight an excerpt |
 | `md_locate` (tool) | Claude jumps the editor to a passage after editing |
-| `md_bridge_status` (tool) | Read-only diagnostics: build, parked quotes, delivery reports |
+| `md_status` (tool) | Read-only diagnostics: build, parked quotes, delivery reports |
 
 Quotes arrive in the chat as:
 
@@ -92,7 +92,7 @@ Tighten this section and add a rollback step.
 
 Three local layers, no cloud service:
 
-- **`mod/`** (`mod/hooks/register.tsx`) — starts the bridge against the session's `cwd`, polls `/api/quotes` every 600ms, delivers quotes into the chat, and registers `/md`, `/md-locate`, `md_locate`, `md_bridge_status`.
+- **`mod/`** (`mod/hooks/register.tsx`) — starts the bridge against the session's `cwd`, polls `/api/quotes` every 600ms, delivers quotes into the chat, and registers `/md`, `/md-locate`, `md_locate`, `md_status`.
 - **`server/`** (`server/index.mjs`) — Node HTTP + SSE on `127.0.0.1:4517`: serves `web/dist`, hash-checked reads and writes, file watching, the quote queue.
 - **`web/`** (Vite + Milkdown Crepe) — the editor, byte-level preservation (`web/src/preserve.js`), Mermaid/LaTeX previews, and the `⌘L` quote popover.
 
@@ -103,7 +103,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for module boundaries and data flows, and
 A single-user local service; never expose it beyond loopback. See [SECURITY.md](SECURITY.md) for the threat model and reporting.
 
 - **Loopback only, Host-checked**: binds `127.0.0.1` and rejects any request whose `Host` is not `127.0.0.1:<port>` or `localhost:<port>` (DNS rebinding).
-- **Per-run token and CSRF header**: every `/api` route needs the token from `~/.claude/md-bridge/token-<port>` (`0600`), exchanged once via `/?t=<token>` for an `HttpOnly; SameSite=Strict` cookie; mutations also need `x-md-bridge: 1`.
+- **Per-run token and CSRF header**: every `/api` route needs the token from `~/.claude/edit-in-claude/token-<port>` (`0600`), exchanged once via `/?t=<token>` for an `HttpOnly; SameSite=Strict` cookie; mutations also need `x-edit-in-claude: 1`.
 - **Scoped files, sandboxed rendering**: only `.md`, `.markdown`, `.mdx`, `.txt` inside the workspace root, with symlinks resolved before the extension check. Images from `/api/asset` carry a `default-src 'none'; sandbox` CSP and `nosniff`; Mermaid runs with `securityLevel: 'strict'` and is displayed as an `<img>`.
 
 ## Development
@@ -126,11 +126,11 @@ Open `http://localhost:4517/?t=<token>` once to store the host-scoped cookie, th
 
 | Environment variable | Default | Purpose |
 | --- | --- | --- |
-| `MD_BRIDGE_ROOT` | `cwd` | Workspace directory served by the bridge |
-| `MD_BRIDGE_PORT` | `4517` | Listen port on `127.0.0.1` |
-| `MD_BRIDGE_TOKEN` | random per run | Fixed session token (still written to the token file) |
-| `MD_BRIDGE_SERVER` | `config.json` | Override the mod's path to `server/index.mjs` |
-| `MD_BRIDGE_NODE` | `config.json` | Override the mod's `node` binary |
+| `EDIT_IN_CLAUDE_ROOT` | `cwd` | Workspace directory served by the bridge |
+| `EDIT_IN_CLAUDE_PORT` | `4517` | Listen port on `127.0.0.1` |
+| `EDIT_IN_CLAUDE_TOKEN` | random per run | Fixed session token (still written to the token file) |
+| `EDIT_IN_CLAUDE_SERVER` | `config.json` | Override the mod's path to `server/index.mjs` |
+| `EDIT_IN_CLAUDE_NODE` | `config.json` | Override the mod's `node` binary |
 
 ## Contributing
 

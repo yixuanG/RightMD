@@ -13,7 +13,7 @@ import { renderMermaidPreview } from './mermaid.js'
 import { Preserver, quoteLines } from './preserve.js'
 import { app } from './state.js'
 
-export const hlKey = new PluginKey('rea-highlight')
+export const hlKey = new PluginKey('eic-highlight')
 
 // One decoration slot: an inline range (quote selection) or a set of whole
 // blocks (locate by line range), cleared by dispatching meta = null.
@@ -29,7 +29,7 @@ const highlightPlugin = $prose(
           if (meta?.blocks) {
             return DecorationSet.create(
               tr.doc,
-              meta.blocks.map(([from, to]) => Decoration.node(from, to, { class: 'rea-flash-block' })),
+              meta.blocks.map(([from, to]) => Decoration.node(from, to, { class: 'eic-flash-block' })),
             )
           }
           if (meta) {
@@ -72,7 +72,7 @@ export function createEditor(ctx) {
         },
         [Crepe.Feature.Toolbar]: {
           buildToolbar: (builder) => {
-            builder.addGroup('rea-ai', 'AI').addItem('rea-quote', {
+            builder.addGroup('eic-ai', 'AI').addItem('eic-quote', {
               icon: iconSpark().outerHTML,
               label: 'AI 编辑',
               active: () => false,

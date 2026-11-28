@@ -17,7 +17,7 @@ body:
     id: logs
     attributes:
       label: Logs
-      description: Server output, browser console errors, or the md-bridge pane text.
+      description: Server output, browser console errors, or the edit-in-claude pane text.
       render: shell
   - type: input
     id: versions

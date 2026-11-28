@@ -8,7 +8,7 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [0.1.0] - 2026-11-28
 
-First public snapshot.
+First public snapshot, published as **EditInClaude** (`edit-in-claude`).
 
 ### Added
 

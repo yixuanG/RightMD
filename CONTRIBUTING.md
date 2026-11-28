@@ -18,10 +18,10 @@ npm run build
 Start the server against a folder of Markdown:
 
 ```bash
-MD_BRIDGE_ROOT=~/notes npm start
+EDIT_IN_CLAUDE_ROOT=~/notes npm start
 ```
 
-The first run writes a token to `~/.claude/md-bridge/token-4517`. Open
+The first run writes a token to `~/.claude/edit-in-claude/token-4517`. Open
 `http://127.0.0.1:4517/?t=<token>` once; the token is exchanged for a cookie
 and dropped from the URL. Without it every `/api` call is `401`, by design.
 
@@ -64,8 +64,8 @@ npm run install-mod                 # newest session
 npm run install-mod -- --session ID # a specific session
 ```
 
-This copies `mod/` to `~/.claude/dev-mods/<session>/md-bridge` and writes
-`~/.claude/md-bridge/config.json` (`server` + `node` paths) so the mod can find
+This copies `mod/` to `~/.claude/dev-mods/<session>/edit-in-claude` and writes
+`~/.claude/edit-in-claude/config.json` (`server` + `node` paths) so the mod can find
 this checkout. A running session picks the change up when the turn ends.
 
 If you only run the server by hand, you do not need the mod at all.

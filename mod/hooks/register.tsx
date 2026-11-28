@@ -1,4 +1,4 @@
-// md-bridge: Claude Code mod for rea-md-editor.
+// edit-in-claude: Claude Code mod for edit-in-claude.
 // - starts the local bridge server (server/index.mjs) for the session
 // - drains the editor's selection-quote queue into the main prompt box
 //   ($.prompt.fill) or sends it straight away ($.prompt.submit)
@@ -9,21 +9,21 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { BridgeStatus, Delivered } from '../types'
 
-const PANE = 'md-bridge'
+const PANE = 'edit-in-claude'
 const PORT = 4517
 const BASE = `http://127.0.0.1:${PORT}`
-const H = { 'content-type': 'application/json', 'x-md-bridge': '1' }
+const H = { 'content-type': 'application/json', 'x-edit-in-claude': '1' }
 const POLL_MS = 600
 const BUILD = 'v6'
-const TOOL = 'md_bridge_status'
+const TOOL = 'md_status'
 const EDITABLE_FILE = /\.(md|markdown|mdx|txt)$/i
 
 const status = atom(
-  { plugin: 'md-bridge', key: 'status' } as const,
+  { plugin: 'edit-in-claude', key: 'status' } as const,
   { up: false, root: '', current: '', currentAbs: '', pending: 0 } as BridgeStatus,
   { shape: 'status-1' },
 )
-const delivered = atom({ plugin: 'md-bridge', key: 'delivered' } as const, [] as Delivered[], {
+const delivered = atom({ plugin: 'edit-in-claude', key: 'delivered' } as const, [] as Delivered[], {
   shape: 'delivered-1',
 })
 
@@ -56,14 +56,14 @@ function errText(text: string): string {
 }
 
 // The bridge refuses /api calls without its per-instance token, which the server
-// writes to ~/.claude/md-bridge/token-<port> (0600). Read it lazily; on a 401 the
+// writes to ~/.claude/edit-in-claude/token-<port> (0600). Read it lazily; on a 401 the
 // server was restarted with a new token, so read it again and retry once.
 let token = ''
 async function loadToken($: EngineInterface): Promise<string> {
   const env = await $.process.hookEnv().catch(() => ({}) as Record<string, string>)
   const home = env.HOME
   if (!home) return ''
-  const r = await $.process.run(['cat', `${home}/.claude/md-bridge/token-${PORT}`]).catch(() => null)
+  const r = await $.process.run(['cat', `${home}/.claude/edit-in-claude/token-${PORT}`]).catch(() => null)
   const loaded = r?.exitCode === 0 ? r.stdout.trim() : ''
   if (loaded && token && loaded !== token) {
     parked.clear()
@@ -74,7 +74,7 @@ async function loadToken($: EngineInterface): Promise<string> {
 }
 type Init = { method?: string; headers?: Record<string, string>; body?: string }
 async function bridge($: EngineInterface, p: string, init: Init = {}) {
-  const go = (t: string) => $.http.fetch(`${BASE}${p}`, { ...init, headers: { ...(init.headers ?? {}), 'x-md-bridge-token': t } })
+  const go = (t: string) => $.http.fetch(`${BASE}${p}`, { ...init, headers: { ...(init.headers ?? {}), 'x-edit-in-claude-token': t } })
   const sentToken = token || (await loadToken($))
   const r = await go(sentToken)
   if (r.status !== 401) return r
@@ -125,17 +125,17 @@ let launch: { node: string; server: string } | null = null
 let launchError = ''
 
 // Where the bridge lives is machine-specific, so it is resolved at runtime:
-//   1. MD_BRIDGE_SERVER / MD_BRIDGE_NODE from the session environment
-//   2. ~/.claude/md-bridge/config.json, written by `npm run install-mod`
+//   1. EDIT_IN_CLAUDE_SERVER / EDIT_IN_CLAUDE_NODE from the session environment
+//   2. ~/.claude/edit-in-claude/config.json, written by `npm run install-mod`
 export async function resolveLaunch($: EngineInterface): Promise<{ node: string; server: string } | null> {
   if (launch) return launch
   const env = await $.process.hookEnv().catch(() => ({}) as Record<string, string>)
-  if (env.MD_BRIDGE_SERVER) {
-    launch = { node: env.MD_BRIDGE_NODE || 'node', server: env.MD_BRIDGE_SERVER }
+  if (env.EDIT_IN_CLAUDE_SERVER) {
+    launch = { node: env.EDIT_IN_CLAUDE_NODE || 'node', server: env.EDIT_IN_CLAUDE_SERVER }
     return launch
   }
   const home = env.HOME || '~'
-  const r = await $.process.run(['cat', `${home}/.claude/md-bridge/config.json`]).catch(() => null)
+  const r = await $.process.run(['cat', `${home}/.claude/edit-in-claude/config.json`]).catch(() => null)
   if (r?.exitCode === 0) {
     try {
       const cfg = JSON.parse(r.stdout) as { server?: string; node?: string }
@@ -145,8 +145,8 @@ export async function resolveLaunch($: EngineInterface): Promise<{ node: string;
       }
     } catch {}
   }
-  launchError = `没有找到编辑器服务。先在仓库里运行 npm run install-mod，或设置 MD_BRIDGE_SERVER=${home}/path/to/server/index.mjs`
-  $.ui.log(`md-bridge: ${launchError}`, { to: 'debug' })
+  launchError = `没有找到编辑器服务。先在仓库里运行 npm run install-mod，或设置 EDIT_IN_CLAUDE_SERVER=${home}/path/to/server/index.mjs`
+  $.ui.log(`edit-in-claude: ${launchError}`, { to: 'debug' })
   return null
 }
 
@@ -159,13 +159,13 @@ async function ensureServer($: EngineInterface, cwd: string) {
     return
   }
   const base = await $.process.hookEnv().catch(() => ({}) as Record<string, string>)
-  const env = { ...base, MD_BRIDGE_ROOT: cwd, MD_BRIDGE_PORT: String(PORT) }
+  const env = { ...base, EDIT_IN_CLAUDE_ROOT: cwd, EDIT_IN_CLAUDE_PORT: String(PORT) }
   void (async () => {
     try {
       const child = $.process.spawn({ argv: [target.node, target.server], env })
-      for await (const { text } of child) $.ui.log(`md-bridge: ${text.trim()}`, { to: 'debug' })
+      for await (const { text } of child) $.ui.log(`edit-in-claude: ${text.trim()}`, { to: 'debug' })
     } catch (err) {
-      $.ui.log(`md-bridge: server failed to start: ${String(err)}`, { to: 'debug' })
+      $.ui.log(`edit-in-claude: server failed to start: ${String(err)}`, { to: 'debug' })
     } finally {
       spawning = false
     }
@@ -267,13 +267,13 @@ export const register: Register = (on) => {
     const started = await next(e)
     await $.tool.register({
       name: TOOL,
-      description: 'md-bridge diagnostics: the side editor bridge status, quote queue and the last delivery reports. Read-only.',
+      description: 'edit-in-claude diagnostics: the side editor bridge status, quote queue and the last delivery reports. Read-only.',
       isDeferred: true,
     })
     await $.tool.register({
       name: 'md_locate',
       description:
-        'Show a passage to the person in the md-bridge side Markdown editor: opens the file there if needed, scrolls to the passage and flashes it. Use after editing a file the person is looking at, to point at what changed. Give `text` (a verbatim excerpt) or `lines` ("12" or "12-14"), or both.',
+        'Show a passage to the person in the edit-in-claude side Markdown editor: opens the file there if needed, scrolls to the passage and flashes it. Use after editing a file the person is looking at, to point at what changed. Give `text` (a verbatim excerpt) or `lines` ("12" or "12-14"), or both.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -291,7 +291,7 @@ export const register: Register = (on) => {
     return started
   })
 
-  on('tool.run', { tool: 'mcp__md-bridge__md_bridge_status' }, async ($) => {
+  on('tool.run', { tool: 'mcp__edit-in-claude__md_status' }, async ($) => {
     const r = await bridge($, `/api/mod-report`).catch((err: unknown) => ({ ok: false, text: String(err) }))
     return { result: JSON.stringify({ build: BUILD, parked: [...parked], bridge: r.ok ? JSON.parse(r.text) : r.text }) }
   })
@@ -353,7 +353,7 @@ export const register: Register = (on) => {
     return { text: r.ok ? `已在 ${target.path === s.currentAbs ? s.current : target.path} 里定位` : `定位失败：${errText(r.text)}` }
   })
 
-  on('tool.run', { tool: 'mcp__md-bridge__md_locate' }, async ($, e) => {
+  on('tool.run', { tool: 'mcp__edit-in-claude__md_locate' }, async ($, e) => {
     const raw = e as { path?: string; text?: string; lines?: string; input?: { path?: string; text?: string; lines?: string } }
     const input = raw.input ?? raw
     const s = await read($, status)

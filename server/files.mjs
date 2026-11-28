@@ -37,7 +37,7 @@ export function writeFile(abs, content, { baseHash, force = false } = {}) {
     if (disk && disk.hash === newHash) return { status: 200, body: { hash: newHash, unchanged: true } }
     const c1 = conflict(disk)
     if (c1) return { status: 409, body: c1 }
-    const tmp = `${abs}.md-bridge-${process.pid}-${crypto.randomUUID()}.tmp`
+    const tmp = `${abs}.edit-in-claude-${process.pid}-${crypto.randomUUID()}.tmp`
     await fsp.writeFile(tmp, content, { encoding: 'utf8', flag: 'wx' })
     try {
       // Re-check right before the swap to shrink the window for an external write.

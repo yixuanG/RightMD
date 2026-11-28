@@ -1,4 +1,4 @@
-# md-bridge (mod)
+# EditInClaude (mod)
 
 The Claude Code desktop mod behind the Markdown side editor. Select a passage in
 the editor, write one instruction, and the quote plus the instruction land in the
@@ -18,7 +18,7 @@ main conversation.
 | `/md-locate <text>` | Scroll and flash that passage in the current file |
 | `/md-locate <file>:12-14` or `/md-locate <file> <text>` | Switch to that file and highlight. Quote paths with spaces: `/md-locate "design notes.md":12-14` |
 | `md_locate` tool | Lets Claude point at a change after editing a file |
-| `md_bridge_status` tool | Mod build, parked quotes, delivery reports |
+| `md_status` tool | Mod build, parked quotes, delivery reports |
 | Tab strip | Saves the current file before switching. A save conflict keeps your edits and blocks the switch |
 
 ## Quote format
@@ -57,7 +57,7 @@ flowchart LR
 
 - Binds 127.0.0.1 only and checks the Host header (DNS-rebinding guard).
 - API calls and the change stream need this server's session token. Writes also
-  need the `x-md-bridge: 1` header.
+  need the `x-edit-in-claude: 1` header.
 - Only `.md` / `.markdown` / `.mdx` / `.txt`. Symlinks are checked against their
   real target. Image responses are CSP-sandboxed.
 - Saves compare hashes: if the file changed on disk, the save is refused and the
@@ -72,8 +72,8 @@ npm test                   # server + preserve tests
 claude plugin test mod     # mod hook tests
 ```
 
-`install-mod` copies `mod/` to `~/.claude/dev-mods/<session>/md-bridge` and
-writes `~/.claude/md-bridge/config.json` (absolute paths to `server` and `node`).
+`install-mod` copies `mod/` to `~/.claude/dev-mods/<session>/edit-in-claude` and
+writes `~/.claude/edit-in-claude/config.json` (absolute paths to `server` and `node`).
 Changes saved during a turn are picked up when the turn ends.
 
 The Desktop right-pane preview needs a launch configuration. Copy
@@ -81,11 +81,11 @@ The Desktop right-pane preview needs a launch configuration. Copy
 `runtimeArgs` are relative to that root, and `runtimeExecutable` must be a
 `node` that resolves from the app's environment (use the absolute path when your
 `node` comes from a version manager). The `md-editor-test` profile in the
-example uses `/tmp/rea-test` as its workspace.
+example uses `/tmp/edit-in-claude-test` as its workspace.
 
 If the checkout is somewhere else, point the mod at it directly:
 
 ```
-MD_BRIDGE_SERVER=/path/to/repo/server/index.mjs
-MD_BRIDGE_NODE=/path/to/node
+EDIT_IN_CLAUDE_SERVER=/path/to/repo/server/index.mjs
+EDIT_IN_CLAUDE_NODE=/path/to/node
 ```

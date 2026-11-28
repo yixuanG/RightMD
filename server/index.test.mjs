@@ -11,8 +11,8 @@ const HERE = path.dirname(fileURLToPath(import.meta.url))
 const PORT = 4600 + Math.floor(Math.random() * 300)
 const B = `http://127.0.0.1:${PORT}`
 const TOKEN = 'test-token-' + Math.random().toString(36).slice(2)
-const T = { 'x-md-bridge-token': TOKEN }
-const H = { 'content-type': 'application/json', 'x-md-bridge': '1', ...T }
+const T = { 'x-edit-in-claude-token': TOKEN }
+const H = { 'content-type': 'application/json', 'x-edit-in-claude': '1', ...T }
 let dir, child
 
 const j = async (p, init = {}) => {
@@ -36,14 +36,14 @@ const assertAssetHeaders = (res) => {
 }
 
 before(async () => {
-  dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rea-md-'))
+  dir = await fs.mkdtemp(path.join(os.tmpdir(), 'edit-in-claude-'))
   await fs.writeFile(path.join(dir, 'a.md'), '# Title\n\n* one\n* two\n')
   await fs.writeFile(path.join(dir, 'secret.txt'), 'plain text fixture\n')
   await fs.symlink('secret.txt', path.join(dir, 'a-link.md'))
   await fs.symlink('secret.txt', path.join(dir, 'a-link.png'))
-  child = spawn(process.execPath, [path.join(HERE, 'index.mjs')], { env: { ...process.env, MD_BRIDGE_PORT: String(PORT), MD_BRIDGE_ROOT: dir, MD_BRIDGE_TOKEN: TOKEN, HOME: dir } })
+  child = spawn(process.execPath, [path.join(HERE, 'index.mjs')], { env: { ...process.env, EDIT_IN_CLAUDE_PORT: String(PORT), EDIT_IN_CLAUDE_ROOT: dir, EDIT_IN_CLAUDE_TOKEN: TOKEN, HOME: dir } })
   await new Promise((res, rej) => {
-    child.stdout.on('data', (d) => String(d).includes('MD_BRIDGE_READY') && res())
+    child.stdout.on('data', (d) => String(d).includes('EDIT_IN_CLAUDE_READY') && res())
     child.on('exit', rej)
   })
 })
@@ -244,7 +244,7 @@ test('concurrent PUTs on one path are serialized: one wins, the other gets 409, 
   const { body: after } = await j('/api/file?path=c.md')
   assert.equal(after.hash, ok[0].body.hash)
   assert.match(disk, /^writer [1-4]\n$/)
-  const leftovers = (await fs.readdir(dir)).filter((n) => n.includes('.md-bridge-'))
+  const leftovers = (await fs.readdir(dir)).filter((n) => n.includes('.edit-in-claude-'))
   assert.deepEqual(leftovers, [])
 })
 
@@ -258,11 +258,11 @@ test('locate refuses an empty passage and accepts text or a line range', async (
 test('api calls without the session token, or with a wrong one, are refused', async () => {
   const none = await fetch(B + '/api/state')
   assert.equal(none.status, 401)
-  const wrong = await fetch(B + '/api/state', { headers: { 'x-md-bridge-token': 'nope' } })
+  const wrong = await fetch(B + '/api/state', { headers: { 'x-edit-in-claude-token': 'nope' } })
   assert.equal(wrong.status, 401)
   const sse = await fetch(B + '/api/events')
   assert.equal(sse.status, 401)
-  const write = await fetch(B + '/api/quote', { method: 'POST', headers: { 'content-type': 'application/json', 'x-md-bridge': '1' }, body: JSON.stringify({ text: 'x' }) })
+  const write = await fetch(B + '/api/quote', { method: 'POST', headers: { 'content-type': 'application/json', 'x-edit-in-claude': '1' }, body: JSON.stringify({ text: 'x' }) })
   assert.equal(write.status, 401)
 })
 
@@ -280,7 +280,7 @@ test('the /?t= link trades the token for a strict HttpOnly cookie that then auth
 })
 
 test('the server writes its token to a 0600 file under HOME', async () => {
-  const file = path.join(dir, '.claude', 'md-bridge', `token-${PORT}`)
+  const file = path.join(dir, '.claude', 'edit-in-claude', `token-${PORT}`)
   assert.equal((await fs.readFile(file, 'utf8')).trim(), TOKEN)
   assert.equal((await fs.stat(file)).mode & 0o777, 0o600)
 })
@@ -381,13 +381,13 @@ test('the CLI starts when the entry point is reached through a symlink', async (
   await fs.symlink(path.join(HERE, 'index.mjs'), link)
   const port = PORT + 4
   const child = spawn(process.execPath, [link], {
-    env: { ...process.env, MD_BRIDGE_PORT: String(port), MD_BRIDGE_ROOT: dir, HOME: dir },
+    env: { ...process.env, EDIT_IN_CLAUDE_PORT: String(port), EDIT_IN_CLAUDE_ROOT: dir, HOME: dir },
   })
   try {
     await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('no MD_BRIDGE_READY')), 5000)
+      const timer = setTimeout(() => reject(new Error('no EDIT_IN_CLAUDE_READY')), 5000)
       child.stdout.on('data', (d) => {
-        if (String(d).includes('MD_BRIDGE_READY')) {
+        if (String(d).includes('EDIT_IN_CLAUDE_READY')) {
           clearTimeout(timer)
           resolve()
         }
@@ -405,11 +405,11 @@ test('the CLI starts when the entry point is reached through a symlink', async (
 test('keep-alive relay on an assigned preview port gates access and forwards quotes to the primary bridge', async () => {
   const relayPort = PORT + 1
   const relay = spawn(process.execPath, [path.join(HERE, 'index.mjs'), '--keep-alive'], {
-    env: { ...process.env, PORT: String(relayPort), MD_BRIDGE_PORT: String(PORT), MD_BRIDGE_ROOT: dir, HOME: dir },
+    env: { ...process.env, PORT: String(relayPort), EDIT_IN_CLAUDE_PORT: String(PORT), EDIT_IN_CLAUDE_ROOT: dir, HOME: dir },
   })
   try {
     await new Promise((res, rej) => {
-      relay.stdout.on('data', (d) => String(d).includes('MD_BRIDGE_RELAY') && res())
+      relay.stdout.on('data', (d) => String(d).includes('EDIT_IN_CLAUDE_RELAY') && res())
       relay.on('exit', rej)
     })
     assert.equal((await fetch(`http://127.0.0.1:${relayPort}/api/state`)).status, 401)
@@ -424,7 +424,7 @@ test('keep-alive relay on an assigned preview port gates access and forwards quo
     const cookie = claim.cookie.split(';')[0]
     const q = await fetch(`http://127.0.0.1:${relayPort}/api/quote`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-md-bridge': '1', cookie },
+      headers: { 'content-type': 'application/json', 'x-edit-in-claude': '1', cookie },
       body: JSON.stringify({ source: 'a.md', text: 'relayed quote', prompt: 'via preview' }),
     })
     assert.equal(q.status, 200)

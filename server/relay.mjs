@@ -13,7 +13,7 @@ import { readRawBody, send, serveStatic } from './http.mjs'
 import { getRoot } from './store.mjs'
 
 export function startRelay(relayPort) {
-  const relayCookie = `mdb_${relayPort}`
+  const relayCookie = `eic_${relayPort}`
   const relayToken = crypto.randomBytes(24).toString('base64url')
   const makeCookie = () => `${relayCookie}=${relayToken}; Path=/; HttpOnly; SameSite=Strict`
   let armUntil = Date.now() + PREVIEW_ARM_MS
@@ -32,9 +32,9 @@ export function startRelay(relayPort) {
     const body = req.method === 'GET' || req.method === 'HEAD' ? Buffer.alloc(0) : await readRawBody(req)
     const once = (tok) =>
       new Promise((resolve, reject) => {
-        const headers = { host: `${HOST}:${PORT}`, 'x-md-bridge-token': tok }
+        const headers = { host: `${HOST}:${PORT}`, 'x-edit-in-claude-token': tok }
         if (req.headers['content-type']) headers['content-type'] = req.headers['content-type']
-        if (req.headers['x-md-bridge']) headers['x-md-bridge'] = req.headers['x-md-bridge']
+        if (req.headers['x-edit-in-claude']) headers['x-edit-in-claude'] = req.headers['x-edit-in-claude']
         if (body.length) headers['content-length'] = String(body.length)
         const up = http.request({ host: HOST, port: PORT, method: req.method, path: req.url, headers }, (upRes) =>
           resolve({ up, upRes }),
@@ -61,7 +61,7 @@ export function startRelay(relayPort) {
       const mutating = isApi && req.method !== 'GET' && req.method !== 'HEAD'
       const host = (req.headers.host || '').toLowerCase()
       if (host !== `127.0.0.1:${relayPort}` && host !== `localhost:${relayPort}`) throw httpError(403, 'bad host')
-      if (mutating && req.headers['x-md-bridge'] !== '1') throw httpError(403, 'missing x-md-bridge header')
+      if (mutating && req.headers['x-edit-in-claude'] !== '1') throw httpError(403, 'missing x-edit-in-claude header')
       if (!isApi) {
         const site = req.headers['sec-fetch-site']
         if (
@@ -96,11 +96,11 @@ export function startRelay(relayPort) {
     if (tok) {
       await fetch(`http://${HOST}:${PORT}/api/root`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-md-bridge': '1', 'x-md-bridge-token': tok },
+        headers: { 'content-type': 'application/json', 'x-edit-in-claude': '1', 'x-edit-in-claude-token': tok },
         body: JSON.stringify({ root: getRoot() }),
       }).catch(() => {})
     }
-    console.log(`MD_BRIDGE_RELAY http://${HOST}:${relayPort} -> http://${HOST}:${PORT} root=${getRoot()}`)
+    console.log(`EDIT_IN_CLAUDE_RELAY http://${HOST}:${relayPort} -> http://${HOST}:${PORT} root=${getRoot()}`)
   })
   return relay
 }

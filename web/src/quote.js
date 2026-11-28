@@ -21,7 +21,7 @@ export function createQuote(ctx) {
     const lifecycle = new AbortController()
     const { signal } = lifecycle
     ctx.locate.cancelPendingClear()
-    view.dispatch(view.state.tr.setMeta(hlKey, { from, to, cls: 'rea-hl' }))
+    view.dispatch(view.state.tr.setMeta(hlKey, { from, to, cls: 'eic-hl' }))
     const input = h('textarea', { rows: 2, 'aria-label': '给 Claude 的修改要求', placeholder: '这段要怎么改？' })
     const error = h('div', { class: 'qp-error', role: 'status', hidden: true })
     const addBtn = h('button', { class: 'primary', title: '加入对话 (↵)', onclick: () => submit('insert') }, '加入对话')

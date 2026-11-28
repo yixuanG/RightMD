@@ -43,7 +43,7 @@ export const readRawBody = collect
 export function guard(req, mutating) {
   const host = (req.headers.host || '').toLowerCase()
   if (host !== `127.0.0.1:${PORT}` && host !== `localhost:${PORT}`) throw httpError(403, 'bad host')
-  if (mutating && req.headers['x-md-bridge'] !== '1') throw httpError(403, 'missing x-md-bridge header')
+  if (mutating && req.headers['x-edit-in-claude'] !== '1') throw httpError(403, 'missing x-edit-in-claude header')
 }
 
 const MIME = {

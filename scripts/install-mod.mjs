@@ -5,8 +5,8 @@
 //   npm run install-mod -- --session ID  copies into a specific session
 //   npm run install-mod -- --list        prints the dev-mods folders it can see
 //
-// It writes ~/.claude/md-bridge/config.json (so the mod can find this checkout's
-// server) and copies mod/ into ~/.claude/dev-mods/<session>/md-bridge. The copy
+// It writes ~/.claude/edit-in-claude/config.json (so the mod can find this checkout's
+// server) and copies mod/ into ~/.claude/dev-mods/<session>/edit-in-claude. The copy
 // is staged first: a failed install leaves the previous one in place.
 import fsp from 'node:fs/promises'
 import os from 'node:os'
@@ -17,7 +17,7 @@ const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const MOD_SRC = path.join(REPO, 'mod')
 const HOME = process.env.HOME || os.homedir()
 const DEV_MODS = path.join(HOME, '.claude', 'dev-mods')
-const CONFIG_DIR = path.join(HOME, '.claude', 'md-bridge')
+const CONFIG_DIR = path.join(HOME, '.claude', 'edit-in-claude')
 const CONFIG = path.join(CONFIG_DIR, 'config.json')
 
 const USAGE = `Usage: npm run install-mod [-- --session <id> | --list]
@@ -110,7 +110,7 @@ async function main() {
     `${JSON.stringify({ server: path.join(REPO, 'server', 'index.mjs'), node: process.execPath, repo: REPO }, null, 2)}\n`,
   )
 
-  const dest = path.join(target.dir, 'md-bridge')
+  const dest = path.join(target.dir, 'edit-in-claude')
   await stageCopy(MOD_SRC, dest)
 
   console.log(`cfg  -> ${CONFIG}`)

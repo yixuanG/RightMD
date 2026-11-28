@@ -22,7 +22,7 @@ export async function handle(req, res) {
     // /?t=<token>: trade the link's token for a cookie, then drop it from the address bar
     const t = url.searchParams.get('t')
     if (t !== null) {
-      if (!tokenOk(t)) return send(res, 401, '编辑器链接已失效：在 Claude Code 的 md-bridge 面板里重新打开')
+      if (!tokenOk(t)) return send(res, 401, '编辑器链接已失效：在 Claude Code 的 edit-in-claude 面板里重新打开')
       url.searchParams.delete('t')
       return send(res, 302, '', {
         location: url.pathname + url.search,

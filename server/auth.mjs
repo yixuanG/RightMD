@@ -21,7 +21,7 @@ function cookieToken(req) {
   return m ? m[1] : ''
 }
 
-export const authed = (req) => tokenOk(req.headers['x-md-bridge-token']) || tokenOk(cookieToken(req))
+export const authed = (req) => tokenOk(req.headers['x-edit-in-claude-token']) || tokenOk(cookieToken(req))
 export { tokenOk }
 export const sessionCookie = () => `${COOKIE}=${TOKEN}; Path=/; HttpOnly; SameSite=Strict`
 

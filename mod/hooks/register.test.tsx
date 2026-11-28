@@ -2,7 +2,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import { parseLocate } from './register'
 
 const toolRow = {
-  plugin: 'md-bridge',
+  plugin: 'edit-in-claude',
   surface: 'desktop',
   component: 'ToolUse',
   requestId: 'markdown-write',
@@ -92,7 +92,7 @@ test('md_locate tool forwards top-level path and text arguments to /api/locate',
     }
     return { value: { status: 200, ok: true, headers: {}, text: '{"ok":true}' } }
   })
-  const res = await $.tool.run({ tool: 'mcp__md-bridge__md_locate', path: 'mod/README.md', text: 'Mermaid 图表' })
+  const res = await $.tool.run({ tool: 'mcp__edit-in-claude__md_locate', path: 'mod/README.md', text: 'Mermaid 图表' })
   expect(res).toEqual({ result: 'shown in the editor: mod/README.md' })
   expect(located).toEqual({ path: 'mod/README.md', text: 'Mermaid 图表' })
 })

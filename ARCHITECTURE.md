@@ -7,7 +7,7 @@ Three layers, one machine, no cloud:
 │  mod/  (hooks/register.tsx)                                                          │
 │    · spawns server/index.mjs with the session's cwd as the workspace root            │
 │    · polls /api/quotes every 600ms and delivers them into the chat                   │
-│    · /md, /md-locate, md_locate, md_bridge_status                                    │
+│    · /md, /md-locate, md_locate, md_status                                    │
 └───────────────┬──────────────────────────────────────────────────────────────────────┘
                 │ HTTP + SSE, 127.0.0.1:4517, session token
 ┌───────────────▼──────────────────────────┐      ┌──────────────────────────────────┐
@@ -84,8 +84,8 @@ factory, so `files.js` can call `ctx.tabs.add(file)` without a dependency edge.
 | `mod/types/index.d.ts` | atom shapes |
 | `mod/.claude-plugin/plugin.json` | manifest |
 
-`register.tsx` resolves the server at runtime (`MD_BRIDGE_SERVER`, else
-`~/.claude/md-bridge/config.json`, written by `npm run install-mod`) so a
+`register.tsx` resolves the server at runtime (`EDIT_IN_CLAUDE_SERVER`, else
+`~/.claude/edit-in-claude/config.json`, written by `npm run install-mod`) so a
 checkout can live anywhere.
 
 ## Adding things
