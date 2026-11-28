@@ -5,6 +5,8 @@
 // - a missing file is a conflict too, unless the caller forces the write
 // - the write goes through a temp file + rename, and the hash is re-checked
 //   right before the swap
+// - the replacement keeps the original file's permission bits, so saving a
+//   0600 note does not widen it to the umask default
 import crypto from 'node:crypto'
 import fsp from 'node:fs/promises'
 
@@ -38,8 +40,11 @@ export function writeFile(abs, content, { baseHash, force = false } = {}) {
     const c1 = conflict(disk)
     if (c1) return { status: 409, body: c1 }
     const tmp = `${abs}.edit-in-claude-${process.pid}-${crypto.randomUUID()}.tmp`
-    await fsp.writeFile(tmp, content, { encoding: 'utf8', flag: 'wx' })
+    const mode = await fsp.stat(abs).then((st) => st.mode & 0o7777, () => null)
+    await fsp.writeFile(tmp, content, { encoding: 'utf8', flag: 'wx', mode: mode ?? 0o666 })
     try {
+      // writeFile's mode is filtered by the umask; set the exact bits explicitly.
+      if (mode !== null) await fsp.chmod(tmp, mode)
       // Re-check right before the swap to shrink the window for an external write.
       const c2 = conflict(await readDisk())
       if (c2) {

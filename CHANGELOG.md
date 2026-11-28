@@ -24,5 +24,11 @@ First public snapshot, published as **EditInClaude** (`edit-in-claude`).
 - Desktop right-pane preview through a keep-alive relay with its own session.
 - Per-run session token, cookie handshake, Host guard, extension and symlink checks.
 
-[Unreleased]: https://github.com/OWNER/REPO/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/OWNER/REPO/releases/tag/v0.1.0
+### Upgrading from a pre-release `md-bridge` install
+
+`npm run install-mod` removes the old `md-bridge` mod from the session. If a
+`md-bridge` server still holds port 4517, stop it (`lsof -ti tcp:4517 | xargs kill`)
+and reload the session. The old `~/.claude/md-bridge/` directory can be deleted.
+
+[Unreleased]: https://github.com/yixuanG/edit-in-claude/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/yixuanG/edit-in-claude/releases/tag/v0.1.0

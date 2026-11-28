@@ -28,6 +28,11 @@ multi-user server and must never be exposed beyond `127.0.0.1`.
 - Another process running as the same user can read the token file. The token
   separates other websites from the bridge; it does not defend against local
   processes with your filesystem access.
+- Browsers scope cookies by host, not by port. Once the editor's cookie is set
+  on `localhost`, the browser also sends it to any other service you open on
+  `localhost:<other port>`, which could then use it against the bridge. Treat
+  other local web services in the same browser profile as trusted, or use a
+  separate profile for them.
 - The workspace root is whatever the mod passes as the session `cwd`, or
   `EDIT_IN_CLAUDE_ROOT`. It is also the base for relative paths, but an absolute path
   is used as given: an authenticated caller can open any `.md` / `.txt` file the

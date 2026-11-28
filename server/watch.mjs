@@ -1,6 +1,8 @@
 // External-change detection.
 // One fs.watch per directory; a debounce per file; every change is compared with
 // the hash we last saw, and our own writes are ignored so they do not echo back.
+// A symlinked file is watched at both the link and its real target, so an edit
+// made through either path reaches the editor under the path it opened.
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -8,10 +10,15 @@ import { isSelfWrite, sseClients, state } from './store.mjs'
 import { readFile } from './files.mjs'
 import { resolveFilePath } from './paths.mjs'
 
-const watchers = new Map() // dir -> {watcher, files: Map(abs -> timer)}
+const watchers = new Map() // dir -> {watcher, files: Map(watched -> {timer, opened: Set})}
 
-export function watchFile(abs) {
-  const dir = path.dirname(abs)
+// `abs` is the path the editor opened; `real` is what it resolves to on disk.
+export function watchFile(abs, real = abs) {
+  for (const p of new Set([abs, real])) watchPath(p, abs)
+}
+
+function watchPath(watched, opened) {
+  const dir = path.dirname(watched)
   let w = watchers.get(dir)
   if (!w) {
     const files = new Map()
@@ -19,10 +26,10 @@ export function watchFile(abs) {
     try {
       watcher = fs.watch(dir, (_ev, name) => {
         if (!name) return
-        const target = path.join(dir, name.toString())
-        if (!files.has(target)) return
-        clearTimeout(files.get(target))
-        files.set(target, setTimeout(() => onFileMaybeChanged(target), 250))
+        const entry = files.get(path.join(dir, name.toString()))
+        if (!entry) return
+        clearTimeout(entry.timer)
+        entry.timer = setTimeout(() => entry.opened.forEach(onFileMaybeChanged), 250)
       })
     } catch {
       return
@@ -30,7 +37,9 @@ export function watchFile(abs) {
     w = { watcher, files }
     watchers.set(dir, w)
   }
-  if (!w.files.has(abs)) w.files.set(abs, null)
+  let entry = w.files.get(watched)
+  if (!entry) w.files.set(watched, (entry = { timer: null, opened: new Set() }))
+  entry.opened.add(opened)
 }
 
 async function onFileMaybeChanged(abs) {

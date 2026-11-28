@@ -122,14 +122,14 @@ export const routes = [
     path: '/api/file',
     handler: async ({ res, url }) => {
       const abs = resolvePath(url.searchParams.get('path'))
-      const info = await resolveFilePath(abs)
-        .then(readFile)
-        .catch((e) => {
-          throw e.status ? e : httpError(404, `not found: ${abs}`)
-        })
+      const fail = (e) => {
+        throw e.status ? e : httpError(404, `not found: ${abs}`)
+      }
+      const real = await resolveFilePath(abs).catch(fail)
+      const info = await readFile(real).catch(fail)
       state.lastHash.set(abs, info.hash)
       touchRecent(abs)
-      watchFile(abs)
+      watchFile(abs, real)
       return send(res, 200, { path: abs, rel: rel(abs), name: path.basename(abs), ...info })
     },
   },
@@ -146,7 +146,7 @@ export const routes = [
       // swallow an external change that is still inside the watch debounce.
       if (out.status === 200 && !out.body.unchanged) {
         state.lastHash.set(requested, out.body.hash)
-        watchFile(requested)
+        watchFile(requested, abs)
       }
       return send(res, out.status, out.body)
     },

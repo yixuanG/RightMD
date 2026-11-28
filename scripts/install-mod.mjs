@@ -113,6 +113,14 @@ async function main() {
   const dest = path.join(target.dir, 'edit-in-claude')
   await stageCopy(MOD_SRC, dest)
 
+  // Pre-release builds were installed as `md-bridge`. Both register /md and
+  // port 4517, so a leftover copy would fight the new one.
+  const legacy = path.join(target.dir, 'md-bridge')
+  if (await fsp.stat(legacy).then(() => true, () => false)) {
+    await fsp.rm(legacy, { recursive: true, force: true })
+    console.log(`removed legacy mod ${legacy}`)
+  }
+
   console.log(`cfg  -> ${CONFIG}`)
   console.log(`mod  -> ${dest}`)
   console.log('Reload the session (or wait for the turn to end) to pick it up.')

@@ -436,3 +436,52 @@ test('keep-alive relay on an assigned preview port gates access and forwards quo
     relay.kill()
   }
 })
+
+test('saving keeps the original file permissions', async () => {
+  const file = path.join(dir, 'private.md')
+  await fs.writeFile(file, 'secret\n', { mode: 0o600 })
+  await fs.chmod(file, 0o600)
+  const { body: f } = await j('/api/file?path=private.md')
+  const r = await put({ path: 'private.md', content: 'still secret\n', baseHash: f.hash })
+  assert.equal(r.status, 200)
+  assert.equal((await fs.stat(file)).mode & 0o777, 0o600)
+})
+
+test('SSE reports an edit made through the real path of a symlinked file', async () => {
+  // Outside the root, so no watcher on the root directory can see it by accident.
+  const elsewhere = await fs.mkdtemp(path.join(os.tmpdir(), 'edit-in-claude-target-'))
+  await fs.writeFile(path.join(elsewhere, 'real.md'), 'one\n')
+  await fs.symlink(path.join(elsewhere, 'real.md'), path.join(dir, 'via-link.md'))
+  await j('/api/file?path=via-link.md')
+  // macOS reports the link's own creation late; let it drain so it cannot
+  // stand in for the edit below.
+  await sleep(1200)
+  const ctrl = new AbortController()
+  const res = await fetch(`${B}/api/events?path=via-link.md`, { signal: ctrl.signal, headers: T })
+  const events = []
+  const reader = (async () => {
+    const dec = new TextDecoder()
+    let buf = ''
+    try {
+      for await (const chunk of res.body) {
+        buf += dec.decode(chunk, { stream: true })
+        let i
+        while ((i = buf.indexOf('\n\n')) >= 0) {
+          const line = buf.slice(0, i)
+          buf = buf.slice(i + 2)
+          if (line.startsWith('data: ')) events.push(JSON.parse(line.slice(6)))
+        }
+      }
+    } catch {}
+  })()
+  await sleep(200)
+  await fs.writeFile(path.join(elsewhere, 'real.md'), 'two\n')
+  await sleep(700)
+  const changed = events.filter((e) => e.type === 'file-changed')
+  assert.equal(changed.length, 1)
+  assert.equal(changed[0].content, 'two\n')
+  assert.equal(changed[0].path, path.join(dir, 'via-link.md'))
+  ctrl.abort()
+  await reader
+  await fs.rm(elsewhere, { recursive: true, force: true })
+})
