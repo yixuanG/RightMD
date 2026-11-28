@@ -12,6 +12,18 @@ and this project uses [Semantic Versioning](https://semver.org/).
   shows a short reference (`‹docs/plan.md:12-14›`) with the instruction, and the
   passage is attached as context when that prompt is sent.
 - Headings use the system sans font instead of a serif stack.
+- Theme changes (including the system switching light/dark) redraw code blocks
+  and Mermaid diagrams in place instead of reloading the page.
+
+### Fixed
+
+- "Send now" attaches the selected passage to that message: it submits the
+  whole quote again, since a mod's own submissions skip its prompt.submit hook.
+- A staged quote older than 24 hours is no longer attached.
+- `POST /api/root` with an empty or missing root returns 400 instead of
+  switching to the server's own working directory.
+- `POST /api/locate` refuses line 0 and reversed ranges.
+- Code-block buttons ("Copy", language search) follow the UI language.
 
 ### Added
 

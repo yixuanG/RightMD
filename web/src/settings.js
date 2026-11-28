@@ -1,7 +1,6 @@
 // The settings menu behind the gear button: color theme and interface language.
-// A theme change repaints at once; code blocks and Mermaid diagrams pick their
-// colors when they are created, so a document holding any is reloaded (after
-// saving). A language change always reloads, after saving.
+// A theme change repaints at once (code blocks and Mermaid diagrams redraw on
+// the 'eic-theme' event). A language change reloads the page, after saving.
 import { $, h, toast } from './dom.js'
 import { iconSettings } from './icons.js'
 import { t } from './i18n.js'
@@ -23,7 +22,6 @@ export function createSettings(ctx) {
     if (theme === prefs.theme) return
     savePrefs({ theme })
     applyTheme()
-    if (document.querySelector('.milkdown .cm-editor')) reloadSaved()
   }
 
   function setLang(lang) {

@@ -31,7 +31,9 @@ The prompt box gets a reference and the instruction:
 
 The quote is kept in session state (`staged`) and attached as context by the
 mod's `prompt.submit` hook when a prompt still containing the reference is
-sent (a deleted reference drops it):
+sent (a deleted reference drops it; a quote older than 24 hours is dropped too).
+"Send now" submits the whole `<selection_quote>` block directly, because a
+mod's own `$.prompt.submit` does not pass through its own `prompt.submit` hook:
 
 ```
 <selection_quote source="docs/plan.md" heading="## Approach" lines="12-14" ref="‹docs/plan.md:12-14›">

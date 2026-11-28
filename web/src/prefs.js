@@ -29,10 +29,14 @@ export function savePrefs(next) {
 
 const systemDark = matchMedia('(prefers-color-scheme: dark)')
 
-// The theme in effect: 'light' or 'dark', written to <html data-theme>.
+// The theme in effect: 'light' or 'dark', written to <html data-theme>. A change
+// is announced as the window event 'eic-theme', so parts that paint their own
+// colors (code blocks, Mermaid diagrams) can redraw.
 export function applyTheme() {
   const theme = prefs.theme === 'system' ? (systemDark.matches ? 'dark' : 'light') : prefs.theme
+  const changed = document.documentElement.dataset.theme !== theme
   document.documentElement.dataset.theme = theme
+  if (changed) dispatchEvent(new CustomEvent('eic-theme', { detail: theme }))
   return theme
 }
 

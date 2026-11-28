@@ -3,7 +3,9 @@
 // - drains the editor's selection-quote queue into the main prompt box
 //   ($.prompt.fill) or sends it straight away ($.prompt.submit). The box gets a
 //   short reference like ‹docs/plan.md:12-14›; the quoted passage itself is
-//   attached as context when the prompt carrying that reference is sent.
+//   attached as context when the prompt carrying that reference is sent. A
+//   direct send carries the whole quote in its text: a mod's own submissions
+//   never pass through its own prompt.submit hook, so nothing could attach it.
 // - a pane beside the chat: bridge status, current file, recent quotes
 // - /md <path> opens a file in the editor, /md-locate <text> jumps back to a passage
 import { atom, read, update } from 'claude-code'
@@ -11,13 +13,12 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { BridgeStatus, Delivered, Staged } from '../types'
 
-const PLUGIN = 'edit-in-claude'
 const PANE = 'edit-in-claude'
 const PORT = 4517
 const BASE = `http://127.0.0.1:${PORT}`
 const H = { 'content-type': 'application/json', 'x-edit-in-claude': '1' }
 const POLL_MS = 600
-const BUILD = 'v7'
+const BUILD = 'v8'
 const TOOL = 'md_status'
 const EDITABLE_FILE = /\.(md|markdown|mdx|txt)$/i
 
@@ -227,20 +228,17 @@ async function poll($: EngineInterface, cwd: string) {
 
     for (const q of quotes) {
       if (parked.has(q.id) || pendingAck.has(q.id)) continue
-      const ref = quoteRef(q, (await read($, staged)).map((s) => s.ref))
-      const text = q.prompt ? `${ref} ${q.prompt}` : `${ref} `
       if (q.mode === 'send') {
-        // Staged first: our own prompt.submit hook attaches it on the way out.
-        await stage($, ref, formatQuote(q, ref))
-        const result = await $.prompt.submit({ text: text.trimEnd() })
+        const result = await $.prompt.submit({ text: formatQuote(q) })
         if (result.drop !== undefined) {
-          await update($, staged, (list) => list.filter((s) => s.ref !== ref))
           parked.add(q.id)
           void report($, { kind: 'send-refused', id: q.id })
           continue
         }
       } else {
         void report($, { kind: 'try', id: q.id, build: BUILD })
+        const ref = quoteRef(q, (await read($, staged)).map((s) => s.ref))
+        const text = q.prompt ? `${ref} ${q.prompt}` : `${ref} `
         const box = await $.prompt.read()
         const before = box.text.slice(0, box.cursor)
         const lead = before && !/\s$/.test(before) ? ' ' : ''
@@ -332,19 +330,20 @@ export const register: Register = (on) => {
 
   // Quotes the box would not take are attached to the person's next prompt.
   on('prompt.submit', async ($, e, next) => {
-    const origin = e.origin
-    const ours = origin?.kind === 'plugin' && origin.name === PLUGIN
-    if (e.isMeta || (origin && !ours && !['composer', 'sdk', 'bridge'].includes(origin.kind))) return next(e)
+    const origin = e.origin?.kind
+    if (e.isMeta || (origin && !['composer', 'sdk', 'bridge'].includes(origin))) return next(e)
 
-    // References the person kept in the prompt bring their quote along.
-    const hits = (await read($, staged)).filter((s) => e.text.includes(s.ref))
+    // References the person kept in the prompt bring their quote along, unless
+    // the quote has expired.
+    const now = Date.now()
+    const hits = (await read($, staged)).filter((s) => now - s.at < STAGED_TTL && e.text.includes(s.ref))
     const withRefs = hits.length ? { ...e, context: [...(e.context ?? []), ...hits.map((s) => s.quote)] } : e
     const unstage = async () => {
       if (hits.length) await update($, staged, (list) => list.filter((s) => !hits.some((h) => h.ref === s.ref)))
     }
 
     let quotes: Quote[] = []
-    if (parked.size && !ours) {
+    if (parked.size) {
       try {
         const qr = await bridge($, `/api/quotes?mod=${BUILD}`)
         quotes = (JSON.parse(qr.text) as { quotes: Quote[] }).quotes.filter((q) => parked.has(q.id) && !pendingAck.has(q.id))

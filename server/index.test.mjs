@@ -485,3 +485,21 @@ test('SSE reports an edit made through the real path of a symlinked file', async
   await reader
   await fs.rm(elsewhere, { recursive: true, force: true })
 })
+
+test('/api/root refuses an empty or missing root', async () => {
+  const before = (await j('/api/state')).body.root
+  for (const body of [{}, { root: '' }, { root: '   ' }, { root: 42 }]) {
+    const r = await post('/api/root', body)
+    assert.equal(r.status, 400, JSON.stringify(body))
+  }
+  assert.equal((await j('/api/state')).body.root, before)
+})
+
+test('/api/locate refuses line 0 and reversed ranges', async () => {
+  for (const lines of ['0', '0-3', '7-2']) {
+    const r = await post('/api/locate', { path: 'a.md', lines })
+    assert.equal(r.status, 400, lines)
+  }
+  assert.equal((await post('/api/locate', { path: 'a.md', lines: '1-2' })).status, 200)
+})
+
