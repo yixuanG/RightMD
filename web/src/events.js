@@ -4,6 +4,7 @@ import { $, h, toast } from './dom.js'
 import { api, auth } from './api.js'
 import { app } from './state.js'
 import { setStatus } from './status.js'
+import { t } from './i18n.js'
 
 export function createEvents(ctx) {
   let source = null
@@ -18,9 +19,9 @@ export function createEvents(ctx) {
     source.onerror = () => {
       // a 401 closes an EventSource for good; ask once so the banner explains why
       if (source.readyState === EventSource.CLOSED) api.get('/api/health').catch(() => {})
-      setStatus(auth.lost ? '未授权' : '连接断开，重连中…', 'warn')
+      setStatus(auth.lost ? t('status.unauthorized') : t('status.reconnecting'), 'warn')
     }
-    source.onopen = () => $('#status').textContent.startsWith('连接断开') && setStatus('')
+    source.onopen = () => $('#status').textContent === t('status.reconnecting') && setStatus('')
   }
 
   async function onEvent(ev) {
@@ -32,24 +33,24 @@ export function createEvents(ctx) {
         await ctx.files.openFile(app.path, { keepScroll: true, refresh: true })
         if (app.baseHash === ev.hash) {
           flashChanged()
-          toast('已同步磁盘上的改动')
+          toast(t('toast.synced'))
         }
       } else {
         app.pendingDisk = { content: ev.content, hash: ev.hash }
         clearTimeout(app.saveTimer)
-        ctx.banner.conflict('文件在磁盘上被改动了（可能是对话里的 Claude 改的），而你这边还有没保存的修改。')
+        ctx.banner.conflict(t('conflict.external'))
       }
     } else if (ev.type === 'file-removed' && ev.path === app.path) {
       app.pendingDisk = { content: '', hash: null, missing: true }
       clearTimeout(app.saveTimer)
       ctx.banner.show(
         [
-          h('span', {}, '文件已被删除或移走。'),
+          h('span', {}, t('file.removed')),
           h('div', { class: 'spacer' }),
           h(
             'button',
             { class: 'primary', onclick: () => ctx.files.save({ force: true }) },
-            '用当前内容重新保存',
+            t('file.resave'),
           ),
         ],
         'warn',
@@ -63,8 +64,8 @@ export function createEvents(ctx) {
         if (ev.path === app.path && !app.loading) ctx.locate.locate(ev.text, ev.lines)
       })
     } else if (ev.type === 'quote-delivered') {
-      setStatus('引用已投递', 'ok')
-      setTimeout(() => $('#status').textContent === '引用已投递' && setStatus(''), 2000)
+      setStatus(t('status.delivered'), 'ok')
+      setTimeout(() => $('#status').textContent === t('status.delivered') && setStatus(''), 2000)
     }
   }
 

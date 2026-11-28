@@ -16,14 +16,14 @@ Writing specs, design docs, or notes with a coding agent usually means bouncing 
 
 ## Features
 
-- **WYSIWYG Markdown editing**: powered by [Milkdown Crepe](https://milkdown.dev/) with file tabs (auto-saves before switching), `⌘P` fuzzy quick open and file creation, heading outline, read-only source view, live Mermaid diagram previews, LaTeX math, system light/dark theme, and 1.2s autosave.
+- **WYSIWYG Markdown editing**: powered by [Milkdown Crepe](https://milkdown.dev/) with file tabs (auto-saves before switching), `⌘P` fuzzy quick open and file creation, heading outline, read-only source view, live Mermaid diagram previews, LaTeX math, light/dark themes, and 1.2s autosave.
 - **Selection-to-chat quoting (`⌘L`)**: highlight any passage and attach a one-line instruction; it arrives in Claude Code as a `<selection_quote>` block with file path, nearest heading, and line range — inserted into the composer, sent immediately, or parked to ride along with your next message if the desktop composer rejects direct fill.
 - **Agent-to-editor jump-back**: `/md-locate` or the `md_locate` tool opens the target file if needed, scrolls to the excerpt or line range, and flashes it in place.
 - **Byte-exact preservation**: untouched Markdown blocks and YAML frontmatter are written back byte-for-byte; only edited blocks are re-serialized so diffs stay minimal.
 - **Conflict-safe local sync**: every write checks `baseHash` under a per-path lock, external edits stream over SSE, and concurrent changes open a diff bar (load disk version vs. overwrite) instead of silently clobbering edits.
 - **Claude Code Desktop integration**: `/md` side pane, inline "open in editor" links under completed `Write` and `Edit` tool calls, and a `--keep-alive` Preview relay for side-by-side editing.
 
-> Note: EditInClaude 0.1.0 is Markdown/text-only (`.md`, `.markdown`, `.mdx`, `.txt`). The editor UI labels are currently in Chinese; the bridge protocol and codebase are language-neutral.
+> Note: EditInClaude 0.1.0 is Markdown/text-only (`.md`, `.markdown`, `.mdx`, `.txt`). The editor UI is available in English and Chinese and follows the browser language by default.
 
 ## Quick start
 
@@ -90,6 +90,7 @@ echo "http://127.0.0.1:4517/?t=$(cat ~/.claude/edit-in-claude/token-4517)"
 | Quote popover | `Shift+Enter` / `Esc` | Insert newline / close popover |
 | Editor shortcut | `⌘P` / `Ctrl+P` | Fuzzy quick open or create a file |
 | Editor shortcut | `⌘S` / `Ctrl+S` | Save immediately (autosave also triggers 1.2s after edits) |
+| Editor settings | Gear icon, top right | Theme (System / Light / Dark) and UI language (中文 / English), stored in this browser only |
 
 Quotes delivered to the chat follow this format:
 

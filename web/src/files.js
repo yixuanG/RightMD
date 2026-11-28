@@ -11,6 +11,7 @@ import { api } from './api.js'
 import { splitFrontmatter } from './preserve.js'
 import { app } from './state.js'
 import { setDirty, setStatus } from './status.js'
+import { t } from './i18n.js'
 
 export function createFiles(ctx) {
   let opening = null
@@ -27,7 +28,7 @@ export function createFiles(ctx) {
     request.promise = Promise.resolve(previous)
       .then(() => opening === request && openFileNow(request))
       .catch((e) => {
-        toast(`打不开：${e.message}`, 'err')
+        toast(t('toast.openFailed', { msg: e.message }), 'err')
         if (!app.path) void ctx.empty.show()
         return false
       })
@@ -47,14 +48,14 @@ export function createFiles(ctx) {
     if (options.refresh && sameFile && ctx.editor.hasLocalEdits()) {
       app.pendingDisk = { content: file.content, hash: file.hash }
       clearTimeout(app.saveTimer)
-      ctx.banner.conflict('文件在磁盘上被改动了，而你还有没保存的修改。')
+      ctx.banner.conflict(t('conflict.unsaved'))
       return false
     }
     if (app.path && !sameFile && (app.saving || ctx.editor.hasLocalEdits())) {
       await save({ quiet: true })
       if (opening !== request) return false
       if (ctx.editor.hasLocalEdits()) {
-        toast('先处理当前文件的保存问题，再切换文件。', 'err')
+        toast(t('toast.resolveFirst'), 'err')
         return false
       }
     }
@@ -84,8 +85,8 @@ export function createFiles(ctx) {
     setDirty(false)
     ctx.banner.hide()
     $('#fname').textContent = file.name
-    $('#btn-files').title = `${file.rel} · 打开文件 (${MOD}P)`
-    setStatus(app.preserver.isMapped ? '' : '格式保留：整篇', app.preserver.isMapped ? '' : 'warn')
+    $('#btn-files').title = `${file.rel} · ${t('file.open')} (${MOD}P)`
+    setStatus(app.preserver.isMapped ? '' : t('status.wholeFile'), app.preserver.isMapped ? '' : 'warn')
     const u = new URL(location.href)
     u.searchParams.set('file', file.path)
     history.replaceState(null, '', u)
@@ -140,13 +141,13 @@ export function createFiles(ctx) {
     const out = ctx.editor.output()
     if (out.text === app.savedText && !force) {
       setDirty(false)
-      if (!quiet) setStatus('已保存', 'ok')
+      if (!quiet) setStatus(t('status.saved'), 'ok')
       return
     }
     const forPath = app.path
     const conflictHash = app.pendingDisk?.hash
     app.saving = true
-    setStatus('保存中…')
+    setStatus(t('status.saving'))
     try {
       const r = await api.send('PUT', '/api/file', {
         path: forPath,
@@ -163,19 +164,19 @@ export function createFiles(ctx) {
         ctx.banner.hide()
       }
       setDirty(ctx.editor.output().text !== app.savedText)
-      setStatus('已保存', 'ok')
-      setTimeout(() => $('#status').textContent === '已保存' && setStatus(''), 1500)
+      setStatus(t('status.saved'), 'ok')
+      setTimeout(() => $('#status').textContent === t('status.saved') && setStatus(''), 1500)
     } catch (e) {
       if (app.path !== forPath) return
       if (e.status === 409) {
         app.pendingDisk = { content: e.body.diskContent, hash: e.body.diskHash }
         ctx.banner.conflict(
-          e.body.missing ? '保存被拦下：磁盘上的文件已被删除或移走。' : '保存被拦下：磁盘上的文件在你编辑期间被改过。',
+          e.body.missing ? t('save.blockedMissing') : t('save.blockedChanged'),
         )
-        setStatus('有冲突', 'err')
+        setStatus(t('status.conflict'), 'err')
       } else {
-        setStatus('保存失败', 'err')
-        toast(`保存失败：${e.message}`, 'err')
+        setStatus(t('status.saveFailed'), 'err')
+        toast(t('toast.saveFailed', { msg: e.message }), 'err')
       }
     } finally {
       app.saving = false

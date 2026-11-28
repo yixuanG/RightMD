@@ -4,6 +4,14 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Markdown</title>
+    <script>
+      // Same key and rule as src/prefs.js; runs before the stylesheet paints.
+      try {
+        var p = JSON.parse(localStorage.getItem('eic-prefs') || '{}').theme
+        document.documentElement.dataset.theme =
+          p === 'light' || p === 'dark' ? p : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+      } catch (e) {}
+    </script>
   </head>
   <body>
     <script type="module" src="/src/main.js"></script>

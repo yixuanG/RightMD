@@ -3,6 +3,7 @@
 import { $, h } from './dom.js'
 import { iconClose } from './icons.js'
 import { app, storeTabs } from './state.js'
+import { t as tr } from './i18n.js'
 
 export function createTabs(ctx) {
   function add(file) {
@@ -52,7 +53,7 @@ export function createTabs(ctx) {
             },
             t.name,
           ),
-          h('button', { class: 'tab-x', title: '关闭', 'aria-label': `关闭 ${t.name}`, onclick: () => close(t.path) }, iconClose()),
+          h('button', { class: 'tab-x', title: tr('close'), 'aria-label': tr('tabs.close', { name: t.name }), onclick: () => close(t.path) }, iconClose()),
         )
       }),
     )

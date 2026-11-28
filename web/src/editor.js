@@ -12,6 +12,8 @@ import { iconSpark } from './icons.js'
 import { renderMermaidPreview } from './mermaid.js'
 import { Preserver, quoteLines } from './preserve.js'
 import { app } from './state.js'
+import { t } from './i18n.js'
+import { isDark } from './prefs.js'
 
 export const hlKey = new PluginKey('eic-highlight')
 
@@ -63,18 +65,18 @@ export function createEditor(ctx) {
       defaultValue: body,
       features: { [Crepe.Feature.AI]: false, [Crepe.Feature.TopBar]: false },
       featureConfigs: {
-        [Crepe.Feature.Placeholder]: { text: '输入 / 唤起命令，或直接开始写…', mode: 'doc' },
+        [Crepe.Feature.Placeholder]: { text: t('editor.placeholder'), mode: 'doc' },
         [Crepe.Feature.ImageBlock]: { proxyDomURL: resolveAsset },
         [Crepe.Feature.CodeMirror]: {
           renderPreview: renderMermaidPreview,
-          previewLabel: '图表预览',
-          previewToggleText: (previewOnly) => (previewOnly ? '编辑源码' : '仅看图表'),
+          previewLabel: t('mermaid.previewLabel'),
+          previewToggleText: (previewOnly) => (previewOnly ? t('mermaid.editSource') : t('mermaid.previewOnly')),
         },
         [Crepe.Feature.Toolbar]: {
           buildToolbar: (builder) => {
             builder.addGroup('eic-ai', 'AI').addItem('eic-quote', {
               icon: iconSpark().outerHTML,
-              label: 'AI 编辑',
+              label: t('ai.edit'),
               active: () => false,
               onRun: () => ctx.quote.open(),
             })
@@ -90,7 +92,7 @@ export function createEditor(ctx) {
       })
     })
     await crepe.create()
-    if (!matchMedia('(prefers-color-scheme: dark)').matches) crepe.editor.action(setCodeMirrorTheme([]))
+    if (!isDark()) crepe.editor.action(setCodeMirrorTheme([]))
     app.crepe = crepe
     return crepe
   }

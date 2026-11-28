@@ -12,6 +12,7 @@ import { createLocate } from './locate.js'
 import { createOutline } from './outline.js'
 import { createPicker } from './picker.js'
 import { createQuote } from './quote.js'
+import { createSettings } from './settings.js'
 import { buildShell } from './shell.js'
 import { createSource } from './source.js'
 import { app } from './state.js'
@@ -31,6 +32,7 @@ export function createApp() {
   ctx.locate = createLocate(ctx)
   ctx.picker = createPicker(ctx)
   ctx.empty = createEmpty(ctx)
+  ctx.settings = createSettings(ctx)
   bindKeys(ctx)
 
   async function boot() {

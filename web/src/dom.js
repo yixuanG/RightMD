@@ -1,5 +1,6 @@
 // Tiny DOM helpers. No framework: the editor is one page with a few dialogs.
 import { iconClose } from './icons.js'
+import { t } from './i18n.js'
 
 export const $ = (s, el = document) => el.querySelector(s)
 
@@ -55,7 +56,7 @@ export function modal(title, body) {
         'div',
         { class: 'modal-head' },
         h('b', {}, title),
-        h('button', { class: 'ghost icon', 'aria-label': '关闭', onclick: close }, iconClose()),
+        h('button', { class: 'ghost icon', 'aria-label': t('close'), onclick: close }, iconClose()),
       ),
       body,
     ),

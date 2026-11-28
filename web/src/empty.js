@@ -2,6 +2,7 @@
 import { $, h, MOD } from './dom.js'
 import { auth } from './api.js'
 import { iconFiles } from './icons.js'
+import { t } from './i18n.js'
 
 export function createEmpty(ctx) {
   async function show() {
@@ -13,8 +14,8 @@ export function createEmpty(ctx) {
       h(
         'div',
         { class: 'empty-card' },
-        h('h1', { class: 'empty-title' }, 'Markdown 编辑器'),
-        h('button', { class: 'primary empty-open', onclick: () => ctx.picker.open() }, iconFiles(), '打开文件', h('kbd', {}, `${MOD}P`)),
+        h('h1', { class: 'empty-title' }, t('empty.title')),
+        h('button', { class: 'primary empty-open', onclick: () => ctx.picker.open() }, iconFiles(), t('file.open'), h('kbd', {}, `${MOD}P`)),
         itemsList,
       ),
     )
@@ -25,11 +26,11 @@ export function createEmpty(ctx) {
     const candidates = recent.length ? recent : items
     if (candidates.length) {
       itemsList.replaceChildren(
-        h('h2', { title: root }, recent.length ? '最近文件' : '项目文件'),
+        h('h2', { title: root }, recent.length ? t('empty.recent') : t('empty.project')),
         ...candidates.slice(0, 8).map((it) => ctx.picker.fileRow(it, () => ctx.tabs.switchTo(it.path))),
       )
     } else if (!auth.lost) {
-      itemsList.textContent = '在文件选择器里输入路径即可新建。'
+      itemsList.textContent = t('empty.hint')
     }
   }
 

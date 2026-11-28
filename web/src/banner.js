@@ -4,6 +4,7 @@
 import { h, modal } from './dom.js'
 import { lineDiff } from './preserve.js'
 import { app } from './state.js'
+import { t } from './i18n.js'
 
 export function createBanner(ctx) {
   function show(kids, kind = '') {
@@ -22,9 +23,9 @@ export function createBanner(ctx) {
       [
         h('span', {}, msg),
         h('div', { class: 'spacer' }),
-        h('button', { onclick: () => showDiff() }, '看差异'),
-        h('button', { onclick: () => ctx.files.openFile(app.path, { keepScroll: true }) }, '载入磁盘版本'),
-        h('button', { class: 'primary', onclick: () => ctx.files.save({ force: true }) }, '用我的覆盖'),
+        h('button', { onclick: () => showDiff() }, t('banner.diff')),
+        h('button', { onclick: () => ctx.files.openFile(app.path, { keepScroll: true }) }, t('banner.takeDisk')),
+        h('button', { class: 'primary', onclick: () => ctx.files.save({ force: true }) }, t('banner.keepMine')),
       ],
       'warn',
     )
@@ -49,7 +50,7 @@ export function createBanner(ctx) {
       gap = false
       pre.append(h('div', { class: r.t === '+' ? 'add' : r.t === '-' ? 'del' : '' }, `${r.t} ${r.s}`))
     })
-    modal('差异（− 磁盘版本　+ 我的版本）', pre)
+    modal(t('banner.diffTitle'), pre)
   }
 
   return { show, hide, conflict, showDiff }

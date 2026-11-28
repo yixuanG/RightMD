@@ -5,6 +5,7 @@ import { $, scrollBehavior, toast } from './dom.js'
 import { hlKey } from './editor.js'
 import { normLine } from './preserve.js'
 import { app } from './state.js'
+import { t } from './i18n.js'
 
 export function createLocate(ctx) {
   let clearTimer
@@ -56,7 +57,7 @@ export function createLocate(ctx) {
       const [first, last = first] = String(lines).split('-').map(Number)
       const out = ctx.editor.output()
       const rows = out.text.split('\n')
-      if (first < 1 || last < first || first > rows.length) return toast('文件里没有这个行号')
+      if (first < 1 || last < first || first > rows.length) return toast(t('locate.noLine'))
       const start = first === 1 ? 0 : rows.slice(0, first - 1).join('\n').length + 1
       const end = rows.slice(0, last).join('\n').length
       const blocks = []
@@ -69,7 +70,7 @@ export function createLocate(ctx) {
         target = view.nodeDOM(blocks[0][0])
       }
     }
-    if (!meta) return toast(lines && !text ? '这一行没有可定位的正文' : '找不到这段原文，试试用文件行号定位')
+    if (!meta) return toast(lines && !text ? t('locate.noText') : t('locate.notFound'))
     clearTimeout(clearTimer)
     view.dispatch(view.state.tr.setMeta(hlKey, meta))
     target?.scrollIntoView?.({ behavior: scrollBehavior(), block: 'center' })
