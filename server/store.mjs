@@ -2,7 +2,8 @@
 // routes, watchers and the relay all mutate this module.
 import path from 'node:path'
 
-import { ROOT, SELF_WRITE_TTL } from './config.mjs'
+import { COMPOSER_POLL_TTL, QUOTE_LIMIT, QUOTE_TTL, ROOT, SELF_WRITE_TTL } from './config.mjs'
+import { holdsRoot } from './workspace.mjs'
 
 export const state = {
   root: ROOT,
@@ -15,6 +16,7 @@ export const state = {
   previewArmUntil: 0, // one-time window for the Desktop Preview pane to receive the cookie
   modReports: [],
   lastPollAt: null,
+  lastComposerPollAt: null,
   pollCount: 0,
   pollFrom: null,
 }
@@ -59,16 +61,53 @@ export function withPathLock(abs, fn) {
   return run
 }
 
+const quoteHistory = new Map() // ref -> { quote, pending }
+
+function pruneQuoteHistory(now = Date.now()) {
+  for (const [ref, { quote }] of quoteHistory) {
+    if (now - quote.at >= QUOTE_TTL) quoteHistory.delete(ref)
+  }
+}
+
 export function enqueueQuote(quote) {
-  const q = { id: ++state.quoteSeq, at: Date.now(), ...quote }
-  state.quotes.push(q)
-  state.quotes = state.quotes.slice(-50)
+  const now = Date.now()
+  pruneQuoteHistory(now)
+  const base = quote.lines ? `${quote.source}:${quote.lines}` : quote.source
+  let ref = `‹${base}›`
+  for (let n = 2; quoteHistory.has(ref); n++) ref = `‹${base} #${n}›`
+  const q = { id: ++state.quoteSeq, at: now, ...quote, root: getRoot(), ref }
+  quoteHistory.set(ref, { quote: q, pending: true })
+  if (quoteHistory.size > QUOTE_LIMIT) quoteHistory.delete(quoteHistory.keys().next().value)
+  if (q.mode !== 'clipboard') state.quotes = [...state.quotes, q].slice(-QUOTE_LIMIT)
   return q
+}
+
+export function quoteByRef(ref, root) {
+  pruneQuoteHistory()
+  const entry = quoteHistory.get(ref)
+  if (entry && holdsRoot(root, entry.quote.root)) return entry.quote
+}
+
+export function pendingQuotes(root, { take = false } = {}) {
+  pruneQuoteHistory()
+  const quotes = []
+  for (const entry of quoteHistory.values()) {
+    if (!entry.pending || !holdsRoot(root, entry.quote.root)) continue
+    quotes.push(entry.quote)
+    if (take) entry.pending = false
+  }
+  return quotes
 }
 
 export function ackQuotes(ids) {
   state.quotes = state.quotes.filter((q) => !ids.has(q.id))
+  for (const entry of quoteHistory.values()) {
+    if (ids.has(entry.quote.id) && entry.quote.mode !== 'clipboard') entry.pending = false
+  }
 }
+
+export const composerActive = () =>
+  state.lastComposerPollAt !== null && Date.now() - state.lastComposerPollAt < COMPOSER_POLL_TTL
 
 export function recordReport(body) {
   state.modReports = [...state.modReports, { at: Date.now(), ...body }].slice(-20)

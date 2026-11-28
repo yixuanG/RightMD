@@ -8,6 +8,24 @@ import { iconClose, iconSend } from './icons.js'
 import { app } from './state.js'
 import { t } from './i18n.js'
 
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text)
+    return true
+  } catch {
+    const area = h('textarea', { style: 'position:fixed;opacity:0;pointer-events:none' })
+    area.value = text
+    document.body.append(area)
+    area.select()
+    let ok = false
+    try {
+      ok = document.execCommand('copy')
+    } catch {}
+    area.remove()
+    return ok
+  }
+}
+
 export function createQuote(ctx) {
   let ui = null
 
@@ -25,6 +43,9 @@ export function createQuote(ctx) {
     view.dispatch(view.state.tr.setMeta(hlKey, { from, to, cls: 'eic-hl' }))
     const input = h('textarea', { rows: 2, 'aria-label': t('quote.inputAria'), placeholder: t('quote.placeholder') })
     const error = h('div', { class: 'qp-error', role: 'status', hidden: true })
+    // Shown when no chat is listening for quotes (any harness without the composer
+    // bridge): the reference is copied instead, for the person to paste.
+    const fallback = h('div', { class: 'qp-fallback', hidden: true }, t('quote.copyFallbackHint'))
     const addBtn = h('button', { class: 'primary', title: `${t('quote.add')} (↵)`, onclick: () => submit('insert') }, t('quote.add'))
     const sendBtn = h(
       'button',
@@ -52,6 +73,7 @@ export function createQuote(ctx) {
         h('div', { class: 'qp-text' }, text.replace(/\s+/g, ' ').slice(0, 240)),
       ),
       input,
+      fallback,
       error,
       h(
         'div',
@@ -101,6 +123,18 @@ export function createQuote(ctx) {
     place()
     input.focus({ preventScroll: true })
 
+    let composer = true
+    function setComposer(on) {
+      composer = on
+      fallback.hidden = on
+      sendBtn.hidden = !on
+      addBtn.textContent = t(on ? 'quote.add' : 'quote.copy')
+      addBtn.title = `${addBtn.textContent} (↵)`
+      if (box.isConnected) place()
+    }
+    const hasComposer = () => api.get('/api/state').then((s) => s.composer !== false, () => true)
+    void hasComposer().then((on) => { if (!signal.aborted) setComposer(on) })
+
     function showError(message) {
       error.textContent = message
       error.hidden = false
@@ -126,8 +160,21 @@ export function createQuote(ctx) {
           showError(t('quote.resolveFirst'))
           return
         }
-        await api.send('POST', '/api/quote', { source, text, prompt, lines, heading, mode })
-        toast(t('quote.queued'), 'ok')
+        setComposer(await hasComposer())
+        if (!composer) {
+          const { ref } = await api.send('POST', '/api/quote', { source, text, prompt, lines, heading, mode: 'clipboard' })
+          const line = prompt ? `${ref} ${prompt}` : `${ref} `
+          if (!(await copyText(line))) {
+            // the browser refused the clipboard: leave the line where it can be copied by hand
+            input.value = line
+            input.select()
+            return showError(t('quote.copyManual'))
+          }
+          toast(t('quote.copied'), 'ok')
+        } else {
+          await api.send('POST', '/api/quote', { source, text, prompt, lines, heading, mode })
+          toast(t('quote.queued'), 'ok')
+        }
         if (ui?.box === box) close(true)
       } catch (e) {
         showError(t('quote.failed', { msg: e.message }))

@@ -145,6 +145,23 @@ test('asset responses are sandboxed and SVGs are served inline', async () => {
   }
 })
 
+test('editor state reports a recent composer poll and active SSE connections', async () => {
+  assert.equal((await j('/api/state')).body.composer, false)
+  await j('/api/quotes')
+  assert.equal((await j('/api/state')).body.composer, false)
+  const controller = new AbortController()
+  try {
+    const stream = await fetch(B + '/api/events', { headers: T, signal: controller.signal })
+    assert.equal(stream.status, 200)
+    await j('/api/quotes?mod=test')
+    const { body } = await j('/api/state')
+    assert.equal(body.composer, true)
+    assert.equal(body.editors, 1)
+  } finally {
+    controller.abort()
+  }
+})
+
 test('quote queue: enqueue, list, ack', async () => {
   const q = await post('/api/quote', { source: 'a.md', text: 'forced', prompt: '改成表格', lines: '3', heading: '# Title' })
   assert.equal(q.status, 200)
@@ -156,6 +173,96 @@ test('quote queue: enqueue, list, ack', async () => {
   await post('/api/quotes/ack', { ids: [q.body.id] })
   const after = await j('/api/quotes')
   assert.equal(after.body.quotes.some((x) => x.id === q.body.id), false)
+})
+
+test('clipboard quotes have distinct stable references and skip the composer queue', async () => {
+  const select = (text) => post('/api/quote', { source: 'a.md', text, lines: '2-3', mode: 'clipboard' })
+  const first = await select('first selection')
+  const second = await select('replacement selection')
+  assert.equal(first.status, 200)
+  assert.equal(first.body.ref, '‹a.md:2-3›')
+  assert.notEqual(first.body.ref, second.body.ref)
+  assert.equal(first.body.queued, 0)
+  assert.equal((await j('/api/quotes')).body.quotes.length, 0)
+  const lookup = (ref) => '/api/quote?' + new URLSearchParams({ ref })
+  assert.equal((await j(lookup(first.body.ref))).body.quote.text, 'first selection')
+  assert.equal((await j(lookup(second.body.ref))).body.quote.text, 'replacement selection')
+  assert.equal((await j(lookup('‹missing.md›'))).status, 404)
+  assert.equal((await fetch(B + lookup(first.body.ref))).status, 401)
+  assert.equal((await fetch(B + '/api/quotes/pending')).status, 401)
+  assert.equal((await post('/api/quotes/take', {}, T)).status, 403)
+  await post('/api/quotes/take', { root: dir })
+})
+
+test('taking MCP quotes leaves the composer queue intact and preserves lookup after either delivery', async () => {
+  const create = (lines) => post('/api/quote', { source: 'a.md', text: 'deliver both ways', lines })
+  const mcp = (await create('4')).body
+  const composer = (await create('5')).body
+  const pending = '/api/quotes/pending?' + new URLSearchParams({ root: dir })
+  const peek = await j(pending)
+  assert.equal(peek.status, 200)
+  assert.deepEqual(peek.body.quotes.map((q) => q.id), [mcp.id, composer.id])
+  await post('/api/quotes/ack', { ids: [composer.id] })
+  const taken = await post('/api/quotes/take', { root: dir })
+  assert.deepEqual(taken.body.quotes.map((q) => q.id), [mcp.id])
+  assert.deepEqual((await j(pending)).body.quotes, [])
+  assert.deepEqual((await j('/api/quotes')).body.quotes.map((q) => q.id), [mcp.id])
+  for (const { ref } of [mcp, composer]) {
+    assert.equal((await j('/api/quote?' + new URLSearchParams({ ref }))).body.quote.ref, ref)
+  }
+  await post('/api/quotes/ack', { ids: [mcp.id] })
+})
+
+test('selection lookup and take use the root where each quote was created', async () => {
+  const one = await fs.mkdtemp(path.join(dir, 'workspace-one-'))
+  const two = await fs.mkdtemp(path.join(dir, 'workspace-two-'))
+  try {
+    await post('/api/root', { root: one })
+    const first = (await post('/api/quote', { source: 'a.md', text: 'root one' })).body
+    await post('/api/root', { root: two })
+    const second = (await post('/api/quote', { source: 'a.md', text: 'root two' })).body
+    const legacy = await j('/api/quotes')
+    assert.deepEqual(legacy.body.quotes.map((q) => q.root), [one, two])
+    const ref = '/api/quote?' + new URLSearchParams({ ref: first.ref, root: two })
+    assert.equal((await j(ref)).status, 404)
+    assert.equal((await post('/api/quotes/take', { root: two })).body.quotes[0].ref, second.ref)
+    assert.equal((await post('/api/quotes/take', { root: one })).body.quotes[0].ref, first.ref)
+    await post('/api/quotes/ack', { ids: [first.id, second.id] })
+  } finally {
+    await post('/api/root', { root: dir })
+  }
+})
+
+test('quote history retains the last 50 for 24 hours without evicting queued composer quotes', async (t) => {
+  const store = await import('./store.mjs')
+  const now = Date.now()
+  const clock = t.mock.method(Date, 'now', () => now)
+  const composer = store.enqueueQuote({ source: 'history.md', mode: 'insert' })
+  for (let n = 0; n < 50; n++) store.enqueueQuote({ source: `history-${n}.md`, mode: 'clipboard' })
+  assert.equal(store.quoteByRef(composer.ref, store.getRoot()), undefined)
+  assert.equal(store.pendingQuotes(store.getRoot()).length, 50)
+  assert.deepEqual(store.state.quotes, [composer])
+  clock.mock.mockImplementation(() => now + 24 * 60 * 60 * 1000)
+  assert.deepEqual(store.pendingQuotes(store.getRoot()), [])
+  assert.equal(store.quoteByRef('‹history-0.md›', store.getRoot()), undefined)
+  assert.deepEqual(store.state.quotes, [composer])
+  store.state.lastPollAt = Date.now() - 3000
+  assert.equal(store.composerActive(), false)
+})
+
+test('an authenticated open link exchanges a single-use ticket for the editor cookie', async () => {
+  assert.equal((await post('/api/open-link', {}, T)).status, 403)
+  const ticket = await post('/api/open-link', {})
+  assert.equal(ticket.status, 200)
+  assert.notEqual(ticket.body.ticket, TOKEN)
+  const url = B + '/?' + new URLSearchParams({ t: ticket.body.ticket, file: 'a.md', lines: '2' })
+  assert.equal((await fetch(url, { method: 'HEAD', redirect: 'manual' })).status, 401)
+  const first = await fetch(url, { redirect: 'manual' })
+  assert.equal(first.status, 302)
+  assert.equal(first.headers.get('location'), '/?file=a.md&lines=2')
+  const cookie = first.headers.getSetCookie()[0].split(';')[0]
+  assert.equal((await fetch(B + '/api/state', { headers: { cookie } })).status, 200)
+  assert.equal((await fetch(url, { redirect: 'manual' })).status, 401)
 })
 
 test('SSE reports external edits but not our own writes', async () => {

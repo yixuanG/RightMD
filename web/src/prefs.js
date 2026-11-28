@@ -1,20 +1,23 @@
-// Viewer preferences: color theme and interface language. They live in this
-// browser only (localStorage), and every read and write survives a blocked or
-// empty storage. index.html applies the theme before first paint with the same
-// key, so the page never flashes the wrong colors.
+// Viewer preferences: light/dark, colour scheme and interface language. They
+// live in this browser only (localStorage 'eic-prefs' = {theme, lang, scheme}),
+// and every read and write survives a blocked or empty storage. index.html
+// applies theme and scheme before first paint with the same rules, so the page
+// never flashes the wrong colours. Keep the two in step.
 const KEY = 'eic-prefs'
+const HARNESS_KEY = 'eic-harness'
 const THEMES = ['system', 'light', 'dark']
 const LANGS = ['system', 'zh', 'en']
+export const SCHEMES = ['auto', 'neutral', 'claude', 'codex']
 
 function load() {
+  let p = {}
   try {
-    const p = JSON.parse(localStorage.getItem(KEY) || '{}')
-    return {
-      theme: THEMES.includes(p.theme) ? p.theme : 'system',
-      lang: LANGS.includes(p.lang) ? p.lang : 'system',
-    }
-  } catch {
-    return { theme: 'system', lang: 'system' }
+    p = JSON.parse(localStorage.getItem(KEY) || '{}') || {}
+  } catch {}
+  return {
+    theme: THEMES.includes(p.theme) ? p.theme : 'system',
+    lang: LANGS.includes(p.lang) ? p.lang : 'system',
+    scheme: SCHEMES.includes(p.scheme) ? p.scheme : 'auto',
   }
 }
 
@@ -27,15 +30,39 @@ export function savePrefs(next) {
   } catch {}
 }
 
+// The host app that opened the editor, from ?harness=… on the page URL. It is
+// kept for this tab in sessionStorage, so in-page navigation that drops the
+// query keeps the same look.
+function harness() {
+  let h = ''
+  try {
+    h = new URLSearchParams(location.search).get('harness') || ''
+    if (h) sessionStorage.setItem(HARNESS_KEY, h)
+    else h = sessionStorage.getItem(HARNESS_KEY) || ''
+  } catch {}
+  return h.toLowerCase()
+}
+
+// 'auto' follows the host: Claude and Codex get their own palette, any other
+// host (or none) gets neutral.
+export function resolveScheme(scheme = prefs.scheme) {
+  if (scheme !== 'auto') return scheme
+  const h = harness()
+  return h.startsWith('claude') ? 'claude' : h.startsWith('codex') ? 'codex' : 'neutral'
+}
+
 const systemDark = matchMedia('(prefers-color-scheme: dark)')
 
-// The theme in effect: 'light' or 'dark', written to <html data-theme>. A change
-// is announced as the window event 'eic-theme', so parts that paint their own
-// colors (code blocks, Mermaid diagrams) can redraw.
+// The look in effect, written to <html data-theme="light|dark" data-scheme="…">.
+// A change to either is announced as the window event 'eic-theme', so parts that
+// paint their own colours (code blocks, Mermaid diagrams) can redraw.
 export function applyTheme() {
+  const root = document.documentElement
   const theme = prefs.theme === 'system' ? (systemDark.matches ? 'dark' : 'light') : prefs.theme
-  const changed = document.documentElement.dataset.theme !== theme
-  document.documentElement.dataset.theme = theme
+  const scheme = resolveScheme()
+  const changed = root.dataset.theme !== theme || root.dataset.scheme !== scheme
+  root.dataset.theme = theme
+  root.dataset.scheme = scheme
   if (changed) dispatchEvent(new CustomEvent('eic-theme', { detail: theme }))
   return theme
 }

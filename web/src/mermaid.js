@@ -1,37 +1,33 @@
 import { t } from './i18n.js'
 import { isDark } from './prefs.js'
-const FONT = "-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', sans-serif"
-const LIGHT = {
-  darkMode: false,
-  background: '#f1efe7',
-  primaryColor: '#faf9f5',
-  primaryTextColor: '#1f1e1d',
-  primaryBorderColor: '#b56e52',
-  secondaryColor: '#f1efe7',
-  tertiaryColor: '#eae6dc',
-  lineColor: '#757168',
-  textColor: '#1f1e1d',
-  mainBkg: '#faf9f5',
-  noteBkgColor: '#f5ebd6',
-  noteBorderColor: '#c9a66b',
-  noteTextColor: '#1f1e1d',
-  fontFamily: FONT,
-}
-const DARK = {
-  darkMode: true,
-  background: '#2b2a26',
-  primaryColor: '#35332e',
-  primaryTextColor: '#eceae4',
-  primaryBorderColor: '#c47a5e',
-  secondaryColor: '#262521',
-  tertiaryColor: '#3d3b34',
-  lineColor: '#9c988e',
-  textColor: '#eceae4',
-  mainBkg: '#35332e',
-  noteBkgColor: '#3d3524',
-  noteBorderColor: '#b58a3b',
-  noteTextColor: '#eceae4',
-  fontFamily: FONT,
+// Diagram colours come from the page's own tokens (style.css), so they follow
+// both the colour scheme and light/dark. Mermaid derives shades from these, so
+// the --dg-* tokens and the ones read here are plain hex in every scheme.
+function themeVariables() {
+  const css = getComputedStyle(document.documentElement)
+  const v = (name) => css.getPropertyValue(name).trim()
+  return {
+    darkMode: isDark(),
+    background: v('--bg-soft'),
+    primaryColor: v('--dg-node'),
+    primaryTextColor: v('--fg'),
+    primaryBorderColor: v('--dg-border'),
+    secondaryColor: v('--bg-soft'),
+    secondaryBorderColor: v('--dg-border'),
+    tertiaryColor: v('--dg-alt'),
+    tertiaryBorderColor: v('--dg-border'),
+    lineColor: v('--dg-line'),
+    textColor: v('--fg'),
+    mainBkg: v('--dg-node'),
+    nodeBorder: v('--dg-border'),
+    clusterBkg: v('--dg-alt'),
+    clusterBorder: v('--dg-border'),
+    edgeLabelBackground: v('--bg-soft'),
+    noteBkgColor: v('--dg-note'),
+    noteBorderColor: v('--dg-note-border'),
+    noteTextColor: v('--fg'),
+    fontFamily: v('--font'),
+  }
 }
 
 let previewId = 0
@@ -44,9 +40,8 @@ async function loadRenderer() {
     securityLevel: 'strict',
     htmlLabels: false,
     suppressErrorRendering: true,
-    // Warm nodes on the editor's own surfaces, matching style.css.
     theme: 'base',
-    themeVariables: isDark() ? DARK : LIGHT,
+    themeVariables: themeVariables(),
     secure: [...mermaid.mermaidAPI.defaultConfig.secure, 'htmlLabels', 'themeCSS'],
   })
   return mermaid

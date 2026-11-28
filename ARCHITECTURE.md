@@ -3,19 +3,19 @@
 Three layers, one machine, no cloud:
 
 ```
-┌──────────────────────────────── Claude Code session ─────────────────────────────────┐
-│  mod/  (hooks/register.tsx)                                                          │
-│    · spawns server/index.mjs with the session's cwd as the workspace root            │
-│    · polls /api/quotes every 600ms and delivers them into the chat                   │
-│    · /md, /md-locate, md_locate, md_status                                    │
-└───────────────┬──────────────────────────────────────────────────────────────────────┘
+┌─────────────── Claude Code ──────────────┐      ┌───────────── MCP harness ─────────────┐
+│  mod/ starts the bridge, polls for      │      │  adapters/mcp/ starts the bridge,   │
+│  quotes and puts them in the composer   ├──┬───┤  opens files and resolves references │
+└──────────────────────────────────────────┘  │   └──────────────────────────────────────┘
+                                              │
+                ┌─────────────────────────────┘
                 │ HTTP + SSE, 127.0.0.1:4517, session token
 ┌───────────────▼──────────────────────────┐      ┌──────────────────────────────────┐
 │  server/                                 │      │  web/ (Vite + Milkdown Crepe)    │
 │    · serves web/dist                     │◄────►│    · WYSIWYG editor, tabs,       │
 │    · reads/writes .md with hash checks   │ HTTP │      outline, Mermaid, LaTeX     │
 │    · watches files, pushes SSE events    │      │    · quote popover (⌘L)          │
-│    · keeps the quote queue               │      │    · locate highlight            │
+│    · stores quotes and delivery state    │      │    · locate highlight            │
 └──────────────────────────────────────────┘      └──────────────────────────────────┘
 ```
 
@@ -29,7 +29,8 @@ submits it (`mode: send`); the `<selection_quote …>` block is attached as
 context when the prompt carrying the reference is sent.
 If the desktop composer refuses, the quote is parked and rides along with the
 next prompt as context. Delivered quotes are acknowledged with
-`POST /api/quotes/ack`.
+`POST /api/quotes/ack`. Without a composer, the editor copies a reference to
+paste into chat. The MCP adapter retrieves the stored passage by reference.
 
 **2. Editing a file without losing other people's changes.**
 Every read returns `hash`. Every write sends the `baseHash` it started from.
@@ -39,7 +40,7 @@ take the disk version, or overwrite. Untouched blocks are written back
 byte-for-byte by `web/src/preserve.js`; only edited blocks are re-serialized.
 
 **3. Jump back from the chat.**
-The mod calls `POST /api/locate` with `{ path, text }` or `{ path, lines }`.
+The mod or MCP adapter calls `POST /api/locate` with `{ path, text }` or `{ path, lines }`.
 The server broadcasts an SSE `locate` event; the editor matches the excerpt
 block by block, or maps the line range through the preserver's block table,
 scrolls, and flashes the passage.
@@ -49,16 +50,30 @@ scrolls, and flashes the passage.
 | File | Responsibility |
 |---|---|
 | `server/index.mjs` | CLI entry: listen, token file, attach/relay on EADDRINUSE |
-| `server/config.mjs` | every environment variable and constant |
+| `server/config.mjs` | bridge runtime settings and limits |
+| `server/product.mjs` | shared product slug, config directory, environment and HTTP names |
 | `server/app.mjs` | request pipeline: static files, token handshake, auth, routes |
 | `server/routes.mjs` | the HTTP API as a table — add a route here |
-| `server/store.mjs` | in-memory state: quotes, recent files, locks, SSE clients |
-| `server/auth.mjs` | per-run session token, cookie, token file |
+| `server/store.mjs` | quote history, delivery state, recent files, locks, SSE clients |
+| `server/auth.mjs` | per-run session token, cookie, token file, single-use browser tickets |
 | `server/http.mjs` | send/body/guard/static helpers |
 | `server/paths.mjs` | path resolution, extension allowlist, symlink rules |
 | `server/files.mjs` | read + conflict-checked write |
 | `server/watch.mjs` | fs.watch debouncing and SSE broadcast |
 | `server/relay.mjs` | Desktop Preview port relay with its own cookie |
+| `server/workspace.mjs` | shared workspace ownership check |
+
+## MCP adapter and installer
+
+| File | Responsibility |
+|---|---|
+| `adapters/mcp/server.mjs` | newline-delimited JSON-RPC and MCP version negotiation |
+| `adapters/mcp/bridge.mjs` | lazy bridge launch and authenticated HTTP requests |
+| `adapters/mcp/tools.mjs` | editor tools, schemas, and selection formatting |
+| `scripts/install.mjs` | harness detection and config updates |
+| `scripts/codex-config.mjs` | targeted Codex TOML edits that preserve surrounding bytes |
+
+See [harness setup](docs/harnesses.md) for configuration paths.
 
 ## Web modules
 

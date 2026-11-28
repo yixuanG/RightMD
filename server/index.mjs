@@ -18,6 +18,7 @@ import { writeTokenFile } from './auth.mjs'
 import { handle } from './app.mjs'
 import { send } from './http.mjs'
 import { startRelay } from './relay.mjs'
+import { BRIDGE_ENV_PREFIX, BRIDGE_TOKEN_HEADER, BRIDGE_WRITE_HEADER } from './product.mjs'
 import { getRoot, state } from './store.mjs'
 
 // Already running (the mod owns the port): join it instead of exiting, so the
@@ -25,7 +26,7 @@ import { getRoot, state } from './store.mjs'
 async function attachExisting() {
   const tok = (await fsp.readFile(tokenFile(), 'utf8').catch(() => '')).trim()
   if (tok) {
-    const headers = { 'content-type': 'application/json', 'x-edit-in-claude': '1', 'x-edit-in-claude-token': tok }
+    const headers = { 'content-type': 'application/json', [BRIDGE_WRITE_HEADER]: '1', [BRIDGE_TOKEN_HEADER]: tok }
     await fetch(`http://${HOST}:${PORT}/api/root`, {
       method: 'POST',
       headers,
@@ -33,7 +34,7 @@ async function attachExisting() {
     }).catch(() => {})
     await fetch(`http://${HOST}:${PORT}/api/preview-arm`, { method: 'POST', headers, body: '{}' }).catch(() => {})
   }
-  console.log(`EDIT_IN_CLAUDE_ATTACHED http://${HOST}:${PORT} root=${getRoot()}`)
+  console.log(`${BRIDGE_ENV_PREFIX}_ATTACHED http://${HOST}:${PORT} root=${getRoot()}`)
   const timer = setInterval(async () => {
     const alive = await fetch(`http://${HOST}:${PORT}/`).then((r) => r.status < 500, () => false)
     if (!alive) {
@@ -58,7 +59,7 @@ export function start() {
         void attachExisting()
         return
       }
-      console.log(`EDIT_IN_CLAUDE_ALREADY_RUNNING http://${HOST}:${PORT}`)
+      console.log(`${BRIDGE_ENV_PREFIX}_ALREADY_RUNNING http://${HOST}:${PORT}`)
       process.exit(0)
     }
     throw e
@@ -67,9 +68,9 @@ export function start() {
     if (KEEP_ALIVE) state.previewArmUntil = Date.now() + PREVIEW_ARM_MS
     // only the server that owns the port writes the token file
     writeTokenFile().then(
-      () => console.log(`EDIT_IN_CLAUDE_READY http://${HOST}:${PORT} root=${getRoot()}`),
+      () => console.log(`${BRIDGE_ENV_PREFIX}_READY http://${HOST}:${PORT} root=${getRoot()}`),
       (e) => {
-        console.error(`EDIT_IN_CLAUDE_TOKEN_FAILED ${e.message}`)
+        console.error(`${BRIDGE_ENV_PREFIX}_TOKEN_FAILED ${e.message}`)
         process.exit(1)
       },
     )

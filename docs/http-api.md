@@ -15,29 +15,50 @@ Errors are JSON: `{ "error": "message" }`, with `409` responses also carrying
 
 | Method | Path | Body / query | Returns |
 |---|---|---|---|
-| GET | `/api/state` | — | `{ root, current, currentRel, recent[] }` |
-| POST | `/api/root` | `{ root }` | `{ root }` — switch the workspace |
+| GET | `/api/state` | `?root=<optional selection scope>` | `{ root, current, currentRel, recent[], editors, pending, composer }` |
+| POST | `/api/root` | `{ root, clearCurrent? }` | `{ root }` and a `root` event |
 | GET | `/api/files` | — | `{ root, files[{ path, rel, name }] }` |
 | GET | `/api/file` | `?path=` | `{ path, rel, name, content, hash, mtimeMs }` |
 | PUT | `/api/file` | `{ path, content, baseHash?, force? }` | `{ hash }`, or `409` conflict |
-| POST | `/api/current` | `{ path, create? }` | `{ path, rel }` — tell the mod what is open |
-| POST | `/api/locate` | `{ path, text?, lines? }` | `{ ok: true }` — flash a passage |
+| POST | `/api/current` | `{ path, create? }` | `{ path, rel, editors }` and an `open` event |
+| POST | `/api/locate` | `{ path, text?, lines? }` | `{ ok: true, path, rel, editors }` and a `locate` event |
 | GET | `/api/asset` | `?base=&src=` | image bytes (CSP-sandboxed) |
 
 A `PUT` whose `content` already matches the disk returns
 `{ hash, unchanged: true }`. `force: true` skips the conflict check.
 
+`editors` counts SSE connections. `pending` counts selections available to MCP
+for the requested root, which defaults to the bridge workspace. `composer`
+is true for 3 seconds after a successful `GET /api/quotes?mod=<build>` poll.
+With `clearCurrent: true`, switching roots clears the current file if it is
+outside the new root. `current` and `currentRel` are null when no file is open.
+
 ## Quotes
 
-| Method | Path | Body | Returns |
+| Method | Path | Body / query | Returns |
 |---|---|---|---|
-| POST | `/api/quote` | `{ source, text, prompt?, lines?, heading?, mode? }` | `{ id, queued }` |
-| GET | `/api/quotes` | `?mod=<build>` | `{ quotes[] }` — the mod polls this |
+| POST | `/api/quote` | `{ source, text, prompt?, lines?, heading?, mode? }` | `{ id, ref, queued }` |
+| GET | `/api/quote` | `?ref=<ref>&root=<optional scope>` | `{ quote }` or `404` |
+| GET | `/api/quotes/pending` | `?root=<optional scope>` | `{ quotes[] }` currently pending for MCP |
+| POST | `/api/quotes/take` | `{ root? }` | `{ quotes[] }` and marks them delivered for MCP |
+| GET | `/api/quotes` | `?mod=<build>` | `{ quotes[] }` pending for the Claude mod |
 | POST | `/api/quotes/ack` | `{ ids: [] }` | `{ remaining }` |
 | POST | `/api/mod-report` | free-form delivery report | `{ ok: true }` |
 | GET | `/api/mod-report` | — | `{ reports[], lastPollAt, pollCount, pollFrom }` |
 
-`mode` is `insert` (fill the prompt box) or `send` (submit directly).
+`mode` accepts `insert` (default, fill the prompt box), `send` (submit
+directly), or `clipboard` (store a reference for MCP and skip the composer
+queue). `queued` counts the quotes still in the composer queue. A quote
+includes its creation `root`, `id`, timestamp `at`, and reference, for example
+`‹docs/plan.md:12-14›`. Repeated selections at the same path and lines get a
+numbered reference while the previous one is retained.
+
+The most recent 50 selections are kept in memory for up to 24 hours.
+Reference lookup works after either type of delivery. Supply an absolute
+`root` to look up or take quotes created in that folder or below it. The
+default scope is the active workspace. The Claude mod acknowledges delivery
+through its own queue. Its acknowledgement also marks the quote delivered
+for MCP.
 
 ## Events
 
@@ -57,10 +78,11 @@ A `PUT` whose `content` already matches the disk returns
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/?t=<token>&file=<path>` | sets the cookie, then 302s to `/?file=<path>` |
+| POST | `/api/open-link` | `{ ticket }`, a single-use token valid for 5 minutes |
+| GET | `/?t=<ticket-or-session-token>&file=<path>&lines=<range>` | sets the cookie, then redirects with `t` removed |
 | POST | `/api/preview-arm` | opens a 15s window |
 | GET | `/api/preview-claim` | same-origin document claims the cookie once |
-| GET | `/api/health` | `{ ok, root, pid, quotes }` |
+| GET | `/api/health` | `{ ok, root, pid, quotes, composer }`. `quotes` counts pending composer quotes |
 | any | `/api/noop` | `204`; the editor's `beforeunload` beacon |
 
 `preview-arm` + `preview-claim` are how the Desktop Preview pane gets a session

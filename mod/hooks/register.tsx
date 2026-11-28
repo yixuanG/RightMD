@@ -211,6 +211,8 @@ const editorUrl = (file: string, lines?: string) => {
   if (token) q.set('t', token)
   if (file) q.set('file', file)
   if (file && lines) q.set('lines', lines)
+  // the page's colour scheme follows the app it sits in
+  q.set('harness', 'claude')
   const s = q.toString()
   return `http://localhost:${PORT}/${s ? `?${s}` : ''}`
 }

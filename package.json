@@ -21,6 +21,8 @@
     "build": "vite build web",
     "start": "node server/index.mjs",
     "install-mod": "node scripts/install-mod.mjs",
+    "install-harness": "node scripts/install.mjs",
+    "mcp": "node adapters/mcp/server.mjs",
     "test": "node --test server/*.test.mjs test/*.test.mjs",
     "smoke": "node scripts/smoke.mjs",
     "check": "npm run build && npm test"
