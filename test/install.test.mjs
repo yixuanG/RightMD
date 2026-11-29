@@ -513,3 +513,29 @@ test('Codex reads a quoted or escaped key when looking for an inline table', () 
   const odd = '[mcp_servers.markitright]\ncommand = "a={"\n"(" = "keep"\n'
   assert.ok(editCodexConfig(odd, entry, false).includes('"(" = "keep"'))
 })
+
+test('an earlier marketplace registered for this same folder is removed before the install', async (t) => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), 'same-folder-'))
+  t.after(() => fs.rm(home, { recursive: true, force: true }))
+  const repo = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '')
+  const plugins = path.join(home, '.claude', 'plugins')
+  await fs.mkdir(plugins, { recursive: true })
+  await fs.writeFile(path.join(plugins, 'installed_plugins.json'), JSON.stringify({ plugins: { 'markitright@markitright': [{ scope: 'user' }] } }))
+  await fs.writeFile(
+    path.join(plugins, 'known_marketplaces.json'),
+    JSON.stringify({ markitright: { source: { source: 'directory', path: repo } }, elsewhere: { source: { source: 'directory', path: '/somewhere/else' } } }),
+  )
+  const bin = path.join(home, 'fake-claude')
+  await fs.writeFile(bin, '#!/bin/sh\nprintf "claude %s\\n" "$*"\n')
+  await fs.chmod(bin, 0o700)
+  const env = { ...process.env, CLAUDE_BIN: bin, CLAUDE_CONFIG_DIR: path.join(home, 'unused') }
+  const installer = fileURLToPath(new URL('../scripts/install.mjs', import.meta.url))
+  const output = execFileSync(process.execPath, [installer, '--home', home, '--harness', 'claude'], { encoding: 'utf8', env })
+  const ran = output.split('\n').filter((line) => line.startsWith('claude '))
+  const installAt = ran.findIndex((line) => line.startsWith('claude plugin install rightmd '))
+  assert.deepEqual(ran.slice(0, installAt), [
+    'claude plugin uninstall markitright@markitright --scope user --keep-data',
+    'claude plugin marketplace remove markitright --scope user',
+  ])
+  assert.ok(!output.includes('elsewhere'))
+})
