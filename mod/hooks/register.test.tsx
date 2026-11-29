@@ -388,7 +388,7 @@ test('an inserted quote shows a reference and is attached when that prompt is se
   })
   on('prompt.read', () => ({ value: { text: box, cursor: box.length } }))
   on('prompt.fill', (_, e) => {
-    box += e.text
+    box = e.text
     return { isFilled: true }
   })
   on('prompt.submit', (_, e) => {

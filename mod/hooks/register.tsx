@@ -32,7 +32,7 @@ const PORT = 4517
 const BASE = `http://127.0.0.1:${PORT}`
 const H = { 'content-type': 'application/json', [WRITE_HEADER]: '1' }
 const POLL_MS = 600
-const BUILD = 'v10'
+const BUILD = 'v11'
 const TOOL = 'md_status'
 const EDITABLE_FILE = /\.(md|markdown|mdx|txt)$/i
 // Files this editor opens in place of the desktop app's own file pane. Plain text stays there.
@@ -395,17 +395,18 @@ async function poll($: EngineInterface, cwd: string) {
         const box = await $.prompt.read()
         const before = box.text.slice(0, box.cursor)
         const lead = before && !/\s$/.test(before) ? ' ' : ''
+        // The whole draft goes back in one write, so one list of runs paints every chip:
+        // an insert would paint the new chip alone and leave the others bare.
+        const draft = before + lead + text + box.text.slice(box.cursor)
         const filled = await $.prompt.fill({
-          text: lead + text,
-          mode: 'insert',
-          decorations: chipRuns(lead + text, [ref]),
+          text: draft,
+          mode: 'replace',
+          cursor: (before + lead + text).length,
+          decorations: chipRuns(draft, [...taken, ref]),
         })
         if (filled.isFilled) {
           await stage($, { ref, quote: formatQuote(q, ref), source: q.source, lines: q.lines, text: q.text })
-          // the fill painted the new chip alone: paint them all over the box as it stands
-          const runs = chipRuns(filled.text, chipRefs)
-          if (runs.length > 3) void $.prompt.paint({ text: filled.text, decorations: runs }).catch(() => {})
-          await see($, filled.text)
+          await see($, filled.text || draft)
         }
         void report($, { kind: 'fill', id: q.id, isFilled: filled.isFilled, refusal: filled.refusal ?? null, boxLen: filled.text.length })
         if (!filled.isFilled && filled.refusal === 'dialog') break // a dialog holds the keys: retry next tick
@@ -823,13 +824,12 @@ export const register: Register = (on) => {
     return runs.length ? { ...box, decorations: [...(r.decorations ?? []), ...runs] } : box
   })
 
-  // The box changed with no edit (history, a clear, a fill): paint the chips it holds.
+  // The box changed with no edit (history, a clear, a fill): the band follows. Painting
+  // is left to the fill that wrote the draft and to the next key: runs painted from
+  // here would stack on those and double each chip's padding.
   on('prompt.change', async ($, e, next) => {
     const r = await next(e)
-    if (!chipRefs.length) return r
-    const runs = chipRuns(e.text, chipRefs)
-    if (runs.length) void $.prompt.paint({ text: e.text, decorations: runs }).catch(() => {})
-    void see($, e.text).catch(() => {})
+    if (chipRefs.length) void see($, e.text).catch(() => {})
     return r
   })
 
