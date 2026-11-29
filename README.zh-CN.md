@@ -61,8 +61,6 @@ Agent 侧边栏 `.md` 实时编辑器<br>
 npx rightmd install
 ```
 
-> **还没发布到 npm。** `rightmd` 这个包还没发布到 npm，所以 `npx rightmd install` 和 `npm install -g rightmd` 暂时用不了。发布之前请按[从源码安装](#从源码安装)来装。
-
 一条命令就装好：它会找出本机装了哪些应用，逐个配置。`npx` 是从 npm 的缓存里运行的，而缓存随时可能被清理，所以安装脚本会先把 RightMD 复制到 `~/.rightmd/app/<版本号>/`，再让各个应用指向那里。也可以装成全局命令：
 
 ```bash

@@ -61,8 +61,6 @@ The installer writes these integrations; not every harness has been verified end
 npx rightmd install
 ```
 
-> **Not on npm yet.** The `rightmd` package has not been published to npm, so `npx rightmd install` and `npm install -g rightmd` do not work yet. Until it is, use [Install from source](#install-from-source).
-
 That is the whole install. It finds the harnesses on this machine and sets up each one. Because `npx` runs from npm's cache, which npm cleans, the installer first copies RightMD to `~/.rightmd/app/<version>/` and points every harness there. Or keep it as a global command:
 
 ```bash
