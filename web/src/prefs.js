@@ -1,4 +1,9 @@
-// Browser-local preferences. Keep validation and first paint in sync with index.html.
+// Viewer preferences: light/dark, colour scheme, text size, page width and
+// interface language. They live in this browser only (localStorage 'mir-prefs'
+// = {theme, lang, scheme, size, width}), and every read and write survives a
+// blocked or empty storage. index.html applies theme, scheme, size and width
+// before first paint with the same rules, so the page never flashes the wrong
+// look. Keep the two in step.
 const KEY = 'mir-prefs'
 const LEGACY_KEY = 'eic-prefs'
 const HARNESS_KEY = 'mir-harness'

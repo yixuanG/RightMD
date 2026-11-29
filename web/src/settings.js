@@ -1,4 +1,8 @@
-// Appearance choices repaint in place. Changing language reloads after saving.
+// The settings menu behind the gear button: light/dark, colour scheme, text
+// size, page width and interface language. Everything but language repaints at
+// once and leaves the menu open, so choices can be compared (code blocks and
+// Mermaid diagrams redraw on the 'mir-theme' event). A language change reloads
+// the page, after saving.
 import { $, h, toast } from './dom.js'
 import { iconSettings } from './icons.js'
 import { t } from './i18n.js'
@@ -28,6 +32,7 @@ export function createSettings(ctx) {
     applyTheme()
   }
 
+  // Size and width reflow the page; keep the top visible block where it was.
   function setReading(key, value) {
     if (prefs[key] === value) return
     const scroller = $('#scroller')
