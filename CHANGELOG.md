@@ -16,6 +16,8 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Both block controls stay clickable at narrow page widths.
+
 - A quote ending partway through a fenced code block reports the last selected line.
 
 - Codex install, uninstall and dry-run report the line of an invalid TOML value or duplicate definition before editing any config.

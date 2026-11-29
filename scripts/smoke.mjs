@@ -175,25 +175,50 @@ async function main() {
     await pick('width', 2)
     await sleep(150)
     const full = await measure()
-    // the block handle shows beside the paragraph under the pointer: it must stay on screen
-    const para = await evaluate(
-      `(() => { const r = document.querySelector('.milkdown .ProseMirror p').getBoundingClientRect(); return { x: r.left + 20, y: r.top + r.height / 2 } })()`,
-    )
-    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: para.x, y: para.y })
-    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: para.x + 4, y: para.y + 1 })
-    await sleep(500)
-    const handle = await evaluate(
-      `(() => { const h = document.querySelector('.milkdown-block-handle'); if (!h) return null; const r = h.getBoundingClientRect(); return { show: h.dataset.show, left: Math.round(r.left), width: Math.round(r.width) } })()`,
-    )
+    const handles = []
+    for (const [width, setting] of [[1500, 2], [400, 0], [400, 2], [320, 0], [320, 2]]) {
+      await send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false })
+      await pick('width', setting)
+      await evaluate(`document.querySelector('#btn-settings').click()`)
+      const heading = await evaluate(`(() => {
+        const r = document.querySelector('.milkdown .ProseMirror h1').getBoundingClientRect()
+        return { x: r.left + 20, y: r.top + r.height / 2 }
+      })()`)
+      await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...heading })
+      await sleep(100)
+      const para = await evaluate(`(() => {
+        const r = document.querySelector('.milkdown .ProseMirror p').getBoundingClientRect()
+        return { x: r.left + 20, y: r.top + r.height / 2 }
+      })()`)
+      await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...para })
+      await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: para.x + 4, y: para.y + 1 })
+      await sleep(500)
+      const bounds = await evaluate(`(() => {
+        const handle = document.querySelector('.milkdown-block-handle')
+        const hits = [...handle.querySelectorAll('.operation-item')].map(button => {
+          const r = button.getBoundingClientRect()
+          return button.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
+        })
+        const { left, right, bottom } = handle.getBoundingClientRect()
+        const editor = document.querySelector('.milkdown .ProseMirror')
+        const textLeft = editor.getBoundingClientRect().left + parseFloat(getComputedStyle(editor).paddingLeft)
+        return { left, right, bottom, textLeft, viewportHeight: innerHeight, hits, visible: handle.dataset.show !== 'false' }
+      })()`)
+      handles.push({ width, setting, ...bounds })
+    }
+    await send('Emulation.clearDeviceMetricsOverride')
     await pick('size', 1)
     await pick('width', 0)
     await evaluate(`document.querySelector('#btn-settings').click()`)
     checks.readingDefault = standard.font === '15px' && standard.column === 860
     checks.readingLarge = full.font === '17px' && Math.abs(parseFloat(full.h1) - (17 * 26) / 15) < 0.1
     checks.readingFull = full.column === full.room && !full.overflow
-    checks.readingHandle = !!handle && handle.show !== 'false' && handle.left >= 0 && handle.width > 0
+    checks.readingHandle = handles.every(h =>
+      h.visible && h.left >= 0 && h.right <= h.textLeft && h.bottom <= h.viewportHeight &&
+      h.hits.length === 2 && h.hits.every(Boolean)
+    )
     if (!checks.readingDefault || !checks.readingLarge || !checks.readingFull || !checks.readingHandle)
-      console.log('reading:', JSON.stringify({ standard, full, handle }))
+      console.log('reading:', JSON.stringify({ standard, full, handles }))
 
     // A file in another encoding opens read-only with a banner; a UTF-8 one is editable again.
     checks.notUtf8ReadOnly = await evaluate(

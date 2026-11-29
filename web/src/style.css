@@ -427,6 +427,8 @@ button.primary:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .milkdown .ProseMirror table { font-size: calc(var(--doc-size) * 14 / 15); }
 @media (max-width: 560px) {
   .milkdown .ProseMirror { padding: 20px 20px 40px 44px !important; }
+  .milkdown .milkdown-block-handle { flex-direction: column; }
+  .milkdown .milkdown-block-handle .operation-item { width: 28px; height: 28px; padding: 2px; }
 }
 
 .milkdown .milkdown-code-block .milkdown-code-block-placeholder { font-size: calc(var(--doc-size) * 14 / 15); }
