@@ -173,3 +173,10 @@ test('tableRowLines gives each row its line and skips the delimiter row', () => 
   assert.equal(tableRowLines(out, 1, 4), undefined)
   assert.equal(tableRowLines(out, 0, 1), undefined)
 })
+
+test('codeBlockLines gives no answer when the block count and the fences disagree', () => {
+  const text = '- a\n\n      ind = 1\n\n- b\n  ```js\n  same = 1\n  ```\n- c\n  ```js\n  same = 1\n  ```\n'
+  const out = { text, blocks: [[0, text.length]] }
+  assert.equal(codeBlockLines(out, 0, 'same = 1', 1, 3), undefined)
+  assert.deepEqual(codeBlockLines(out, 0, 'same = 1', 1, 2), { open: 10, first: 11, close: 12 })
+})

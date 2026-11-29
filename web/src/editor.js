@@ -190,7 +190,7 @@ export function createEditor(ctx) {
         seen++
         return false
       })
-      return codeBlockLines(out, $pos.index(0), $pos.parent.textContent, nth)
+      return codeBlockLines(out, $pos.index(0), $pos.parent.textContent, nth, seen)
     }
     const tableRow = ($pos) => {
       if ($pos.depth < 2 || $pos.node(1).type.name !== 'table') return undefined

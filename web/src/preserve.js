@@ -303,32 +303,33 @@ export const normLine = (l) =>
 // Source lines of the `nth` fenced code block inside block `idx`, when its body
 // is `code`: { open, first, close } (close is 0 for an unclosed fence). List and
 // quote markers in front of a line, and indentation the parser strips, are allowed.
-export function codeBlockLines(out, idx, code, nth = 0) {
+export function codeBlockLines(out, idx, code, nth = 0, total = undefined) {
   const range = out.blocks[idx]
   if (!range) return undefined
   const rows = out.text.slice(range[0], range[1]).replace(/\r\n/g, '\n').split('\n')
   const top = lineAt(out.text, range[0])
   const OPEN = /^[\s>]*(?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?)*[\s>]*(`{3,}|~{3,})/
-  let seen = -1
+  const fences = []
   for (let i = 0; i < rows.length; i++) {
     const fence = OPEN.exec(rows[i])
     if (!fence) continue
     const closing = new RegExp('^[\\s>]*' + fence[1][0] + '{' + fence[1].length + ',}\\s*$')
     let j = i + 1
     while (j < rows.length && !closing.test(rows[j])) j++
-    if (++seen < nth) {
-      i = j
-      continue
-    }
-    const closed = j < rows.length
-    const body = rows.slice(i + 1, j)
-    if (!closed) while (body.length && !body[body.length - 1].trim()) body.pop()
-    const want = code.replace(/\r\n/g, '\n').split('\n')
-    if (code === '' && !body.length) return { open: top + i, first: top + i + 1, close: closed ? top + j : 0 }
-    if (body.length !== want.length || !body.every((row, n) => row.trimEnd().endsWith(want[n].trimEnd()))) return undefined
-    return { open: top + i, first: top + i + 1, close: closed ? top + j : 0 }
+    fences.push([i, j])
+    i = j
   }
-  return undefined
+  // The caller counts every code block. One written without fences, or a line
+  // that only looks like a fence, would shift the count: no exact answer then.
+  if ((total !== undefined && fences.length !== total) || !fences[nth]) return undefined
+  const [i, j] = fences[nth]
+  const closed = j < rows.length
+  const body = rows.slice(i + 1, j)
+  if (!closed) while (body.length && !body[body.length - 1].trim()) body.pop()
+  const want = code.replace(/\r\n/g, '\n').split('\n')
+  const empty = code === '' && !body.length
+  if (!empty && (body.length !== want.length || !body.every((row, n) => row.trimEnd().endsWith(want[n].trimEnd())))) return undefined
+  return { open: top + i, first: top + i + 1, close: closed ? top + j : 0 }
 }
 
 // Source line of each row of the table that is block `idx`, or undefined when
