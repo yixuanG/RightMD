@@ -45,15 +45,52 @@ after `RIGHTMD_*`. Saved browser preferences keep their storage key.
 
 ### Added
 
+- One-command install: `npx rightmd install`, or `npm install -g rightmd` then
+  `rightmd install`; `rightmd uninstall` takes the same flags. Run from npm's cache
+  (npx), the installer first copies the package to `~/.rightmd/app/<version>/` and
+  registers every harness from there, so the paths in the hosts' configs survive
+  npm cleaning its cache. A complete version folder is reused, never rewritten; an
+  install removes no earlier version and leaves anything else in `~/.rightmd/app`
+  alone; uninstall removes the copies once no host names them. A node that itself sits in npm's cache is not registered: the first
+  Node.js 22.12 or later on `PATH` outside it is, and with none the install stops
+  before changing anything. A global install or a checkout registers its own folder,
+  as before.
+- The Claude Code plugin speaks English or Chinese: the language picked in the
+  editor's settings, else the session's locale, else English, and the slash
+  commands' descriptions follow it. New chips read `Ⓣ Selection 1`, `Ⓣ Selection 2`…
+  (`Ⓣ 文字选区 1`… in Chinese). A chip is known by its number, so both spellings of
+  a number are the same chip, and a bare label from an earlier draft (or from 0.2)
+  is chip 1. The editor page tells the bridge its language through `POST /api/lang`,
+  and `/api/state` reports it.
 - Text size and page width settings for both the editor and the Markdown source view.
 
 ### Changed
 
+- The band above the prompt shows each selection as its mark and number (`Ⓣ 2`); the prompt box keeps the full label.
 - Claude Code: a new quote chip starts a line of its own when the prompt box already holds text before the cursor, and the line above it keeps no trailing space. The line break matches the draft's own (`\r\n` in a CRLF draft). Removing a chip that stood alone on its line takes the line with it.
 - Claude Desktop: the quote card no longer keeps four empty rows above the chips. It is drawn only while a chip or the card is under the pointer, with the file name, a two-line excerpt, and locate and remove at the bottom right.
 
 ### Fixed
 
+- Claude Code: a new quote chip takes the lowest number not used in the prompt box.
+  A chip deleted from the draft by hand used to keep its number (remove 1, add one,
+  and it became 2); a reused number now carries the new passage, never the old one,
+  whatever language either was made in. A chip number with no passage behind it
+  attaches nothing (it used to borrow chip 1's), and removing chip 1 no longer cuts
+  into a `… 2` standing before it.
+- Installing the Claude plugin from a different folder than last time (a newer copy,
+  a moved checkout) no longer fails on the marketplace already registered under the
+  same name. If the new install fails after the earlier registration was taken out,
+  the earlier one and `~/.rightmd/config.json` are put back, or the installer says
+  what is left and the command that fixes it.
+- The "Editor link expired" page follows the browser's language.
+- The published package carries the built editor and leaves out the demo GIF, docs
+  and the smoke and demo-recording scripts.
+- `scripts/record-demo.mjs` runs again: it waits on state and selectors, not
+  interface text, plays the chat's poll so quotes are queued, and takes `--lang` and
+  `--out`. `docs/demo.gif` is re-recorded under the new name.
+- `SECURITY.md` describes the one-time "Open in Chrome" ticket in the address bar
+  and the conditions under which a bridge of an earlier name is stopped.
 - Antigravity install and uninstall preserve line endings and spacing in unrelated JSON entries.
 - Both block controls stay clickable at narrow page widths.
 - A quote ending partway through a fenced code block reports the last selected line.

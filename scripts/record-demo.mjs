@@ -1,13 +1,22 @@
 #!/usr/bin/env node
 // Reproducible demo GIF recorder for RightMD.
 //
-// Starts a throwaway local bridge on an ephemeral port (4530-4588), launches
-// headless Chrome over the DevTools protocol in light mode, drives the real
-// editor UI through the core workflow (edit -> ⌘L quote -> live external sync
-// -> /api/locate jump-back), and encodes docs/demo.gif with ffmpeg.
+// Starts a throwaway local bridge on an ephemeral port (4530-4588, never the
+// editor's own 4517) with a temporary HOME, launches headless Chrome over the
+// DevTools protocol in light mode, drives the real editor UI through the core
+// workflow (edit by hand -> select + ⌘L + one instruction -> the agent's edit
+// syncs live -> md_locate's jump-back flash), and encodes docs/demo.gif with ffmpeg.
+//
+// One browser page only: the chat app beside it (the chip in the prompt box, its
+// hover card) is not in the picture, and is not faked. The agent's side is played
+// by this script through the bridge's own API: it takes the quote as the mod would
+// and writes the file as the agent would.
+//
+// The waits look at state (the file on disk, the quote queue, element classes),
+// not at interface text, so a reworded string does not break the recording.
 //
 // Usage:
-//   node scripts/record-demo.mjs
+//   node scripts/record-demo.mjs [--lang en|zh] [--out <file.gif>]
 //
 // Requirements:
 //   - Built web UI in web/dist (`npm run build`)
@@ -24,7 +33,27 @@ import { BRIDGE_ENV, BRIDGE_ENV_PREFIX, BRIDGE_TOKEN_HEADER, BRIDGE_WRITE_HEADER
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const DIST_INDEX = path.join(REPO, 'web/dist/index.html')
-const OUTPUT = path.join(REPO, 'docs/demo.gif')
+const argv = process.argv.slice(2)
+const option = (name, fallback) => {
+  const i = argv.indexOf(name)
+  return i >= 0 && argv[i + 1] ? argv[i + 1] : fallback
+}
+const LANG = option('--lang', 'en') === 'zh' ? 'zh' : 'en'
+const OUTPUT = path.resolve(option('--out', path.join(REPO, 'docs/demo.gif')))
+
+const CAPTIONS = {
+  en: [
+    'Edit Markdown by hand, it autosaves',
+    'Select, ⌘L, one instruction for the agent',
+    "The agent's edit shows up live",
+    'Jump back to what changed',
+  ],
+  zh: ['所见即所得，直接改，自动保存', '选中按 ⌘L，写一句要求交给 Agent', 'Agent 的改动实时同步', '改完自动跳回高亮'],
+}[LANG]
+const END_CARD = {
+  en: ['RightMD', 'Point straight. Edit straight.', '100% local · MIT · github.com/yixuanG/rightmd'],
+  zh: ['直改 · RightMD', '用户直给，AI 直改', '100% 本地 · MIT · github.com/yixuanG/rightmd'],
+}[LANG]
 
 const CHROME =
   process.env.CHROME_PATH ||
@@ -216,6 +245,7 @@ async function main() {
   process.once('SIGTERM', onSignal)
 
   let ws = null
+  let modPoll = null
   try {
     await new Promise((resolve, reject) => {
       server.stdout.on('data', (d) => String(d).includes(`${BRIDGE_ENV_PREFIX}_READY`) && resolve())
@@ -277,6 +307,11 @@ async function main() {
       return res.json()
     }
 
+    // Play the Claude Code mod's poll: a chat that polls the queue is what makes the
+    // editor send a quote to it (with none, the quote goes to the clipboard instead).
+    modPoll = setInterval(() => void apiFetch('/api/quotes?mod=demo').catch(() => {}), 1000)
+    await apiFetch('/api/quotes?mod=demo')
+
     await send('Runtime.enable')
     await send('Page.enable')
     await send('Emulation.setDeviceMetricsOverride', {
@@ -294,12 +329,13 @@ async function main() {
     })
 
     // Pin the editor's own settings so the recording never depends on this
-    // machine's language or theme: English UI, light theme.
+    // machine's language or theme: the chosen language, light theme, the palette it
+    // has beside Claude.
     await send('Page.addScriptToEvaluateOnNewDocument', {
-      source: `try { localStorage.setItem('mir-prefs', JSON.stringify({ theme: 'light', lang: 'en' })) } catch {}`,
+      source: `try { localStorage.setItem('mir-prefs', JSON.stringify({ theme: 'light', lang: ${JSON.stringify(LANG)}, scheme: 'claude' })) } catch {}`,
     })
 
-    const url = `http://127.0.0.1:${port}/?t=${encodeURIComponent(token)}&file=${encodeURIComponent(docPath)}`
+    const url = `http://127.0.0.1:${port}/?t=${encodeURIComponent(token)}&file=${encodeURIComponent(docPath)}&harness=claude`
     await send('Page.navigate', { url })
 
     await waitFor(() =>
@@ -335,7 +371,7 @@ async function main() {
           width: 21px;
           height: 21px;
           border-radius: 50%;
-          background: #3370ff;
+          background: var(--accent, #c96442);
           color: #ffffff;
           display: inline-grid;
           place-items: center;
@@ -347,7 +383,7 @@ async function main() {
       document.head.append(style)
       const pill = document.createElement('div')
       pill.id = 'mir-demo-caption'
-      pill.innerHTML = '<span class="step-num">1</span><span class="step-text">Edit Markdown in place</span>'
+      pill.innerHTML = '<span class="step-num">1</span><span class="step-text"></span>'
       document.body.append(pill)
     })()`)
 
@@ -394,7 +430,7 @@ async function main() {
     // ------------------------------------------------------------------
     // Step 1: Edit Markdown in place (WYSIWYG typing + autosave)
     // ------------------------------------------------------------------
-    await setCaption(1, 'Edit Markdown in place')
+    await setCaption(1, CAPTIONS[0])
     await sleep(1500)
 
     const overviewEnd = await evaluate(`(() => {
@@ -414,16 +450,17 @@ async function main() {
     await sleep(250)
     await typeSlowly(TYPED_SENTENCE, 38)
 
-    // Wait for the real 1.2s autosave to write to disk and show "Saved"
-    await waitFor(() =>
-      evaluate(`document.querySelector('#status').textContent === 'Saved' && !window.__mir.hasLocalEdits()`),
+    // Wait for the real 1.2s autosave: the sentence is on disk and nothing is left unsaved
+    await waitFor(async () =>
+      (await fs.readFile(docPath, 'utf8')).includes(TYPED_SENTENCE.trim()) &&
+      (await evaluate(`!window.__mir.hasLocalEdits() && document.querySelector("#dirty").hidden`)),
     )
     await sleep(1200)
 
     // ------------------------------------------------------------------
     // Step 2: Select checklist passage -> ⌘L -> type instruction -> insert
     // ------------------------------------------------------------------
-    await setCaption(2, '⌘L quotes selection to Claude')
+    await setCaption(2, CAPTIONS[1])
     await sleep(250)
 
     // Scroll the checklist into view with room beneath it for the quote popover
@@ -520,23 +557,23 @@ async function main() {
       windowsVirtualKeyCode: 13,
     })
 
-    await waitFor(() =>
-      evaluate(`!document.querySelector('.qp') && document.querySelector('#toasts').innerText.includes('Quote queued for the chat')`),
-    )
+    // The popover closes and the quote is in the bridge's queue
+    await waitFor(() => evaluate(`!document.querySelector('.qp') && !!document.querySelector('#toasts .toast')`))
+    const { quotes } = await waitFor(async () => {
+      const queued = await apiFetch('/api/quotes?mod=demo')
+      return queued.quotes.some((q) => q.prompt === QUOTE_INSTRUCTION) && queued
+    })
 
-    // Simulate the Claude Code mod polling /api/quotes and acknowledging delivery
+    // Play the Claude Code mod: take the quote and acknowledge it, as its poll does
     await sleep(600)
-    const { quotes } = await apiFetch('/api/quotes?mod=demo')
-    if (quotes.length) {
-      await apiFetch('/api/quotes/ack', 'POST', { ids: quotes.map((q) => q.id) })
-    }
-    await waitFor(() => evaluate(`document.querySelector('#status').textContent === 'Quote delivered'`))
+    await apiFetch('/api/quotes/ack', 'POST', { ids: quotes.map((q) => q.id) })
+    await waitFor(() => evaluate(`document.querySelector('#status').classList.contains('ok')`))
     await sleep(1400)
 
     // ------------------------------------------------------------------
     // Step 3: Simulate the agent writing updated Markdown to disk -> live sync
     // ------------------------------------------------------------------
-    await setCaption(3, 'Agent edits sync live')
+    await setCaption(3, CAPTIONS[2])
     await sleep(300)
 
     const diskBefore = await fs.readFile(docPath, 'utf8')
@@ -545,7 +582,7 @@ async function main() {
 
     await waitFor(() =>
       evaluate(
-        `document.querySelector('.milkdown').innerText.includes('webhook.async_delivery=false') && document.querySelector('#toasts').innerText.includes('Synced changes from disk')`,
+        `document.querySelector('.milkdown').innerText.includes('webhook.async_delivery=false') && !!document.querySelector('#toasts .toast')`,
       ),
     )
     await sleep(2000)
@@ -553,7 +590,7 @@ async function main() {
     // ------------------------------------------------------------------
     // Step 4: Jump back via POST /api/locate -> scroll from top & block flash
     // ------------------------------------------------------------------
-    await setCaption(4, 'Jump back to every change')
+    await setCaption(4, CAPTIONS[3])
     // Scroll back to the top so the updated checklist sits off-screen before locate runs
     await evaluate(`document.querySelector('#scroller').scrollTo({ top: 0, behavior: 'smooth' })`)
     await waitFor(() => evaluate(`document.querySelector('#scroller').scrollTop <= 2`))
@@ -562,6 +599,22 @@ async function main() {
     await apiFetch('/api/locate', 'POST', { path: docPath, lines: findChecklistLineRange(diskAfter) })
     await waitFor(() => evaluate(`!!document.querySelector('.mir-flash-block')`))
     await sleep(2100)
+
+    // End card over the editor
+    await evaluate(`(() => {
+      document.querySelector('#mir-demo-caption')?.remove()
+      const card = document.createElement('div')
+      card.style.cssText = 'position:fixed;inset:0;z-index:96;display:grid;place-content:center;gap:10px;text-align:center;' +
+        'background:color-mix(in srgb, var(--bg, #faf9f5) 92%, transparent);color:var(--fg, #1f1e1d);' +
+        "font:500 17px/1.4 -apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif;"
+      const [name, line, foot] = ${JSON.stringify(END_CARD)}
+      card.innerHTML = '<div style="font-size:40px;font-weight:650;letter-spacing:-0.02em"></div><div></div><div style="opacity:.6;font-size:14px"></div>'
+      card.children[0].textContent = name
+      card.children[1].textContent = line
+      card.children[2].textContent = foot
+      document.body.append(card)
+    })()`)
+    await sleep(2400)
 
     // Stop capture cleanly
     recording = false
@@ -601,6 +654,7 @@ async function main() {
       `frames=${frames.length} duration=${durationSec.toFixed(2)}s width=${GIF_WIDTH}px fps=${FPS} size=${(stat.size / 1024).toFixed(1)}KB`,
     )
   } finally {
+    clearInterval(modPoll)
     try {
       ws?.close()
     } catch {}

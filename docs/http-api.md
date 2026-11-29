@@ -15,7 +15,8 @@ Errors are JSON: `{ "error": "message" }`, with `409` responses also carrying
 
 | Method | Path | Body / query | Returns |
 |---|---|---|---|
-| GET | `/api/state` | `?root=<optional selection scope>` | `{ root, current, currentRel, recent[], editors, pending, composer }` |
+| GET | `/api/state` | `?root=<optional selection scope>` | `{ root, current, currentRel, recent[], editors, pending, composer, lang }`. `lang` is the editor's language setting (`en`, `zh`, or `null` when it follows the system) |
+| POST | `/api/lang` | `{ lang: 'en' \| 'zh' \| null }` | `{ lang }`. Sent by the editor page on load |
 | POST | `/api/root` | `{ root, clearCurrent? }` | `{ root }` and a `root` event |
 | GET | `/api/files` | — | `{ root, files[{ path, rel, name }] }` |
 | GET | `/api/file` | `?path=` | `{ path, rel, name, content, hash, mtimeMs }` |

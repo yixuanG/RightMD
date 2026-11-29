@@ -757,3 +757,24 @@ test('the 51st selection waiting for the chat is refused, and none is dropped', 
   assert.equal((await post('/api/quote', { text: 'copy', mode: 'clipboard' })).status, 200)
   assert.ok(before)
 })
+
+test('the editor page tells the bridge its language, and /api/state hands it on', async () => {
+  assert.equal((await j('/api/state')).body.lang, null)
+  assert.deepEqual((await post('/api/lang', { lang: 'zh' })).body, { lang: 'zh' })
+  assert.equal((await j('/api/state')).body.lang, 'zh')
+  assert.equal((await post('/api/lang', { lang: 'fr' })).status, 400)
+  assert.equal((await j('/api/state')).body.lang, 'zh')
+  assert.equal((await post('/api/lang', { lang: 'en' }, { 'content-type': 'application/json', ...T })).status, 403)
+  await post('/api/lang', { lang: null })
+  assert.equal((await j('/api/state')).body.lang, null)
+  // the token is needed: a page of another site cannot set it
+  assert.equal((await fetch(B + '/api/lang', { method: 'POST', headers: { 'content-type': 'application/json', 'x-rightmd': '1' }, body: '{"lang":"en"}' })).status, 401)
+})
+
+test('an expired editor link says so in the browser’s language', async () => {
+  const en = await fetch(B + '/?t=spent', { redirect: 'manual', headers: { 'accept-language': 'en-US,en;q=0.9' } })
+  assert.equal(en.status, 401)
+  assert.match(await en.text(), /^Editor link expired/)
+  const zh = await fetch(B + '/?t=spent', { redirect: 'manual', headers: { 'accept-language': 'zh-CN,zh;q=0.9' } })
+  assert.match(await zh.text(), /^编辑器链接已失效/)
+})

@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine, TestBody } from 'claude-code/testing'
-import { chipRuns, chipSpans, deleteWhole, dropChip, fileHref, fromFileHref, leadingJson, linkTarget, nodeOk, parseLocate, placeChip, quoteRef, rewriteLinks } from './register'
+import { CHIP_LABELS, STRINGS, chipNumber, chipRuns, chipSpans, chipTokens, deleteWhole, dropChip, fileHref, fromFileHref, leadingJson, linkTarget, localeLang, nodeOk, parseLocate, placeChip, quoteRef, rewriteLinks } from './register'
 
 type On = Parameters<TestBody>[1]
 type McpCall = { server: string; tool: string; args: Record<string, unknown> }
@@ -53,21 +53,21 @@ function machine(on: On, m: Machine) {
 // The bridge on 4517 and Claude Desktop's browser and pane tools, as a session in /workspace
 // sees them. `editors` is how many editor pages a switch of file reaches. A test registers
 // its own hooks, then calls `start`.
-function desktopMocks(on: On, opts: { tabs?: { tabId: string; origin: string }[]; editors?: number } = {}) {
+function desktopMocks(on: On, opts: { tabs?: { tabId: string; origin: string }[]; editors?: number; lang?: string | null; env?: Record<string, string>; commands?: boolean } = {}) {
   const calls: McpCall[] = []
   const posted: { path: string; body: Record<string, unknown> }[] = []
-  const bridge = { editors: opts.editors ?? 0 }
-  mock.clock(on)
+  const bridge = { editors: opts.editors ?? 0, lang: opts.lang ?? null }
+  const clock = mock.clock(on)
   on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  if (!opts.commands) on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('tool.register', (_, e) => ({ value: { tool: e.name } }))
-  machine(on, { root: '/repo/mod', files: ['/repo/server/index.mjs'], nodes: { node: '24.1.0' } })
+  machine(on, { root: '/repo/mod', files: ['/repo/server/index.mjs'], nodes: { node: '24.1.0' }, env: opts.env })
   on('http.fetch', (_, e) => {
     const pathname = new URL(e.url).pathname
     const body = typeof e.init?.body === 'string' ? (JSON.parse(e.init.body) as Record<string, unknown>) : {}
     if (e.init?.method === 'POST') posted.push({ path: pathname, body })
     let result: unknown = { ok: true }
-    if (pathname === '/api/state') result = { root: '/workspace', current: null, currentRel: null }
+    if (pathname === '/api/state') result = { root: '/workspace', current: null, currentRel: null, lang: bridge.lang }
     if (pathname === '/api/quotes') result = { quotes: [] }
     if (pathname === '/api/current' || pathname === '/api/locate') {
       const p = String(body.path)
@@ -85,7 +85,7 @@ function desktopMocks(on: On, opts: { tabs?: { tabId: string; origin: string }[]
     return { value: { content: [{ type: 'text', text }], isError: false } }
   })
   const start = ($: Engine) => $.session.start({ cwd: '/workspace', surface: 'desktop', isInteractive: true })
-  return { calls, posted, bridge, start }
+  return { calls, posted, bridge, start, clock }
 }
 
 const opened = (calls: McpCall[]) => {
@@ -104,7 +104,7 @@ test('successful Markdown writes add a desktop button that opens the file in the
 
   const row = await $.ui.mount(toolRow)
   expect(await row.find({ type: 'Text', text: 'Original tool output' })).toBeTruthy()
-  expect((await row.find({ type: 'Button', key: 'open-in-editor' }))?.text).toBe('在右侧 Markdown 编辑器打开')
+  expect((await row.find({ type: 'Button', key: 'open-in-editor' }))?.text).toBe('Open in the Markdown editor on the right')
   await row.press({ key: 'open-in-editor' })
   const url = opened(calls)
   expect(url?.hostname).toBe('localhost')
@@ -173,7 +173,7 @@ test('a live editor tab is brought to the front; a stale one is reloaded', async
   bridge.editors = 1
   const r = await md('docs/b.md')
   expect(calls.map((c) => c.tool)).toEqual(['tabs_context', 'tabs_select', 'show_pane'])
-  expect(r.text).toBe('已在右侧编辑器打开 docs/b.md')
+  expect(r.text).toBe('Opened docs/b.md in the editor on the right')
 })
 
 test('Claude showing a Markdown file in the file pane gets the editor instead', async ($, on) => {
@@ -342,19 +342,102 @@ test('md_locate tool forwards top-level path and text arguments to /api/locate',
   expect(located).toEqual({ path: 'mod/README.md', text: 'Mermaid 图表' })
 })
 
-test('a quote is a chip label in the box, numbered when others wait', () => {
-  expect(quoteRef()).toBe('Ⓣ 文字选区')
-  expect(quoteRef(['Ⓣ 文字选区'])).toBe('Ⓣ 文字选区 2')
-  expect(quoteRef(['Ⓣ 文字选区', 'Ⓣ 文字选区 2'])).toBe('Ⓣ 文字选区 3')
+test('a quote is a numbered chip label in the box, from 1, in either language', () => {
+  for (const lang of ['en', 'zh'] as const) {
+    const label = CHIP_LABELS[lang]
+    expect(quoteRef([], lang)).toBe(`${label} 1`)
+    expect(quoteRef([`${label} 1`], lang)).toBe(`${label} 2`)
+    // a bare label, as earlier builds wrote the first chip, holds number 1
+    expect(quoteRef([label], lang)).toBe(`${label} 2`)
+    expect(quoteRef([label, `${label} 2`], lang)).toBe(`${label} 3`)
+    expect(quoteRef([`${label} 2`], lang)).toBe(`${label} 1`)
+  }
+  expect(CHIP_LABELS).toEqual({ en: 'Ⓣ Selection', zh: 'Ⓣ 文字选区' })
+  // a number taken under the other label is taken
+  expect(quoteRef(['Ⓣ 文字选区'], 'en')).toBe('Ⓣ Selection 2')
+  expect(quoteRef(['Ⓣ Selection 1', 'Ⓣ 文字选区 2'], 'zh')).toBe('Ⓣ 文字选区 3')
+  expect([
+    chipNumber('Ⓣ Selection'), chipNumber('Ⓣ Selection 1'), chipNumber('Ⓣ 文字选区 12'), chipNumber('Ⓣ Selection 0'),
+    chipNumber('Ⓣ Selection 01'), chipNumber('Ⓣ Selection 1a'), chipNumber('Ⓣ Selections'), chipNumber('note'),
+  ]).toEqual([1, 1, 12, 0, 0, 0, 0, 0])
 })
 
-test('chips are found where they stand, the longer label first', () => {
+test('one tokenizer: a label, then optionally a space and a number that runs on into nothing', () => {
+  const at = (text: string) => chipTokens(text).map((c) => [c.ref, c.n, c.start, c.end])
+  for (const label of Object.values(CHIP_LABELS)) {
+    const L = label.length
+    expect(at(`${label} 12 x`)).toEqual([[`${label} 12`, 12, 0, L + 3]])
+    expect(at(`${label} 1`)).toEqual([[`${label} 1`, 1, 0, L + 2]])
+    // bare: chip 1, as earlier builds wrote it
+    expect(at(`${label} fix`)).toEqual([[label, 1, 0, L]])
+    expect(at(label)).toEqual([[label, 1, 0, L]])
+    // a number running on into a letter or digit, a bare label before a space and a
+    // digit, a label running on into a letter or digit: no chip at all
+    for (const text of [`${label} 1a`, `${label} 12b`, `${label} 0`, `${label} 01`, `${label}9`, `${label}XYZ`, `${label} 1_`.slice(0, -1) + 'Z']) {
+      expect(at(text)).toEqual([])
+    }
+    // Chinese straight after a chip is fine
+    expect(at(`${label}改`)).toEqual([[label, 1, 0, L]])
+    expect(at(`${label} 3改一下`)).toEqual([[`${label} 3`, 3, 0, L + 2]])
+    // punctuation ends it
+    expect(at(`(${label} 2).`)).toEqual([[`${label} 2`, 2, 1, L + 3]])
+  }
+  // both spellings, any order
+  expect(at('Ⓣ Selection 2\nⓉ 文字选区 1 Ⓣ Selection')).toEqual([
+    ['Ⓣ Selection 2', 2, 0, 13], ['Ⓣ 文字选区 1', 1, 14, 22], ['Ⓣ Selection', 1, 23, 34],
+  ])
+})
+
+test('the mod speaks the language of the locale, Chinese for any zh locale and English otherwise', () => {
+  expect([localeLang('zh_CN.UTF-8'), localeLang('zh-Hant-TW'), localeLang('zh'), localeLang('en_US.UTF-8'), localeLang('fr_FR'), localeLang('C'), localeLang('POSIX'), localeLang('C.UTF-8'), localeLang(''), localeLang(undefined)])
+    .toEqual(['zh', 'zh', 'zh', 'en', 'en', null, null, null, null, null])
+  // every string has both languages
+  expect(Object.keys(STRINGS.zh).sort()).toEqual(Object.keys(STRINGS.en).sort())
+})
+
+test('English with no locale, Chinese from a zh locale, and the editor’s own setting over both', async ($, on) => {
+  const { start, clock, bridge } = desktopMocks(on, { env: { LC_ALL: 'zh_CN.UTF-8', LANG: 'en_US.UTF-8' }, commands: true })
+  const registered: Record<string, string> = {}
+  on('command.register', (_, e) => {
+    registered[e.name] = e.description ?? ''
+    return { value: { command: e.name } }
+  })
+  on('state.get', () => upStatus())
+  await start($)
+  // LC_ALL comes before LANG
+  expect(registered.md).toBe(STRINGS.zh.mdCommand)
+  const md = (args: string) => $.command.run({ command: 'md', args, origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } })
+  await clock.advance(600)
+  expect((await md('docs/a.md')).text).toBe('已在右侧编辑器打开 docs/a.md')
+  // English picked in the editor's settings
+  bridge.lang = 'en'
+  await clock.advance(600)
+  expect((await md('docs/a.md')).text).toBe('Opened docs/a.md in the editor on the right')
+  bridge.lang = null
+  await clock.advance(600)
+  expect((await md('docs/a.md')).text).toBe('已在右侧编辑器打开 docs/a.md')
+})
+
+test('Chinese picked in the editor reaches the Desktop button and the band', async ($, on) => {
+  const { start, clock } = desktopMocks(on, { lang: 'zh', env: { LANG: 'en_US.UTF-8' } })
+  on('state.get', () => upStatus({ lang: 'zh' }))
+  await start($)
+  await clock.advance(600)
+  const row = await $.ui.mount(toolRow)
+  expect((await row.find({ type: 'Button', key: 'open-in-editor' }))?.text).toBe('在右侧 Markdown 编辑器打开')
+  await row.unmount()
+})
+
+test('chips are found where they stand, by number', () => {
   const refs = ['Ⓣ 文字选区', 'Ⓣ 文字选区 2']
   const text = 'Ⓣ 文字选区 2 对照 Ⓣ 文字选区 改'
   expect(chipSpans(text, refs)).toEqual([
-    { ref: 'Ⓣ 文字选区 2', start: 0, end: 8 },
-    { ref: 'Ⓣ 文字选区', start: 12, end: 18 },
+    { ref: 'Ⓣ 文字选区 2', n: 2, start: 0, end: 8 },
+    { ref: 'Ⓣ 文字选区', n: 1, start: 12, end: 18 },
   ])
+  // numbers do as well as labels, and either spelling is the same chip
+  expect(chipSpans(text, [1, 2])).toEqual(chipSpans(text, refs))
+  expect(chipSpans('Ⓣ Selection 2 Ⓣ Selection 1', ['Ⓣ 文字选区 1']).map((c) => c.ref)).toEqual(['Ⓣ Selection 1'])
   // only the second chip is staged: the first label alone is not it
   expect(chipSpans('Ⓣ 文字选区 2 改', ['Ⓣ 文字选区 2']).map((c) => c.ref)).toEqual(['Ⓣ 文字选区 2'])
   expect(chipSpans('Ⓣ 文字选区 23', ['Ⓣ 文字选区 2'])).toEqual([])
@@ -459,16 +542,16 @@ test('a second quote lands on a new line with its chip painted and the cursor af
   })
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await clock.advance(600)
-  expect(box).toBe('Ⓣ 文字选区 some instruction')
+  expect(box).toBe('Ⓣ Selection 1 some instruction')
   box += ' '
   cursor = box.length
   waiting = [quotes[1]]
   await clock.advance(600)
-  expect(box).toBe('Ⓣ 文字选区 some instruction\nⓉ 文字选区 2 ')
+  expect(box).toBe('Ⓣ Selection 1 some instruction\nⓉ Selection 2 ')
   const last = fills.at(-1)!
   expect(last.cursor).toBe(box.length)
-  expect(last.decorations).toEqual(chipRuns(box, ['Ⓣ 文字选区', 'Ⓣ 文字选区 2']))
-  expect(chipSpans(box, ['Ⓣ 文字选区', 'Ⓣ 文字选区 2']).map((c) => box.slice(c.start, c.end))).toEqual(['Ⓣ 文字选区', 'Ⓣ 文字选区 2'])
+  expect(last.decorations).toEqual(chipRuns(box, [1, 2]))
+  expect(chipSpans(box, [1, 2]).map((c) => box.slice(c.start, c.end))).toEqual(['Ⓣ Selection 1', 'Ⓣ Selection 2'])
 })
 
 test('an inserted quote shows a reference and is attached when that prompt is sent', async ($, on) => {
@@ -486,7 +569,8 @@ test('an inserted quote shows a reference and is attached when that prompt is se
     const pathname = new URL(e.url).pathname
     let result: unknown = { ok: true }
     if (pathname === '/api/quotes') result = { quotes: waiting ? [quote] : [] }
-    if (pathname === '/api/state') result = { root: '/', current: '/README.zh-CN.md', currentRel: 'README.zh-CN.md' }
+    // the editor is set to Chinese
+    if (pathname === '/api/state') result = { root: '/', current: '/README.zh-CN.md', currentRel: 'README.zh-CN.md', lang: 'zh' }
     if (pathname === '/api/quotes/ack') waiting = false
     return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify(result) } }
   })
@@ -501,13 +585,13 @@ test('an inserted quote shows a reference and is attached when that prompt is se
   })
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await clock.advance(600)
-  expect(box).toBe('Ⓣ 文字选区 字体不要用仿宋')
+  expect(box).toBe('Ⓣ 文字选区 1 字体不要用仿宋')
   expect(waiting).toBe(false)
 
   await $.prompt.submit({ text: box, wait: false, origin: { kind: 'composer' } })
   await clock.settle()
   expect(sent[0]).toEqual([
-    '<selection_quote source="README.zh-CN.md" heading="## 解决什么问题" lines="13" ref="Ⓣ 文字选区">\n## 解决什么问题\n</selection_quote>',
+    '<selection_quote source="README.zh-CN.md" heading="## 解决什么问题" lines="13" ref="Ⓣ 文字选区 1">\n## 解决什么问题\n</selection_quote>',
   ])
 
   // Sent once: the same reference typed again brings nothing along.
@@ -638,7 +722,9 @@ test('the band above the prompt shows each chip with its file, passage and a loc
 
   for (const surface of ['desktop', 'terminal'] as const) {
     const row = await $.ui.mount(band(surface))
-    expect(await row.find({ type: 'Text', text: ' Ⓣ 文字选区 ' })).toBeTruthy()
+    // the band shows the mark and the number only
+    expect(await row.find({ type: 'Text', text: ' Ⓣ 1 ' })).toBeTruthy()
+    expect(await row.find({ type: 'Text', text: ' Ⓣ 文字选区 ' })).toBeFalsy()
     await row.press({ key: 'locate-Ⓣ 文字选区' })
     expect(posted.at(-1)).toEqual({ path: 'docs/1112-方案.md', text: '罗列直播间\n第二行', lines: '12-14' })
     await row.unmount()
@@ -725,4 +811,308 @@ test('a draft kept across the upgrade sends its old chip even before the new plu
   })
   await $.prompt.submit({ text: 'Ⓣ 文字选区 inspect this', wait: false, origin: { kind: 'composer' } })
   expect(sent).toEqual([[passage]])
+})
+
+test('a draft holding both labels submits, paints, numbers and removes every chip, whatever the language', async ($, on) => {
+  const clock = mock.clock(on)
+  const now = Date.now()
+  const zhChip = { ref: 'Ⓣ 文字选区', quote: '<selection_quote source="a.md" ref="Ⓣ 文字选区">\nfirst\n</selection_quote>', at: now - 2000, source: 'a.md', lines: '3', text: 'first' }
+  const enChip = { ref: 'Ⓣ Selection 2', quote: '<selection_quote source="b.md" ref="Ⓣ Selection 2">\nsecond\n</selection_quote>', at: now - 1000, source: 'b.md', lines: '4-5', text: 'second' }
+  sessionState(on, { 'rightmd/staged': { shape: 'staged-2', value: [zhChip, enChip] } })
+  let box = 'Ⓣ 文字选区 tighten\nⓉ Selection 2 and this'
+  const waiting = [{ id: 3, source: 'c.md', text: 'third', prompt: 'too', lines: '9', mode: 'insert' }]
+  const sent: (readonly string[])[] = []
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('tool.register', (_, e) => ({ value: { tool: e.name } }))
+  mock.env(on, { HOME: '/mock-home', LANG: 'en_US.UTF-8' })
+  on('process.hookEnv', () => ({ value: {} }))
+  on('process.run', () => ran('test-token'))
+  on('http.fetch', (_, e) => {
+    const pathname = new URL(e.url).pathname
+    let result: unknown = { ok: true }
+    if (pathname === '/api/quotes') result = { quotes: waiting }
+    if (pathname === '/api/state') result = { root: '/', current: null, currentRel: null, lang: null }
+    if (pathname === '/api/quotes/ack') waiting.length = 0
+    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify(result) } }
+  })
+  on('prompt.read', () => ({ value: { text: box, cursor: box.length } }))
+  on('prompt.fill', (_, e) => {
+    box = e.text
+    return { isFilled: true }
+  })
+  on('prompt.submit', (_, e) => {
+    sent.push(e.context ?? [])
+    return { text: e.text, context: e.context }
+  })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.advance(600)
+  // the new chip is English and takes the next number free under either label
+  expect(box).toBe('Ⓣ 文字选区 tighten\nⓉ Selection 2 and this\nⓉ Selection 3 too')
+  const refs = ['Ⓣ 文字选区', 'Ⓣ Selection 2', 'Ⓣ Selection 3']
+  expect(chipSpans(box, refs).map((c) => c.ref)).toEqual(refs)
+
+  // the band shows all three, and the Chinese one can be removed from an English session
+  const row = await $.ui.mount(band('desktop'))
+  for (const n of [1, 2, 3]) expect(await row.find({ type: 'Text', text: ` Ⓣ ${n} ` })).toBeTruthy()
+  expect(await row.find({ type: 'Button', text: '⌖ Locate' })).toBeTruthy()
+  expect(await row.find({ type: 'Text', text: 'Lines 4-5' })).toBeTruthy()
+  await row.press({ key: 'drop-Ⓣ 文字选区' })
+  await row.unmount()
+  expect(box).toBe('tighten\nⓉ Selection 2 and this\nⓉ Selection 3 too')
+
+  await $.prompt.submit({ text: box, wait: false, origin: { kind: 'composer' } })
+  await clock.settle()
+  expect(sent[0]).toEqual([enChip.quote, '<selection_quote source="c.md" lines="9" ref="Ⓣ Selection 3">\nthird\n</selection_quote>'])
+})
+
+test('the band speaks Chinese when the editor is set to it', async ($, on) => {
+  sessionState(on, {
+    'rightmd/staged': { shape: 'staged-2', value: [{ ref: 'Ⓣ Selection', quote: 'q', at: Date.now(), source: 'a.md', lines: '7', text: 'x' }] },
+    'rightmd/status': { shape: 'status-1', value: { up: true, root: '/', current: '', currentAbs: '', pending: 0, lang: 'zh' } },
+  })
+  on('process.hookEnv', () => ({ value: {} }))
+  const row = await $.ui.mount(band('desktop'))
+  expect(await row.find({ type: 'Button', text: '⌖ 定位' })).toBeTruthy()
+  expect(await row.find({ type: 'Button', text: '✕ 移除' })).toBeTruthy()
+  expect(await row.find({ type: 'Text', text: '第 7 行' })).toBeTruthy()
+  await row.unmount()
+})
+
+// A session whose prompt box takes quotes from the editor: `add` makes one in the editor
+// and lets a poll put it in the box, `drop` presses a chip's ✕ on the band, `send`
+// submits the box and clears it, as the composer does.
+function composer($: Engine, on: On, seed: Record<string, { shape: string; value: unknown }> = {}) {
+  const clock = mock.clock(on)
+  sessionState(on, seed)
+  const io = { box: '', queue: [] as unknown[], sent: [] as (readonly string[])[], id: 100, lang: null as string | null }
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('tool.register', (_, e) => ({ value: { tool: e.name } }))
+  mock.env(on, { HOME: '/mock-home', LANG: 'en_US.UTF-8' })
+  on('process.hookEnv', () => ({ value: {} }))
+  on('process.run', () => ran('test-token'))
+  on('http.fetch', (_, e) => {
+    const pathname = new URL(e.url).pathname
+    let result: unknown = { ok: true }
+    if (pathname === '/api/quotes') result = { quotes: io.queue }
+    if (pathname === '/api/state') result = { root: '/', current: null, currentRel: null, lang: io.lang }
+    if (pathname === '/api/quotes/ack') io.queue = []
+    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify(result) } }
+  })
+  on('prompt.read', () => ({ value: { text: io.box, cursor: io.box.length } }))
+  on('prompt.fill', (_, e) => {
+    io.box = e.text
+    return { isFilled: true }
+  })
+  on('prompt.submit', (_, e) => {
+    io.sent.push(e.context ?? [])
+    return { text: e.text, context: e.context }
+  })
+  return {
+    io,
+    start: async () => {
+      await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+      await clock.settle()
+    },
+    add: async (text: string) => {
+      io.queue = [{ id: ++io.id, source: 'a.md', text, prompt: '', lines: '1', mode: 'insert' }]
+      await clock.advance(600)
+    },
+    drop: async (ref: string) => {
+      const row = await $.ui.mount(band('desktop'))
+      await row.press({ key: `drop-${ref}` })
+      await row.unmount()
+    },
+    send: async () => {
+      await $.prompt.submit({ text: io.box, wait: false, origin: { kind: 'composer' } })
+      await clock.settle()
+      io.box = ''
+      return io.sent.at(-1)
+    },
+  }
+}
+const attached = (ref: string, text: string) => `<selection_quote source="a.md" lines="1" ref="${ref}">\n${text}\n</selection_quote>`
+
+test('a chip removed with its ✕ gives its number back, and the reused number sends the new passage', async ($, on) => {
+  const c = composer($, on)
+  await c.start()
+  await c.add('passage A')
+  expect(c.io.box).toBe('Ⓣ Selection 1 ')
+  await c.drop('Ⓣ Selection 1')
+  expect(c.io.box).toBe('')
+  await c.add('passage B')
+  expect(c.io.box).toBe('Ⓣ Selection 1 ')
+  expect(await c.send()).toEqual([attached('Ⓣ Selection 1', 'passage B')])
+})
+
+test('removing the middle of three chips and adding one takes the middle number; the others keep their passages', async ($, on) => {
+  const c = composer($, on)
+  await c.start()
+  for (const text of ['one', 'two', 'three']) await c.add(text)
+  expect(c.io.box).toBe('Ⓣ Selection 1\nⓉ Selection 2\nⓉ Selection 3 ')
+  await c.drop('Ⓣ Selection 2')
+  await c.add('new two')
+  expect(c.io.box).toBe('Ⓣ Selection 1\nⓉ Selection 3\nⓉ Selection 2 ')
+  // a fourth takes 4: 1, 2 and 3 are all in the box
+  await c.add('four')
+  expect(c.io.box.endsWith('\nⓉ Selection 4 ')).toBe(true)
+  expect(await c.send()).toEqual([
+    attached('Ⓣ Selection 1', 'one'),
+    attached('Ⓣ Selection 3', 'three'),
+    attached('Ⓣ Selection 2', 'new two'),
+    attached('Ⓣ Selection 4', 'four'),
+  ])
+})
+
+test('a chip deleted by hand from the box gives its number back, and its old passage is not sent', async ($, on) => {
+  const c = composer($, on)
+  await c.start()
+  await c.add('passage A')
+  await c.add('passage B')
+  expect(c.io.box).toBe('Ⓣ Selection 1\nⓉ Selection 2 ')
+  // the person selects the first line and deletes it
+  c.io.box = 'Ⓣ Selection 2 '
+  await c.add('passage C')
+  expect(c.io.box).toBe('Ⓣ Selection 2\nⓉ Selection 1 ')
+  expect(await c.send()).toEqual([attached('Ⓣ Selection 2', 'passage B'), attached('Ⓣ Selection 1', 'passage C')])
+})
+
+test('a number in use under either label is taken, and one freed under the other label is reused', async ($, on) => {
+  const zh = { ref: 'Ⓣ 文字选区', quote: attached('Ⓣ 文字选区', 'from 0.2'), at: Date.now() - 1000, source: 'a.md', lines: '1', text: 'from 0.2' }
+  const c = composer($, on, { 'rightmd/staged': { shape: 'staged-2', value: [zh] } })
+  await c.start()
+  c.io.box = 'Ⓣ 文字选区 '
+  await c.add('english one')
+  expect(c.io.box).toBe('Ⓣ 文字选区\nⓉ Selection 2 ')
+  await c.drop('Ⓣ 文字选区')
+  await c.add('english two')
+  expect(c.io.box).toBe('Ⓣ Selection 2\nⓉ Selection 1 ')
+  expect(await c.send()).toEqual([attached('Ⓣ Selection 2', 'english one'), attached('Ⓣ Selection 1', 'english two')])
+})
+
+test('after a prompt is sent and the box is empty, numbering starts again from the first chip', async ($, on) => {
+  const c = composer($, on)
+  await c.start()
+  await c.add('first')
+  await c.add('second')
+  expect(await c.send()).toEqual([attached('Ⓣ Selection 1', 'first'), attached('Ⓣ Selection 2', 'second')])
+  await c.add('third')
+  expect(c.io.box).toBe('Ⓣ Selection 1 ')
+  expect(await c.send()).toEqual([attached('Ⓣ Selection 1', 'third')])
+})
+
+// ---- A chip is its number (v16) ----
+const zhAttached = (ref: string, text: string) => attached(ref, text)
+const legacy = (ref: string, text: string, at = Date.now() - 1000) => ({ ref, quote: attached(ref, text), at, source: 'a.md', lines: '1', text })
+
+for (const retyped of ['Ⓣ Selection 1', 'Ⓣ Selection']) {
+  test(`a reused number replaces the quote staged under it, whatever the language (${retyped} typed back)`, async ($, on) => {
+    const c = composer($, on)
+    await c.start()
+    await c.add('old English passage')
+    expect(c.io.box).toBe('Ⓣ Selection 1 ')
+    // the label deleted by hand, the editor switched to Chinese, a new first chip
+    c.io.box = ''
+    c.io.lang = 'zh'
+    await c.add('new Chinese passage')
+    expect(c.io.box).toBe('Ⓣ 文字选区 1 ')
+    // the old English label typed back by hand: still chip 1, the new quote
+    c.io.box += `\n${retyped}`
+    expect(await c.send()).toEqual([zhAttached('Ⓣ 文字选区 1', 'new Chinese passage')])
+  })
+}
+
+test('removing chip 1 standing after chip 2 leaves chip 2 and its quote whole', async ($, on) => {
+  const c = composer($, on)
+  await c.start()
+  await c.add('deleted first')
+  await c.add('keep second')
+  c.io.box = 'Ⓣ Selection 2 '
+  await c.add('replacement first')
+  expect(c.io.box).toBe('Ⓣ Selection 2\nⓉ Selection 1 ')
+  await c.drop('Ⓣ Selection 1')
+  expect(c.io.box).toBe('Ⓣ Selection 2')
+  expect(await c.send()).toEqual([attached('Ⓣ Selection 2', 'keep second')])
+})
+
+for (const [box, after] of [
+    ['Ⓣ Selection 2 two\nⓉ Selection one', 'Ⓣ Selection 2 two\none'],
+    ['Ⓣ Selection one\nⓉ Selection 2 two', 'one\nⓉ Selection 2 two'],
+    ['Ⓣ 文字选区 2 二 Ⓣ 文字选区 一', 'Ⓣ 文字选区 2 二 一'],
+] as const) {
+  test(`removing a bare chip 1 of an earlier build takes that chip alone: ${JSON.stringify(box)}`, async ($, on) => {
+    const first = box.includes('文字') ? 'Ⓣ 文字选区' : 'Ⓣ Selection'
+    const c = composer($, on, { 'rightmd/staged': { shape: 'staged-2', value: [legacy(first, 'one'), legacy(`${first} 2`, 'two')] } })
+    await c.start()
+    c.io.box = box
+    await c.drop(first)
+    expect(c.io.box).toBe(after)
+    expect(await c.send()).toEqual([attached(`${first} 2`, 'two')])
+  })
+}
+
+for (const label of ['Ⓣ Selection', 'Ⓣ 文字选区']) {
+  test(`a chip number with no live quote attaches nothing, never another chip's quote (${label})`, async ($, on) => {
+    const ttl = 24 * 3600 * 1000
+    const c = composer($, on, { 'rightmd/staged': { shape: 'staged-2', value: [
+      legacy(`${label} 1`, 'first'),
+      legacy(`${label} 3`, 'expired third', Date.now() - ttl - 60_000),
+    ] } })
+    await c.start()
+    for (const text of [`${label} 2`, `${label} 3`, `${label}XYZ`, `${label}9`, `${label} 1a`, `${label} 12`, `${label} 0`]) {
+      c.io.box = text
+      expect(await c.send()).toEqual([])
+    }
+    // and the real chip 1 still brings its own
+    c.io.box = `${label} 1 改`
+    expect(await c.send()).toEqual([attached(`${label} 1`, 'first')])
+  })
+}
+
+test('both spellings of a number are one chip: it is sent once, named as the draft spells it', async ($, on) => {
+  const c = composer($, on, { 'rightmd/staged': { shape: 'staged-2', value: [legacy('Ⓣ Selection 1', 'one'), legacy('Ⓣ 文字选区 2', 'two')] } })
+  await c.start()
+  c.io.box = 'Ⓣ 文字选区 1 and Ⓣ Selection 2 and Ⓣ Selection 1 again'
+  expect(await c.send()).toEqual([attached('Ⓣ 文字选区 1', 'one'), attached('Ⓣ Selection 2', 'two')])
+})
+
+test('entries an earlier build staged under its label are read by number, the later of two winning', async ($, on) => {
+  const c = composer($, on, { 'rightmd/staged': { shape: 'staged-2', value: [
+    legacy('Ⓣ Selection', 'older English first', Date.now() - 5000),
+    legacy('Ⓣ 文字选区', 'newer Chinese first', Date.now() - 1000),
+    legacy('Ⓣ Selection 2', 'second', Date.now() - 3000),
+  ] } })
+  await c.start()
+  // the box numbers past both, and the band shows one chip a number
+  c.io.box = 'Ⓣ Selection 1 x\nⓉ Selection 2 '
+  await c.add('third')
+  expect(c.io.box).toBe('Ⓣ Selection 1 x\nⓉ Selection 2\nⓉ Selection 3 ')
+  const row = await $.ui.mount(band('desktop'))
+  expect(await row.find({ type: 'Text', text: ' Ⓣ 1 ' })).toBeTruthy()
+  await row.unmount()
+  expect(await c.send()).toEqual([attached('Ⓣ Selection 2', 'second'), attached('Ⓣ Selection 1', 'newer Chinese first'), attached('Ⓣ Selection 3', 'third')])
+})
+
+test('the slash commands are described in the editor\'s language from the start, and follow a switch', async ($, on) => {
+  const { start, clock, bridge } = desktopMocks(on, { lang: 'zh', env: { LANG: 'en_US.UTF-8' }, commands: true })
+  const registered: string[] = []
+  on('command.register', (_, e) => {
+    registered.push(`${e.name}: ${e.description}`)
+    return { value: { command: e.name } }
+  })
+  await start($)
+  expect(registered).toEqual([`md: ${STRINGS.zh.mdCommand}`, `md-locate: ${STRINGS.zh.locateCommand}`])
+  await clock.advance(600)
+  expect(registered).toHaveLength(2)
+  bridge.lang = 'en'
+  await clock.advance(600)
+  expect(registered.slice(2)).toEqual([`md: ${STRINGS.en.mdCommand}`, `md-locate: ${STRINGS.en.locateCommand}`])
+})
+
+test('removing a chip never lets its neighbors run together into another chip', () => {
+  const text = 'Ⓣ Selection 1Ⓣ Selection 2 0'
+  const two = chipTokens(text).find((token) => token.n === 2)!
+  const out = dropChip(text, two)
+  expect(chipTokens(out.text).map((token) => token.n)).toEqual([1])
 })

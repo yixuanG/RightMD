@@ -25,7 +25,9 @@ export async function handle(req, res) {
       // A page that is already in keeps its cookie: its address bar carries a
       // ticket for other browsers (see web/src/openlink.js), spent or not.
       if (!authed(req) && !tokenOk(t) && !(p === '/' && req.method === 'GET' && consumeOpenTicket(t))) {
-        return send(res, 401, 'Editor link expired. Open the editor again from your agent.')
+        // plain text, before any page script: the browser's language picks it
+        const zh = /^zh\b/i.test(req.headers['accept-language'] || '')
+        return send(res, 401, zh ? '编辑器链接已失效。请从对话应用里重新打开编辑器。' : 'Editor link expired. Open the editor again from your agent.')
       }
       url.searchParams.delete('t')
       return send(res, 302, '', {

@@ -1,7 +1,7 @@
 {
   "name": "rightmd",
   "version": "0.3.0",
-  "description": "WYSIWYG Markdown editor that lives inside your AI agent app",
+  "description": "WYSIWYG Markdown side editor for coding agents: point at a passage, the agent edits it, you see it live",
   "license": "MIT",
   "author": "Yixuan Guo",
   "type": "module",
@@ -21,10 +21,12 @@
     "adapters",
     "bin",
     "scripts",
+    "!scripts/smoke.mjs",
+    "!scripts/record-demo.mjs",
     "web/dist",
     "mod",
-    "docs",
-    "README*",
+    "README.md",
+    "README.zh-CN.md",
     "LICENSE",
     "CHANGELOG.md",
     ".claude-plugin/marketplace.json",
@@ -41,7 +43,10 @@
     "mcp",
     "claude-code",
     "codex",
-    "local-first"
+    "local-first",
+    "claude",
+    "antigravity",
+    "side-editor"
   ],
   "scripts": {
     "dev": "vite web",

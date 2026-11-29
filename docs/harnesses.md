@@ -1,14 +1,14 @@
 # Agent harness setup
 
-Build the editor with `npm ci` and `npm run build`. Keep the checkout and Node
-binary at the paths used during install. Rerun the installer if either moves.
-
-Run `npm run install-harness -- --harness <name>` from the checkout, then start a
-new agent session. `<name>` is `claude`, `codex`, `antigravity` or `all`; omit
-`--harness` to configure every harness detected on this machine. Use `--dry-run`
-to see the changes or `--uninstall` to remove the selected integration. (Once the
-package is installed globally, `rightmd install` takes the same flags. It is
-not published to npm yet.)
+Run `npx rightmd install --harness <name>` (or `rightmd install` after
+`npm install -g rightmd`, or `npm run install-harness -- --harness <name>` in a
+built checkout), then start a new agent session. `<name>` is `claude`, `codex`,
+`antigravity` or `all`; omit `--harness` to configure every harness detected on
+this machine. Use `--dry-run` to see the changes; `rightmd uninstall` (or
+`--uninstall`) removes the selected integration. Run through `npx`, the installer
+copies the package to `~/.rightmd/app/<version>/` and registers it from there; a
+global install or a checkout is registered where it is, so rerun the installer if
+it moves, or if the Node binary that ran it goes away.
 If an older bridge is already running when you upgrade, restart it so the
 MCP tools can use the new routes.
 

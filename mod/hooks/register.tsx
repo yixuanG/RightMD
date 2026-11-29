@@ -32,7 +32,7 @@ const PORT = 4517
 const BASE = `http://127.0.0.1:${PORT}`
 const H = { 'content-type': 'application/json', [WRITE_HEADER]: '1' }
 const POLL_MS = 600
-const BUILD = 'v14'
+const BUILD = 'v17'
 const TOOL = 'md_status'
 const EDITABLE_FILE = /\.(md|markdown|mdx|txt)$/i
 // Files this editor opens in place of the desktop app's own file pane. Plain text stays there.
@@ -42,6 +42,135 @@ const MD_FILE = /\.(md|markdown|mdx)$/i
 const BROWSER = 'Claude_Browser'
 const VIEW = 'ccd_view'
 const EDITOR_ORIGIN = new RegExp(`^http://(localhost|127\\.0\\.0\\.1):${PORT}$`)
+
+// ---- What the mod says, in English and Chinese ----
+//
+// The language: the one picked in the editor's settings (the page tells the bridge, and
+// /api/state hands it on), else the session's locale (LC_ALL, LC_MESSAGES, LANG, then the
+// runtime's own), else English. What goes to the model (the <selection_quote> block, tool
+// results) stays English whatever the language: only the chip label in it follows the box.
+export type Lang = 'en' | 'zh'
+
+// A chip's label, before its number. Both are chips in every language, so a draft
+// written before a switch (or under 0.2, which wrote the Chinese one) still works.
+export const CHIP_LABELS: Record<Lang, string> = { en: 'Ⓣ Selection', zh: 'Ⓣ 文字选区' }
+
+export const STRINGS = {
+  en: {
+    noServer: (env: string) => `Could not find the editor service: install RightMD with \`npx rightmd install\`, or set ${env}=/path/to/server/index.mjs`,
+    noNode: (env: string) => `Could not find Node.js 22.12 or newer: install it and reopen the session, or set ${env}=/path/to/node`,
+    locateUsage: 'Usage: /md-locate <text> · /md-locate <file>:12-14 · /md-locate <file> <text> (quote a path with spaces)',
+    serviceDown: (err: string) => `The editor service did not start: ${err}`,
+    notFound: (file: string) => `Not found: ${file}`,
+    cannotOpen: (file: string, err: string) => `Could not open ${file}: ${err}`,
+    paneFailed: (err: string) => `Could not open the right-hand pane: ${err}`,
+    useFilePane: (err: string) => `${err}. Opening it in the app's file pane instead`,
+    mdCommand: 'Open a file in the Markdown editor on the right: /md <path>, /md --new <path> to create one, /md --status for the editor status',
+    locateCommand: 'Find and highlight a passage in the editor: /md-locate <text>',
+    locateFailed: (err: string) => `Could not locate: ${err}`,
+    locateNoService: 'Could not locate: the editor service is not connected',
+    locate: '⌖ Locate',
+    remove: '✕ Remove',
+    lines: (l: string) => (l.includes('-') ? `Lines ${l}` : `Line ${l}`),
+    paneTitle: 'Markdown editor',
+    statusInPane: 'The editor status is in the side pane.',
+    openedFile: (rel: string) => `Opened ${rel} in the editor on the right`,
+    openedEditor: 'Opened the editor on the right',
+    createWith: (err: string, arg: string) => `${err}. To create it: /md --new ${arg}`,
+    pickedInPane: (arg: string) => `Selected ${arg}. Click "Open editor" in the side pane to continue.`,
+    pickInPane: 'Click "Open editor" in the side pane to choose a file.',
+    locatedIn: (file: string) => `Located in ${file}`,
+    openInEditor: 'Open in the Markdown editor on the right',
+    running: '● Editor service running',
+    reconnecting: '○ Editor service not connected, retrying…',
+    elsewhere: (root: string) => `The editor is in use by the session in ${root}, so quotes will not come here. Type /md to bring it to this session`,
+    root: (root: string) => `Root ${root}`,
+    currentFile: (file: string) => `Current file ${file}`,
+    noFile: 'No file open yet: type /md <path>',
+    openEditor: 'Open editor',
+    openInBrowser: 'Open in browser',
+    waiting: (n: number) => (n === 1 ? '1 quote waiting for the prompt box' : `${n} quotes waiting for the prompt box`),
+    parked: (n: number) => (n === 1 ? '1 quote will go to Claude with your next message' : `${n} quotes will go to Claude with your next message`),
+    recent: 'Recent quotes',
+    hint: 'Select text in the editor, then click "AI edit" or press ⌘L',
+    sent: 'Sent',
+    attached: 'Attached to a message',
+    inserted: 'Inserted',
+  },
+  zh: {
+    noServer: (env: string) => `没有找到编辑器服务：用 \`npx rightmd install\` 安装 RightMD，或设置 ${env}=/path/to/server/index.mjs`,
+    noNode: (env: string) => `没有找到 Node.js 22.12 或更新的版本：装好后重开会话，或设置 ${env}=/path/to/node`,
+    locateUsage: '用法 /md-locate <原文> · /md-locate <文件>:12-14 · /md-locate <文件> <原文>（路径有空格时加双引号）',
+    serviceDown: (err: string) => `编辑器服务没起来：${err}`,
+    notFound: (file: string) => `没找到 ${file}`,
+    cannotOpen: (file: string, err: string) => `打不开 ${file}：${err}`,
+    paneFailed: (err: string) => `右侧面板打不开：${err}`,
+    useFilePane: (err: string) => `${err}。先用自带的文件面板打开`,
+    mdCommand: '在右侧 Markdown 编辑器里打开文件：/md <路径>，/md --new <路径> 新建，/md --status 看编辑器状态',
+    locateCommand: '在编辑器里定位并高亮一段原文：/md-locate <原文>',
+    locateFailed: (err: string) => `定位失败：${err}`,
+    locateNoService: '定位失败：编辑器服务没连上',
+    locate: '⌖ 定位',
+    remove: '✕ 移除',
+    lines: (l: string) => `第 ${l} 行`,
+    paneTitle: 'Markdown 编辑器',
+    statusInPane: '编辑器状态在侧栏面板里。',
+    openedFile: (rel: string) => `已在右侧编辑器打开 ${rel}`,
+    openedEditor: '已在右侧打开编辑器',
+    createWith: (err: string, arg: string) => `${err}。要新建就用 /md --new ${arg}`,
+    pickedInPane: (arg: string) => `已选中 ${arg}。点侧栏的「打开编辑器」继续。`,
+    pickInPane: '点侧栏的「打开编辑器」选文件。',
+    locatedIn: (file: string) => `已在 ${file} 里定位`,
+    openInEditor: '在右侧 Markdown 编辑器打开',
+    running: '● 编辑器服务运行中',
+    reconnecting: '○ 编辑器服务未连接，正在重试…',
+    elsewhere: (root: string) => `编辑器现在给 ${root} 里的会话用，引用不会发到这里。输入 /md 把它切到这个会话`,
+    root: (root: string) => `根目录 ${root}`,
+    currentFile: (file: string) => `当前文件 ${file}`,
+    noFile: '还没打开文件：输入 /md <路径>',
+    openEditor: '打开编辑器',
+    openInBrowser: '在浏览器打开',
+    waiting: (n: number) => `${n} 条引用等待放进输入框`,
+    parked: (n: number) => `${n} 条引用会随你下一条消息一起发给 Claude`,
+    recent: '最近的引用',
+    hint: '在编辑器里选中文字，点「AI 编辑」或按 ⌘L',
+    sent: '已发送',
+    attached: '已随消息附上',
+    inserted: '已放入',
+  },
+} satisfies Record<Lang, Record<string, unknown>>
+
+// A locale name (zh_CN.UTF-8, en-US, zh-Hant-TW) as a language; the C and POSIX
+// locales say nothing.
+export function localeLang(value: string | undefined): Lang | null {
+  const v = (value ?? '').trim()
+  if (!v || /^(C|POSIX)([._@]|$)/i.test(v)) return null
+  return /^zh([-_.@]|$)/i.test(v) ? 'zh' : 'en'
+}
+
+// The language picked in the editor, as /api/state last reported it.
+let editorLang: Lang | null = null
+// The session's locale, read at session start.
+let systemLang: Lang | null = null
+export const currentLang = (): Lang => editorLang ?? systemLang ?? 'en'
+const say = (lang: Lang = currentLang()) => STRINGS[lang]
+
+async function readSystemLang($: EngineInterface): Promise<Lang | null> {
+  const env = [
+    await $.env.get('LC_ALL').catch(() => undefined),
+    await $.env.get('LC_MESSAGES').catch(() => undefined),
+    await $.env.get('LANG').catch(() => undefined),
+  ]
+  for (const value of env) {
+    const lang = localeLang(value)
+    if (lang) return lang
+  }
+  try {
+    return localeLang(Intl.DateTimeFormat().resolvedOptions().locale)
+  } catch {
+    return null
+  }
+}
 
 const status = atom(
   { plugin: 'rightmd', key: 'status' } as const,
@@ -54,9 +183,9 @@ const delivered = atom({ plugin: 'rightmd', key: 'delivered' } as const, [] as D
 // References put in the prompt box, waiting for the prompt that carries them.
 // Kept in session state so a mod reload does not lose a quote already shown.
 const staged = atom({ plugin: 'rightmd', key: 'staged' } as const, [] as Staged[], { shape: 'staged-2' })
-// The chips now standing in the prompt box, in the order they appear; null until the
-// box has been seen (then the band shows every staged quote).
-const shown = atom({ plugin: 'rightmd', key: 'shown' } as const, null as string[] | null, { shape: 'shown-1' })
+// The numbers of the chips now standing in the prompt box, in the order they appear;
+// null until the box has been seen (then the band shows every staged quote).
+const shown = atom({ plugin: 'rightmd', key: 'shown' } as const, null as number[] | null, { shape: 'shown-2' })
 const STAGED_MAX = 20
 const STAGED_TTL = 24 * 60 * 60 * 1000
 
@@ -102,36 +231,74 @@ export function formatQuote(q: Quote, ref?: string): string {
   return q.prompt ? `${body}\n${q.prompt}` : `${body}\n`
 }
 
-// What the prompt box shows for a quote: a short chip label, numbered when another
-// chip is already waiting. The passage, its file and lines stay out of the box: the
-// band above the prompt shows them, and the quote is attached when the prompt is sent.
-export const CHIP = 'Ⓣ 文字选区'
-export function quoteRef(taken: readonly string[] = []): string {
-  let ref = CHIP
-  for (let n = 2; taken.includes(ref); n++) ref = `${CHIP} ${n}`
-  return ref
-}
+// A chip is known by its NUMBER, not its text: `Ⓣ Selection 2` and `Ⓣ 文字选区 2` are the
+// same chip, and a staged quote is kept under its number. One tokenizer reads every
+// chip in a draft, for painting, numbering, removal and the submit alike:
+//
+//   a label, then optionally one space and a number (1, 2, …, no leading zero);
+//   the number must not run on into a digit or an ASCII letter (`… 1a` is no chip);
+//   a label followed directly by an ASCII letter or digit is no chip (`Ⓣ Selections`);
+//   a label with no number is chip 1 (what builds before v16 wrote for the first
+//   chip), unless a space and a digit follow it (`Ⓣ Selection 0`, `Ⓣ Selection 1a`).
+//
+// Text in another script (Chinese) may follow a chip directly.
+export type Span = { ref: string; n: number; start: number; end: number }
 
-export type Span = { ref: string; start: number; end: number }
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const TOKEN = new RegExp(`(?:${Object.values(CHIP_LABELS).map(escapeRe).join('|')})(?: ([1-9]\\d*))?`, 'g')
 
-// Where each chip stands in `text`. A longer label wins over one it starts with
-// ("Ⓣ 文字选区 2" over "Ⓣ 文字选区"), and a label running on into a digit is not that chip.
-export function chipSpans(text: string, refs: readonly string[]): Span[] {
+export function chipTokens(text: string): Span[] {
   const spans: Span[] = []
   if (!text.includes('Ⓣ')) return spans
-  const byLength = [...new Set(refs)].sort((a, b) => b.length - a.length)
-  for (let i = text.indexOf('Ⓣ'); i >= 0; i = text.indexOf('Ⓣ', i + 1)) {
-    const ref = byLength.find((r) => text.startsWith(r, i) && !/\d/.test(text[i + r.length] ?? ''))
-    if (!ref) continue
-    spans.push({ ref, start: i, end: i + ref.length })
-    i += ref.length - 1
+  for (const m of text.matchAll(TOKEN)) {
+    const start = m.index ?? 0
+    const end = start + m[0].length
+    if (/[0-9A-Za-z]/.test(text[end] ?? '')) continue
+    if (!m[1] && text[end] === ' ' && /\d/.test(text[end + 1] ?? '')) continue
+    spans.push({ ref: m[0], n: m[1] ? Number(m[1]) : 1, start, end })
   }
   return spans
 }
 
+// The number a chip label carries, or 0 for any other text.
+export function chipNumber(ref: string): number {
+  const [t, ...more] = chipTokens(ref)
+  return t && !more.length && t.start === 0 && t.end === ref.length ? t.n : 0
+}
+
+// What the prompt box shows for a quote: a chip label in the current language with
+// the lowest number not already standing in the draft. The passage, its file and lines
+// stay out of the box: the band above the prompt shows them, and the quote is attached
+// when the prompt is sent. A number taken under either label is taken.
+export function quoteRef(taken: readonly string[] = [], lang: Lang = currentLang()): string {
+  return chipLabel(freeNumber(taken.map(chipNumber)), lang)
+}
+export const chipLabel = (n: number, lang: Lang = currentLang()) => `${CHIP_LABELS[lang]} ${n}`
+const freeNumber = (used: readonly number[]) => {
+  const set = new Set(used)
+  let n = 1
+  while (set.has(n)) n++
+  return n
+}
+
+// The chip labels standing in a draft, staged or not: what holds a number. A label
+// left in the text after its quote was dropped still holds it, so a new chip never
+// shares a number with a label already in the box. (The second argument is not used:
+// earlier builds needed the staged labels here.)
+export function chipsInDraft(text: string, _staged?: readonly unknown[]): string[] {
+  return [...new Set(chipTokens(text).map((c) => c.ref))]
+}
+
+// The chips of `text` whose number is among `refs` (labels or numbers): the ones with
+// a staged quote behind them.
+export function chipSpans(text: string, refs: readonly (string | number)[]): Span[] {
+  const nums = new Set(refs.map((r) => (typeof r === 'number' ? r : chipNumber(r))))
+  return chipTokens(text).filter((c) => nums.has(c.n))
+}
+
 // The runs that draw each chip as a pill: a tinted label with a cell of padding on
 // either side (virtual: not in the draft, so offsets and the sent text are unchanged).
-export function chipRuns(text: string, refs: readonly string[]): PromptDecoration[] {
+export function chipRuns(text: string, refs: readonly (string | number)[]): PromptDecoration[] {
   return chipSpans(text, refs).flatMap(({ start, end }) => [
     { start, end: start, virtualText: ' ', backgroundColor: PILL },
     { start, end, bold: true, backgroundColor: PILL },
@@ -141,7 +308,7 @@ export function chipRuns(text: string, refs: readonly string[]): PromptDecoratio
 const PILL = 'promptBorder'
 
 // A deletion that cuts into a chip takes the whole chip, as one key would a pill.
-export function deleteWhole(text: string, start: number, end: number, refs: readonly string[]): { start: number; end: number } | null {
+export function deleteWhole(text: string, start: number, end: number, refs: readonly (string | number)[]): { start: number; end: number } | null {
   if (end <= start) return null
   const cut = chipSpans(text, refs).filter((c) => start < c.end && end > c.start && !(start <= c.start && end >= c.end))
   if (!cut.length) return null
@@ -173,7 +340,18 @@ export function dropChip(text: string, at: Span): { text: string; cursor: number
     if (start > 0) start -= breakBefore
     else end += breakAfter
   }
-  const next = text.slice(0, start) + text.slice(end)
+  // What stood on either side must not run together into a chip that was not there
+  // ("… 2" then "0" would read as chip 20), and a label without a number must not pick
+  // one up from what follows it. The cut keeps the chips that remain exactly as they
+  // were: the first of these that does is taken.
+  const numbers = (draft: string) => chipTokens(draft).map((token) => token.n).join(',')
+  const before = chipTokens(text)
+    .filter((token) => token.start !== at.start)
+    .map((token) => token.n)
+    .join(',')
+  const head = text.slice(0, start)
+  const tail = text.slice(end)
+  const next = [head + tail, `${head} ${tail}`, `${head}  ${tail}`, `${head}\n${tail}`].find((draft) => numbers(draft) === before) ?? head + tail
   return { text: next, cursor: Math.min(start, next.length) }
 }
 
@@ -189,48 +367,73 @@ const carried = atom({ plugin: 'rightmd', key: 'carried' } as const, false, { sh
 export async function carryEarlierStaged($: EngineInterface): Promise<void> {
   if (await read($, carried)) return
   const now = Date.now()
-  const earlier: Staged[] = []
+  const earlier: Chip[] = []
   const lists = [
     await read($, markitrightStaged).catch(() => [] as Staged[]),
     await read($, editInClaudeStaged).catch(() => [] as Staged[]),
   ]
-  for (const list of lists) {
-    if (Array.isArray(list)) earlier.push(...live(list.filter((s) => typeof s?.ref === 'string' && typeof s?.quote === 'string' && typeof s?.at === 'number'), now))
-  }
+  for (const list of lists) earlier.push(...live(list, now))
   if (earlier.length) {
     const list = await update($, staged, (list) => {
-      // an expired entry of the current name does not stand in the way of a live one
-      const merged = list.filter((s) => now - s.at < STAGED_TTL || !earlier.some((entry) => entry.ref === s.ref))
-      for (const entry of earlier) if (!merged.some((s) => s.ref === entry.ref)) merged.push(entry)
+      // the current name wins a number both hold; an expired entry of it does not
+      // stand in the way of a live one
+      const merged = live(list, now)
+      for (const entry of earlier) if (!merged.some((s) => s.n === entry.n)) merged.push(entry)
       return merged.sort((a, b) => a.at - b.at).slice(-STAGED_MAX)
     })
-    chipRefs = live(list).map((s) => s.ref)
+    chipNums = live(list).map((s) => s.n)
   }
   await update($, carried, () => true)
 }
 
-// The staged labels, kept beside the atom so the hook on every keystroke reads no state.
-let chipRefs: string[] = []
-const live = (list: readonly Staged[], now = Date.now()) => list.filter((s) => now - s.at < STAGED_TTL)
+// A staged quote with the number it is kept under. Builds before v16 stored the label
+// alone: it is read as its number (a bare label is 1).
+type Chip = Staged & { n: number }
 
-async function stage($: EngineInterface, entry: Omit<Staged, 'at'>) {
+// The live entries of a stored list, one a number (of two, the later staged), in the
+// order they were staged. Anything malformed or expired is left out.
+export function live(list: unknown, now = Date.now()): Chip[] {
+  if (!Array.isArray(list)) return []
+  const byNumber = new Map<number, Chip>()
+  for (const s of list as Staged[]) {
+    if (typeof s?.ref !== 'string' || typeof s?.quote !== 'string' || typeof s?.at !== 'number') continue
+    if (!(now - s.at < STAGED_TTL)) continue
+    const n = typeof s.n === 'number' && Number.isInteger(s.n) && s.n > 0 ? s.n : chipNumber(s.ref)
+    if (!n) continue
+    const prev = byNumber.get(n)
+    if (!prev || prev.at <= s.at) byNumber.set(n, { ...s, n })
+  }
+  return [...byNumber.values()].sort((a, b) => a.at - b.at)
+}
+
+// The staged numbers, kept beside the atom so the hook on every keystroke reads no state.
+let chipNums: number[] = []
+
+// A number reused for a new quote replaces the entry it had, whatever the language it
+// was staged under: the quote dropped from the draft earlier must not ride along.
+async function stage($: EngineInterface, entry: Omit<Chip, 'at'>) {
   const now = Date.now()
-  const list = await update($, staged, (list) => [...live(list, now), { ...entry, at: now }].slice(-STAGED_MAX))
-  chipRefs = list.map((s) => s.ref)
+  const list = await update($, staged, (list) => [...live(list, now).filter((s) => s.n !== entry.n), { ...entry, at: now }].slice(-STAGED_MAX))
+  chipNums = live(list).map((s) => s.n)
 }
 
-async function unstage($: EngineInterface, refs: readonly string[]) {
-  if (!refs.length) return
-  const list = await update($, staged, (list) => list.filter((s) => !refs.includes(s.ref)))
-  chipRefs = list.map((s) => s.ref)
+async function unstage($: EngineInterface, nums: readonly number[]) {
+  if (!nums.length) return
+  const list = await update($, staged, (list) => live(list).filter((s) => !nums.includes(s.n)))
+  chipNums = list.map((s) => s.n)
 }
 
-// Remembers which chips the box holds, for the band; writes only on a change.
+// Remembers which chips the box holds (their numbers, in order), for the band; writes
+// only on a change.
 async function see($: EngineInterface, text: string) {
-  const refs = chipSpans(text, chipRefs).map((c) => c.ref)
+  const nums = chipSpans(text, chipNums).map((c) => c.n)
   const prev = await read($, shown)
-  if (!prev || prev.join('\n') !== refs.join('\n')) await update($, shown, () => refs)
+  if (!prev || prev.join(',') !== nums.join(',')) await update($, shown, () => nums)
 }
+
+// The quote as sent: its `ref` names the chip as the draft spells it.
+const withRef = (quote: string, from: string, to: string) =>
+  from === to ? quote : quote.replace(` ref="${attr(from)}">`, ` ref="${attr(to)}">`)
 
 function errText(text: string): string {
   try {
@@ -380,12 +583,12 @@ export async function findLaunch($: EngineInterface): Promise<{ node: string; se
     if (beside && (await isFile($, beside))) server = beside
   }
   if (!server && cfg.server && (await isFile($, cfg.server))) server = cfg.server
-  if (!server) return { error: `没有找到编辑器服务：从仓库安装这个插件，或设置 ${SERVER_ENV}=/path/to/server/index.mjs` }
+  if (!server) return { error: say().noServer(SERVER_ENV) }
   const node =
     env.node ||
     (cfg.node && (await isFile($, cfg.node)) ? cfg.node : '') ||
     (await findNode($, home))
-  if (!node) return { error: `没有找到 Node.js 22.12 或更新的版本：装好后重开会话，或设置 ${NODE_ENV}=/path/to/node` }
+  if (!node) return { error: say().noNode(NODE_ENV) }
   return { node, server }
 }
 
@@ -411,6 +614,24 @@ async function ensureServer($: EngineInterface, cwd: string) {
   })()
 }
 
+// The language the slash commands were last registered in.
+let commandLang: Lang | null = null
+async function registerCommands($: EngineInterface) {
+  const lang = currentLang()
+  if (lang === commandLang) return
+  commandLang = lang
+  await $.command.register({ name: 'md', description: say(lang).mdCommand })
+  await $.command.register({ name: 'md-locate', description: say(lang).locateCommand })
+}
+
+const readLang = (st: { lang?: unknown }): Lang | null => (st.lang === 'en' || st.lang === 'zh' ? st.lang : null)
+async function askLang($: EngineInterface) {
+  try {
+    const r = await bridge($, '/api/state')
+    if (r.ok) editorLang = readLang(JSON.parse(r.text))
+  } catch {}
+}
+
 async function poll($: EngineInterface, cwd: string) {
   if (polling) return
   polling = true
@@ -421,7 +642,11 @@ async function poll($: EngineInterface, cwd: string) {
       root: string
       current: string | null
       currentRel: string | null
+      lang?: string | null
     }
+    // an older bridge does not report it: the locale decides
+    editorLang = readLang(st)
+    await registerCommands($).catch(() => {})
     // Other sessions poll the same queue: take only the quotes made for this folder.
     const quotes = (JSON.parse(qr.text) as { quotes: Quote[] }).quotes.filter((q) => holds(cwd, q.root ?? st.root))
     failures = 0
@@ -433,6 +658,7 @@ async function poll($: EngineInterface, cwd: string) {
       pending: quotes.length,
       parked: quotes.filter((q) => parked.has(q.id) && !pendingAck.has(q.id)).length,
       elsewhere: !holds(cwd, st.root),
+      lang: currentLang(),
     }
     const prev = await read($, status)
     if (JSON.stringify(prev) !== JSON.stringify(next)) await update($, status, () => next)
@@ -448,10 +674,14 @@ async function poll($: EngineInterface, cwd: string) {
         }
       } else {
         void report($, { kind: 'try', id: q.id, build: BUILD })
-        const taken = live(await read($, staged)).map((s) => s.ref)
-        const ref = quoteRef(taken)
-        const text = q.prompt ? `${ref} ${q.prompt}` : `${ref} `
+        const taken = live(await read($, staged)).map((s) => s.n)
         const box = await $.prompt.read()
+        // The lowest number free in the draft as it is now: a chip removed from it (with
+        // its ✕ or by deleting its text) gives its number back, and an empty box starts
+        // again from the first.
+        const n = freeNumber(chipTokens(box.text).map((c) => c.n))
+        const ref = chipLabel(n)
+        const text = q.prompt ? `${ref} ${q.prompt}` : `${ref} `
         // The whole draft goes back in one write, so one list of runs paints every chip:
         // an insert would paint the new chip alone and leave the others bare.
         const { draft, cursor } = placeChip(box.text, box.cursor, text)
@@ -459,10 +689,10 @@ async function poll($: EngineInterface, cwd: string) {
           text: draft,
           mode: 'replace',
           cursor,
-          decorations: chipRuns(draft, [...taken, ref]),
+          decorations: chipRuns(draft, [...taken, n]),
         })
         if (filled.isFilled) {
-          await stage($, { ref, quote: formatQuote(q, ref), source: q.source, lines: q.lines, text: q.text })
+          await stage($, { n, ref, quote: formatQuote(q, ref), source: q.source, lines: q.lines, text: q.text })
           await see($, filled.text || draft)
         }
         void report($, { kind: 'fill', id: q.id, isFilled: filled.isFilled, refusal: filled.refusal ?? null, boxLen: filled.text.length })
@@ -493,8 +723,6 @@ async function poll($: EngineInterface, cwd: string) {
   }
 }
 
-const LOCATE_USAGE =
-  '用法 /md-locate <原文> · /md-locate <文件>:12-14 · /md-locate <文件> <原文>（路径有空格时加双引号）'
 type LocateTarget = { path: string; text: string; lines?: string }
 const FILE_ARG = /^(?:"([^"\n]+\.(?:md|markdown|mdx|txt))"|(\S+\.(?:md|markdown|mdx|txt)))(?::(\d+(?:-\d+)?))?(?:\s+([\s\S]*))?$/i
 
@@ -530,7 +758,7 @@ async function claim($: EngineInterface): Promise<void> {
 
 // ---- The editor in Claude Desktop's right-hand pane ----
 
-type Opened = { ok: true; rel: string } | { ok: false; stage: 'bridge' | 'file' | 'pane'; error: string }
+type Opened = { ok: true; rel: string } | { ok: false; stage: 'bridge' | 'file' | 'pane'; error: string; missing?: boolean }
 
 const textOf = (r: McpToolResult) => r.content.map((b) => (b.type === 'text' ? (b.text ?? '') : '')).join('\n')
 
@@ -596,7 +824,7 @@ async function showEditor($: EngineInterface, abs: string, lines: string | undef
 // right-hand pane, rooting the bridge at this session's folder first. Without a file the
 // editor opens on the one it showed last.
 async function openInEditor($: EngineInterface, file: string, opts: { create?: boolean; lines?: string } = {}): Promise<Opened> {
-  const down = (err: unknown): Opened => ({ ok: false, stage: 'bridge', error: launchError || `编辑器服务没起来：${String(err)}` })
+  const down = (err: unknown): Opened => ({ ok: false, stage: 'bridge', error: launchError || say().serviceDown(String(err)) })
   try {
     await claim($)
   } catch (err) {
@@ -622,7 +850,8 @@ async function openInEditor($: EngineInterface, file: string, opts: { create?: b
     }
     if (!r.ok) {
       const msg = errText(r.text)
-      return { ok: false, stage: 'file', error: msg.startsWith('not found') ? `没找到 ${file}` : `打不开 ${file}：${msg}` }
+      const missing = msg.startsWith('not found')
+      return { ok: false, stage: 'file', missing, error: missing ? say().notFound(file) : say().cannotOpen(file, msg) }
     }
     // An older bridge answers a locate with { ok } alone.
     const cur = JSON.parse(r.text) as { path?: string; rel?: string; editors?: number }
@@ -633,7 +862,7 @@ async function openInEditor($: EngineInterface, file: string, opts: { create?: b
   try {
     await showEditor($, abs, opts.lines, editors)
   } catch (err) {
-    return { ok: false, stage: 'pane', error: `右侧面板打不开：${String(err)}` }
+    return { ok: false, stage: 'pane', error: say().paneFailed(String(err)) }
   }
   return { ok: true, rel: shown }
 }
@@ -655,12 +884,12 @@ async function openFromChat($: EngineInterface, path: string, lines?: string, in
       $.ui.toast(r.error)
       return
     }
-    $.ui.toast(`${r.error}。先用自带的文件面板打开`)
+    $.ui.toast(say().useFilePane(r.error))
   }
   try {
     await showFilePane($, path, lines)
   } catch (err) {
-    $.ui.toast(`打不开 ${path}：${String(err)}`)
+    $.ui.toast(say().cannotOpen(path, String(err)))
   }
 }
 
@@ -805,14 +1034,17 @@ export const register: Register = (on) => {
       },
       isDeferred: true,
     })
-    await $.command.register({
-      name: 'md',
-      description: '在右侧 Markdown 编辑器里打开文件：/md <路径>，/md --new <路径> 新建，/md --status 看编辑器状态',
-    })
-    await $.command.register({ name: 'md-locate', description: '在编辑器里定位并高亮一段原文：/md-locate <原文>' })
+    // The descriptions follow the editor's language: the bridge is asked once now (one
+    // bridge serves every session, so it is usually up), else the last language this
+    // session saw, else the locale. A later switch registers them again (see poll).
+    systemLang = await readSystemLang($)
+    const before = (await read($, status).catch(() => null))?.lang
+    if (before === 'en' || before === 'zh') editorLang ??= before
+    await askLang($)
+    await registerCommands($)
     sessionCwd = e.cwd
     await carryEarlierStaged($).catch(() => {})
-    chipRefs = live(await read($, staged)).map((s) => s.ref)
+    chipNums = live(await read($, staged)).map((s) => s.n)
     homeDir = await getHome($)
     await ensureServer($, e.cwd)
     $.clock.every(POLL_MS, () => poll($, e.cwd))
@@ -836,12 +1068,16 @@ export const register: Register = (on) => {
     // References the person kept in the prompt bring their quote along, unless
     // the quote has expired. Chips staged under an earlier name count too.
     await carryEarlierStaged($).catch(() => {})
+    // A chip is matched by its number alone: one with no live quote behind it attaches
+    // nothing, never another chip's quote.
     const fresh = live(await read($, staged))
-    const inText = new Set(chipSpans(e.text, fresh.map((s) => s.ref)).map((c) => c.ref))
-    const hits = fresh.filter((s) => inText.has(s.ref))
-    const withRefs = hits.length ? { ...e, context: [...(e.context ?? []), ...hits.map((s) => s.quote)] } : e
+    const inText = new Map<number, string>()
+    for (const c of chipTokens(e.text)) if (!inText.has(c.n)) inText.set(c.n, c.ref)
+    const hits = fresh.filter((s) => inText.has(s.n))
+    const attached = hits.map((s) => withRef(s.quote, s.ref, inText.get(s.n) ?? s.ref))
+    const withRefs = hits.length ? { ...e, context: [...(e.context ?? []), ...attached] } : e
     const sent = async () => {
-      await unstage($, hits.map((h) => h.ref))
+      await unstage($, hits.map((h) => h.n))
       await see($, '')
     }
 
@@ -874,12 +1110,12 @@ export const register: Register = (on) => {
 
   // Typing in the box: the chips stay painted, and a key that cuts into one takes it whole.
   on('prompt.edit', async ($, e, next) => {
-    if (!chipRefs.length) return next(e)
-    const whole = deleteWhole(e.text, e.start, e.end, chipRefs)
+    if (!chipNums.length) return next(e)
+    const whole = deleteWhole(e.text, e.start, e.end, chipNums)
     const r = await next(e)
     const box = whole && !e.inputText ? { ...r, text: e.text.slice(0, whole.start) + e.text.slice(whole.end), cursor: whole.start } : r
     void see($, box.text).catch(() => {})
-    const runs = chipRuns(box.text, chipRefs)
+    const runs = chipRuns(box.text, chipNums)
     return runs.length ? { ...box, decorations: [...(r.decorations ?? []), ...runs] } : box
   })
 
@@ -888,7 +1124,7 @@ export const register: Register = (on) => {
   // here would stack on those and double each chip's padding.
   on('prompt.change', async ($, e, next) => {
     const r = await next(e)
-    if (chipRefs.length) void see($, e.text).catch(() => {})
+    if (chipNums.length) void see($, e.text).catch(() => {})
     return r
   })
 
@@ -899,25 +1135,32 @@ export const register: Register = (on) => {
     if (e.props.hasSurvey) return next(e)
     const inBox = await read($, shown)
     const all = live(await read($, staged))
-    const chips = inBox ? inBox.flatMap((ref) => all.filter((s) => s.ref === ref)) : all
+    // an older build kept labels here: those read as their numbers
+    const chips = Array.isArray(inBox)
+      ? [...new Set(inBox.map((v) => (typeof v === 'number' ? v : chipNumber(String(v)))))].flatMap((n) => all.filter((s) => s.n === n))
+      : all
     if (!chips.length) return next(e)
     const { Box, Text, Button } = $.ui.resolve(e)
+    const L = say((await read($, status)).lang ?? currentLang())
 
-    const locate = async (c: Staged) => {
+    const locate = async (c: Chip) => {
       const r = await locateIn($, { path: c.source ?? '', text: c.text ?? '', lines: c.lines }).catch(() => null)
-      if (!r?.ok) $.ui.toast(r ? `定位失败：${errText(r.text)}` : '定位失败：编辑器服务没连上')
+      if (!r?.ok) $.ui.toast(r ? L.locateFailed(errText(r.text)) : L.locateNoService)
     }
-    const drop = async (c: Staged) => {
-      await unstage($, [c.ref])
+    // the exact span of that chip's token: removing chip 1 leaves `… 2` whole
+    const drop = async (c: Chip) => {
+      await unstage($, [c.n])
       const box = await $.prompt.read()
-      const at = chipSpans(box.text, [c.ref])[0]
+      const at = chipTokens(box.text).find((t) => t.n === c.n)
       if (!at) return see($, box.text)
       const { text, cursor } = dropChip(box.text, at)
-      await $.prompt.fill({ text, mode: 'replace', cursor, decorations: chipRuns(text, chipRefs) })
+      await $.prompt.fill({ text, mode: 'replace', cursor, decorations: chipRuns(text, chipNums) })
       await see($, text)
     }
-    const name = (c: Staged) => (c.source ?? '').split('/').pop() || c.source || ''
-    const excerpt = (c: Staged) => (c.text ?? '').replace(/\s+/g, ' ').trim()
+    const name = (c: Chip) => (c.source ?? '').split('/').pop() || c.source || ''
+    // The band is tight: the mark and the number say which chip, the prompt box spells it out.
+    const pill = (c: Chip) => `Ⓣ ${c.n}`
+    const excerpt = (c: Chip) => (c.text ?? '').replace(/\s+/g, ' ').trim()
 
     if (e.surface !== 'desktop') {
       // no pointer to open a card with: one line a chip, everything on it
@@ -926,12 +1169,12 @@ export const register: Register = (on) => {
         <Box flexDirection="column">
           {chips.map((c) => (
             <Box key={c.ref} flexDirection="row" gap={1}>
-              <Text bold backgroundColor={PILL}>{` ${c.ref} `}</Text>
+              <Text bold backgroundColor={PILL}>{` ${pill(c)} `}</Text>
               <Text dimColor wrap="truncate-end">
                 {name(c)}
                 {c.lines ? `:${c.lines}` : ''} · {excerpt(c).slice(0, room)}
               </Text>
-              <Button key={`locate-${c.ref}`} plain onPress={() => locate(c)}>⌖ 定位</Button>
+              <Button key={`locate-${c.ref}`} plain onPress={() => locate(c)}>{L.locate}</Button>
               <Button key={`drop-${c.ref}`} plain onPress={() => drop(c)}>✕</Button>
             </Box>
           ))}
@@ -942,7 +1185,8 @@ export const register: Register = (on) => {
     // It is drawn as a row of the band that only exists while its chip (or the card
     // itself) is under the pointer: the band grows upward, the chips stay where they are.
     const width = Math.min(56, Math.max(24, e.props.bodyColumns - 2))
-    const group = (c: Staged) => `quote-${c.ref.match(/\d+$/)?.[0] ?? '1'}`
+    // one hover scope a chip, whichever label it carries
+    const group = (c: Chip) => `quote-${chips.indexOf(c)}`
     return (
       <Box flexDirection="column">
         {chips.map((c) => (
@@ -958,19 +1202,19 @@ export const register: Register = (on) => {
           >
             <Box flexDirection="row" gap={1}>
               <Text bold wrap="truncate-end">▤ {name(c)}</Text>
-              {c.lines ? <Text dimColor>{`第 ${c.lines} 行`}</Text> : null}
+              {c.lines ? <Text dimColor>{L.lines(c.lines)}</Text> : null}
             </Box>
             <Text maxLines={2}>{excerpt(c).slice(0, 240)}</Text>
             <Box flexDirection="row" justifyContent="flex-end" gap={2}>
-              <Button key={`drop-${c.ref}`} plain onPress={() => drop(c)}>✕ 移除</Button>
-              <Button key={`locate-${c.ref}`} plain onPress={() => locate(c)}>⌖ 定位</Button>
+              <Button key={`drop-${c.ref}`} plain onPress={() => drop(c)}>{L.remove}</Button>
+              <Button key={`locate-${c.ref}`} plain onPress={() => locate(c)}>{L.locate}</Button>
             </Box>
           </Box>
         ))}
         <Box flexDirection="row" gap={1}>
           {chips.map((c) => (
             <Box key={c.ref} hover={{ scope: group(c), backgroundColor: 'subtle' }}>
-              <Text bold backgroundColor={PILL}>{` ${c.ref} `}</Text>
+              <Text bold backgroundColor={PILL}>{` ${pill(c)} `}</Text>
             </Box>
           ))}
         </Box>
@@ -983,23 +1227,24 @@ export const register: Register = (on) => {
     let arg = e.args.trim()
     const create = /^--new\s+/.test(arg)
     if (create) arg = arg.replace(/^--new\s+/, '')
+    const L = say()
     const openPane = async (text: string) => {
-      await $.ui.open({ id: PANE, title: 'Markdown 编辑器' })
+      await $.ui.open({ id: PANE, title: L.paneTitle })
       return { text }
     }
     if (arg === '--status') {
       await claim($).catch(() => {})
-      return openPane('编辑器状态在侧栏面板里。')
+      return openPane(L.statusInPane)
     }
     const r = await openInEditor($, arg, { create })
-    if (r.ok) return { text: arg ? `已在右侧编辑器打开 ${r.rel}` : '已在右侧打开编辑器' }
+    if (r.ok) return { text: arg ? L.openedFile(r.rel) : L.openedEditor }
     if (r.stage === 'file') {
-      return { text: r.error.startsWith('没找到') ? `${r.error}。要新建就用 /md --new ${arg}` : r.error }
+      return { text: r.missing ? L.createWith(r.error, arg) : r.error }
     }
     // No built-in browser here (the terminal, or browser tools off): the status pane links
     // the editor instead. It also says why when the bridge is down.
     if (r.stage === 'pane' || !arg) {
-      return openPane(arg ? `已选中 ${arg}。点侧栏的「打开编辑器」继续。` : '点侧栏的「打开编辑器」选文件。')
+      return openPane(arg ? L.pickedInPane(arg) : L.pickInPane)
     }
     return { text: r.error }
   })
@@ -1010,14 +1255,14 @@ export const register: Register = (on) => {
   on('command.run', { command: 'md-locate' }, async ($, e) => {
     const s = await read($, status)
     const target = parseLocate(e.args, s.currentAbs)
-    if (!target) return { text: LOCATE_USAGE }
+    if (!target) return { text: say().locateUsage }
     try {
       await claim($)
     } catch (err) {
-      return { text: launchError || `定位失败：${String(err)}` }
+      return { text: launchError || say().locateFailed(String(err)) }
     }
     const r = await locateIn($, target)
-    return { text: r.ok ? `已在 ${target.path === s.currentAbs ? s.current : target.path} 里定位` : `定位失败：${errText(r.text)}` }
+    return { text: r.ok ? say().locatedIn(target.path === s.currentAbs ? s.current : target.path) : say().locateFailed(errText(r.text)) }
   })
 
   on('tool.run', { tool: 'mcp__rightmd__md_locate' }, async ($, e) => {
@@ -1083,7 +1328,7 @@ export const register: Register = (on) => {
         {await next(e)}
         <Box flexDirection="row">
           <Button key="open-in-editor" onPress={() => openFromChat($, file, undefined, true)}>
-            在右侧 Markdown 编辑器打开
+            {say(s.lang ?? currentLang()).openInEditor}
           </Button>
         </Box>
       </Box>
@@ -1095,30 +1340,31 @@ export const register: Register = (on) => {
     const s = await read($, status)
     const list = await read($, delivered)
     const url = editorUrl(s.currentAbs)
+    const L = say(s.lang ?? currentLang())
 
     return (
       <Box flexDirection="column">
         <Text>
-          {s.up ? '● 编辑器服务运行中' : launchError ? `○ ${launchError}` : '○ 编辑器服务未连接，正在重试…'}
+          {s.up ? L.running : launchError ? `○ ${launchError}` : L.reconnecting}
         </Text>
-        {s.up && s.elsewhere && <Text>编辑器现在给 {s.root} 里的会话用，引用不会发到这里。输入 /md 把它切到这个会话</Text>}
-        {s.up && !s.elsewhere && <Text dimColor>根目录 {s.root}</Text>}
-        <Text>{s.current ? `当前文件 ${s.current}` : '还没打开文件：输入 /md <路径>'}</Text>
+        {s.up && s.elsewhere && <Text>{L.elsewhere(s.root)}</Text>}
+        {s.up && !s.elsewhere && <Text dimColor>{L.root(s.root)}</Text>}
+        <Text>{s.current ? L.currentFile(s.current) : L.noFile}</Text>
         <Box flexDirection="row">
-          <Link href={url} label="打开编辑器" />
+          <Link href={url} label={L.openEditor} />
           <Text> </Text>
-          <Button onPress={() => void $.process.run(['open', url])}>在浏览器打开</Button>
+          <Button onPress={() => void $.process.run(['open', url])}>{L.openInBrowser}</Button>
         </Box>
-        {s.pending - (s.parked ?? 0) > 0 && <Text>{s.pending - (s.parked ?? 0)} 条引用等待放进输入框</Text>}
-        {(s.parked ?? 0) > 0 && <Text>{s.parked} 条引用会随你下一条消息一起发给 Claude</Text>}
-        <Text dimColor>最近的引用</Text>
-        {list.length === 0 && <Text dimColor>在编辑器里选中文字，点「AI 编辑」或按 ⌘L</Text>}
+        {s.pending - (s.parked ?? 0) > 0 && <Text>{L.waiting(s.pending - (s.parked ?? 0))}</Text>}
+        {(s.parked ?? 0) > 0 && <Text>{L.parked(s.parked ?? 0)}</Text>}
+        <Text dimColor>{L.recent}</Text>
+        {list.length === 0 && <Text dimColor>{L.hint}</Text>}
         {list
           .slice()
           .reverse()
           .map((d) => (
             <Text key={String(d.id)} dimColor>
-              {d.mode === 'send' ? '已发送' : d.mode === 'attach' ? '已随消息附上' : '已放入'} {d.source}
+              {d.mode === 'send' ? L.sent : d.mode === 'attach' ? L.attached : L.inserted} {d.source}
               {d.lines ? `:${d.lines}` : ''} {d.prompt ? `· ${d.prompt.slice(0, 40)}` : ''}
             </Text>
           ))}

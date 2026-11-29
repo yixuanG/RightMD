@@ -14,6 +14,7 @@ export const state = {
   selfWrites: new Map(), // absPath -> {hash, at}: the bridge's latest write
   lastHash: new Map(), // absPath -> hash last seen by any client
   previewArmUntil: 0, // one-time window for the Desktop Preview pane to receive the cookie
+  lang: null, // 'en' | 'zh' when the person picked the editor's language; the mod follows it
   modReports: [],
   lastPollAt: null,
   lastComposerPollAt: null,
