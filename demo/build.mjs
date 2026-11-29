@@ -6,10 +6,12 @@
 //   1. builds the web UI (web/dist) the footage is recorded from;
 //   2. records the footage for each language (demo/record/footage.mjs);
 //   3. renders the Remotion composition (demo/src) to a 1920x1200 60 fps master;
-//   4. encodes site-assets/demo.<lang>.mp4 (H.264, yuv420p, faststart, <= 5 MB) and
-//      site-assets/demo.<lang>.jpg (a frame of the Beat 3 hold), and docs/demo.gif
-//      from the English cut (960 px wide, <= 6 MB);
-//   5. with --review, writes stills, frame strips and a 480p preview there.
+//   4. encodes site/assets/demo.<lang>.mp4 (H.264, yuv420p, faststart, <= 5 MB), where
+//      the landing page plays it, and site/assets/demo.<lang>.jpg, its poster (a frame
+//      of the Beat 3 hold), and docs/demo.gif from the English cut (860 px wide,
+//      <= 6 MB) for the README;
+//   5. with --review, writes stills at each hold, a contact sheet, frame strips of the
+//      pan and the locate, and a 480p preview there.
 //
 // Intermediate files (frames, masters) stay in demo/public and demo/out, both ignored.
 import { execFileSync } from 'node:child_process'
@@ -23,7 +25,7 @@ import story from './story.json' with { type: 'json' }
 const DEMO = path.dirname(fileURLToPath(import.meta.url))
 const REPO = path.resolve(DEMO, '..')
 const OUT = path.join(DEMO, 'out')
-const SITE = path.join(REPO, 'site-assets')
+const SITE = path.join(REPO, 'site/assets')
 const GIF = path.join(REPO, 'docs/demo.gif')
 // decimal megabytes, the stricter reading of the limits
 const MP4_LIMIT = 5_000_000
@@ -42,6 +44,9 @@ const FFMPEG =
   process.env.FFMPEG_PATH ||
   ['/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg', '/usr/bin/ffmpeg'].find((p) => existsSync(p)) ||
   'ffmpeg'
+// Optional: shrinks the GIF further (lossy LZW) when installed, or GIFSICLE_PATH.
+const GIFSICLE =
+  process.env.GIFSICLE_PATH || ['/opt/homebrew/bin/gifsicle', '/usr/local/bin/gifsicle', '/usr/bin/gifsicle'].find((p) => existsSync(p))
 const ffmpeg = (args) => execFileSync(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-y', ...args], { stdio: ['ignore', 'inherit', 'inherit'] })
 const node = (args, cwd = REPO) => execFileSync(process.execPath, args, { cwd, stdio: 'inherit' })
 const size = async (file) => (await fs.stat(file)).size
@@ -110,15 +115,17 @@ async function main() {
     results.push({ lang, mp4, crf, frames: composition.durationInFrames, size: await size(mp4), poster: await size(poster) })
 
     if (lang === 'en') {
-      // README GIF: same cut, 960 px wide. Flat UI colours need no dithering; fewer
-      // colours before fewer frames, and never under 15 fps.
+      // README GIF: same cut, 860 px wide (GitHub's README column is about 900).
+      // 128 colours keep the green status dots and the soft shadows; a light ordered
+      // dither keeps the shadows from banding. Fewer frames before fewer colours.
       let gif
-      for (const [fps, colors] of [[18, 128], [15, 128], [15, 96], [15, 64]]) {
+      for (const [fps, colors] of [[12, 128], [10, 128], [10, 96]]) {
         ffmpeg([
           '-i', master,
-          '-vf', `fps=${fps},scale=960:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=${colors}:stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle`,
+          '-vf', `fps=${fps},scale=860:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=${colors}:stats_mode=full[p];[b][p]paletteuse=dither=bayer:bayer_scale=3:diff_mode=rectangle`,
           '-loop', '0', GIF,
         ])
+        if (GIFSICLE) execFileSync(GIFSICLE, ['-O3', '--lossy=30', '-b', GIF])
         gif = { gif: GIF, fps, colors, size: await size(GIF) }
         if (gif.size <= GIF_LIMIT) break
       }
@@ -134,40 +141,40 @@ async function main() {
   if (results.some((r) => r.size > (r.gif ? GIF_LIMIT : MP4_LIMIT))) throw new Error('an output is over its size limit')
 }
 
-// Stills at each beat's hold, frame strips of the fastest moves, a 480p preview.
+// Stills at each hold, a contact sheet (one frame per 0.5 s), 60 fps strips of the
+// pan and of the locate (scroll, then the push), a 480p preview.
 async function review(lang, master, t) {
   await fs.mkdir(REVIEW, { recursive: true })
   const m = t.markers
+  const c = story.camera
   const end = t.frames.length
   const stills = {
-    '1-whole-frame': m.beat2 - 6,
-    '2-typing-saved': m.saved + 30,
-    '3a-selected': m.selected + 20,
+    '1-whole-frame': m.enter - 6,
+    '2-typing-saved': m.saved + 24,
+    '3a-selected': m.selected + 14,
     '3b-instruction': posterFrame(t),
-    '3c-chip-hover': m.hover + 50,
-    '4a-live-update': m.updated + 40,
-    '4b-locate': end - 24,
+    '3c-chip-hover': m.hover + 60,
+    '4a-reply': m.updated + 30,
+    '4b-locate-flash': m.locatePush + c.pushFrames + 4,
+    '4c-locate-late': end - 24,
     '5-end-card': end + story.endCardFrames - 20,
   }
   for (const [name, n] of Object.entries(stills)) {
     ffmpeg(['-i', master, '-vf', `select=eq(n\\,${n})`, '-frames:v', '1', path.join(REVIEW, `${lang}-${name}.png`)])
   }
   if (lang !== 'en') return
-  // six consecutive frames from the middle of each move, 3 x 2, each 640 x 400
-  const strips = {
-    // the pan to the chat is the longest, fastest camera move; the entrance is the
-    // longest pointer glide with the camera still
-    'strip-camera-pan': m.pan + Math.round(story.camera.panFrames / 2) - 3,
-    'strip-cursor-glide': m.enter + 36,
-    'strip-drag-select': m.climaxPush + story.camera.pushFrames + 4 + 3 + 20,
-  }
-  for (const [name, from] of Object.entries(strips)) {
+  const total = end + story.endCardFrames
+  const shots = Math.ceil(total / 30)
+  ffmpeg(['-i', master, '-vf', `select=not(mod(n\\,30)),scale=384:240,tile=6x${Math.ceil(shots / 6)}:padding=4:color=white`, '-frames:v', '1', path.join(REVIEW, 'contact-0.5s.png')])
+  // every frame of a move, 8 across, 240 px wide
+  const strip = (name, from, to) =>
     ffmpeg([
       '-i', master,
-      '-vf', `select=between(n\\,${from}\\,${from + 5}),scale=640:400,tile=3x2:padding=6:color=white`,
-      '-frames:v', '1', path.join(REVIEW, `${name}.png`),
+      '-vf', `select=between(n\\,${from}\\,${to}),scale=240:150,tile=8x${Math.ceil((to - from + 1) / 8)}:padding=3:color=white`,
+      '-frames:v', '1', path.join(REVIEW, name),
     ])
-  }
+  strip('strip-pan-60fps.png', m.pan - 2, m.pan + c.panFrames + 2)
+  strip('strip-locate-60fps.png', m.locate - 2, m.locatePush + c.pushFrames + 6)
   ffmpeg(['-i', master, '-an', '-vf', 'scale=-2:480', '-c:v', 'libx264', '-preset', 'slow', '-crf', '24', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', path.join(REVIEW, 'preview-480p.mp4')])
 }
 

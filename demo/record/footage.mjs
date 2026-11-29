@@ -70,7 +70,11 @@ if (!CHROME) die('Chrome not found. Set CHROME_PATH to the executable.')
 // The story's content: the document, what is typed, what the agent writes.
 // ---------------------------------------------------------------------------
 
-const INITIAL_DOC = `# Webhook Delivery Rollout Plan
+// Each cut has its own document, so the Chinese cut is Chinese throughout. `find` holds
+// the passages the recorder looks for in the page, in the cut's language.
+const CONTENT = {
+  en: {
+    doc: `# Webhook Delivery Rollout Plan
 
 ## Overview
 
@@ -107,20 +111,95 @@ Rotate signing secrets with a 24-hour dual-key overlap window before revoking th
 Review delivery success rates, signature mismatch counts, and retry queue drain times across all regions for seven days after general availability.
 
 Confirm alert routing triggers within two minutes of any threshold breach before retiring the legacy worker pool.
-`
+`,
+    typed: ' Failed events go to a DLQ.',
+    instruction: 'Tighten this and add a rollback step',
+    before: [
+      '- Enable circuit breakers for endpoints exceeding five consecutive delivery timeouts.',
+      '- Publish queue depth and p95 latency dashboards before expanding past the canary tier.',
+      '- Keep legacy synchronous retries enabled until staged traffic stabilizes across regions.',
+    ],
+    after: [
+      '- Trip circuit breakers after 5 consecutive timeouts and alert on-call.',
+      '- Gate each tier on p95 latency and error-rate budgets from canary metrics.',
+      '- **Rollback:** set `webhook.async_delivery=false` to drain back to synchronous retries within 60s.',
+    ],
+    find: {
+      title: 'Webhook Delivery Rollout Plan',
+      overview: 'per-endpoint concurrency limits.',
+      checklist: 'Rollout Checklist',
+      first: 'Enable circuit breakers',
+      last: 'Keep legacy synchronous retries',
+      changed: ['Trip circuit breakers', 'Gate each tier', 'Rollback:'],
+    },
+  },
+  zh: {
+    doc: `# Webhook 投递上线计划
 
-const TYPED_SENTENCE = ' Failed events route to a dead-letter queue.'
-const INSTRUCTION = { en: 'Tighten this and add a rollback step', zh: '精简一下，再加一条回滚步骤' }[LANG]
-const CHECKLIST_BEFORE = [
-  '- Enable circuit breakers for endpoints exceeding five consecutive delivery timeouts.',
-  '- Publish queue depth and p95 latency dashboards before expanding past the canary tier.',
-  '- Keep legacy synchronous retries enabled until staged traffic stabilizes across regions.',
-]
-const CHECKLIST_AFTER = [
-  '- Trip circuit breakers after 5 consecutive timeouts and alert on-call.',
-  '- Gate each tier on p95 latency and error-rate budgets from canary metrics.',
-  '- **Rollback:** set `webhook.async_delivery=false` to drain back to synchronous retries within 60s.',
-]
+## 概述
+
+后台 worker 以指数退避投递签名的 webhook 负载，每次投递的结果都写入审计日志，并按端点限制并发。
+
+## 发布阶段
+
+| 阶段 | 流量 | 错误预算 | 观察期 |
+| --- | --- | --- | --- |
+| 金丝雀 | 5% 租户 | < 0.2% | 24 小时 |
+| 分批 | 25% 租户 | < 0.1% | 48 小时 |
+| 全量 | 100% 租户 | < 0.05% | 持续 |
+
+## 重试策略
+
+投递失败按带抖动的指数退避重试（\`5s -> 30s -> 2m -> 10m\`），最多五次。
+
+返回 \`4xx\`（\`429\` 除外）的请求记为永久失败，归档待重放，不再重试。
+
+## 签名与安全
+
+每个请求带 \`X-Webhook-Signature\` 头，用 HMAC-SHA256 对时间戳和原始请求体签名，接收方据此拒绝超过五分钟的重放请求。
+
+轮换签名密钥时，新旧密钥并行 24 小时，再吊销旧密钥。
+
+## 上线检查清单
+
+- 端点连续五次投递超时，即对该端点启用熔断。
+- 扩大到金丝雀以外之前，先上线队列深度和 p95 延迟看板。
+- 各区域分批流量稳定之前，保留旧的同步重试。
+
+## 上线后验证
+
+全量上线后连续七天，检查各区域的投递成功率、签名不匹配次数和重试队列排空时间。
+
+确认任一阈值被突破后两分钟内告警能送达，再下线旧的 worker 池。
+`,
+    typed: '失败事件转入死信队列。',
+    instruction: '精简一下，再加一条回滚步骤',
+    before: [
+      '- 端点连续五次投递超时，即对该端点启用熔断。',
+      '- 扩大到金丝雀以外之前，先上线队列深度和 p95 延迟看板。',
+      '- 各区域分批流量稳定之前，保留旧的同步重试。',
+    ],
+    after: [
+      '- 连续 5 次超时即熔断，并通知值班。',
+      '- 每一档都以金丝雀的 p95 延迟和错误率预算为准入门槛。',
+      '- **回滚：** 设置 `webhook.async_delivery=false`，60 秒内切回同步重试。',
+    ],
+    find: {
+      title: 'Webhook 投递上线计划',
+      overview: '并按端点限制并发。',
+      checklist: '上线检查清单',
+      first: '端点连续五次投递超时',
+      last: '保留旧的同步重试',
+      changed: ['连续 5 次超时', '每一档都以', '回滚：'],
+    },
+  },
+}[LANG]
+const INITIAL_DOC = CONTENT.doc
+const TYPED_SENTENCE = CONTENT.typed
+const INSTRUCTION = CONTENT.instruction
+const CHECKLIST_BEFORE = CONTENT.before
+const CHECKLIST_AFTER = CONTENT.after
+const FIND = CONTENT.find
 
 // ---------------------------------------------------------------------------
 // Small helpers
@@ -238,6 +317,69 @@ const PAGE_HELPERS = String.raw`(() => {
           else a.currentTime = local
         }
       }
+      // the editor's toasts on this frame, so the step caption can make room for them
+      const o = frame().getBoundingClientRect()
+      return [...ed().document.querySelectorAll('#toasts .toast:not(.out)')].map((el) => {
+        const r = el.getBoundingClientRect()
+        return [+(r.left + o.left).toFixed(1), +(r.top + o.top).toFixed(1), +r.width.toFixed(1), +r.height.toFixed(1)]
+      })
+    },
+    busy: () => tweens.length > 0,
+    // Everything on screen an edge of the picture must not cut: each line of text,
+    // clipped to what its scroll containers show, and each boxed element (bubbles,
+    // chips, cards, the popover, toasts, block handles, table rows, the toolbars).
+    ink() {
+      const out = []
+      const fr = frame().getBoundingClientRect()
+      const BOXES = '.me, .tool, .card, .pill, #box, .chip, #send, header, .milkdown-block-handle, .milkdown-toolbar, .qp, .toast, tr, hr, img, pre, #status, .mir-flash-block'
+      for (const [d, o] of [[document, { left: 0, top: 0 }], [ed().document, fr]]) {
+        const win = d.defaultView
+        const clipOf = (node) => {
+          let c = { l: -1e9, t: -1e9, r: 1e9, b: 1e9 }
+          for (let el = node.nodeType === 1 ? node.parentElement : node.parentElement; el && el !== d.documentElement; el = el.parentElement) {
+            const cs = win.getComputedStyle(el)
+            if (cs.overflow !== 'visible' || cs.overflowY !== 'visible') {
+              const r = el.getBoundingClientRect()
+              c = { l: Math.max(c.l, r.left), t: Math.max(c.t, r.top), r: Math.min(c.r, r.right), b: Math.min(c.b, r.bottom) }
+            }
+          }
+          return c
+        }
+        const visible = (el) => {
+          for (let e = el; e && e !== d.documentElement; e = e.parentElement) {
+            const cs = win.getComputedStyle(e)
+            if (cs.display === 'none' || cs.visibility === 'hidden' || +cs.opacity === 0) return false
+          }
+          return true
+        }
+        const add = (r, c) => {
+          const l = Math.max(r.left, c.l), t = Math.max(r.top, c.t), rr = Math.min(r.right, c.r), b = Math.min(r.bottom, c.b)
+          if (rr - l > 0.5 && b - t > 0.5) out.push({ x: l + o.left, y: t + o.top, w: rr - l, h: b - t })
+        }
+        const walker = d.createTreeWalker(d.body, NodeFilter.SHOW_TEXT)
+        const range = d.createRange()
+        while (walker.nextNode()) {
+          const n = walker.currentNode
+          if (!n.textContent.trim() || !visible(n.parentElement)) continue
+          const c = clipOf(n)
+          range.selectNodeContents(n)
+          for (const r of range.getClientRects()) add(r, c)
+        }
+        for (const el of d.querySelectorAll(BOXES)) {
+          if (!visible(el)) continue
+          add(el.getBoundingClientRect(), clipOf(el))
+        }
+      }
+      // whole blocks of the document: better in or out, though a cut between lines is
+      // allowed when nothing else fits
+      const ed2 = ed().document
+      const sc = ed2.querySelector('#scroller').getBoundingClientRect()
+      for (const el of ed2.querySelectorAll('.ProseMirror > *')) {
+        const r = el.getBoundingClientRect()
+        const t = Math.max(r.top, sc.top), b = Math.min(r.bottom, sc.bottom)
+        if (b - t > 0.5) out.push({ x: r.left + fr.left, y: t + fr.top, w: r.width, h: b - t, soft: true })
+      }
+      return out
     },
     scroll(el, to, dur) {
       const from = el.scrollTop
@@ -289,6 +431,76 @@ const PAGE_HELPERS = String.raw`(() => {
 })()`
 
 // ---------------------------------------------------------------------------
+// Framing a hold. The camera may only rest where no edge of the picture cuts
+// anything: each edge falls in a gap between lines and boxes, on the line between
+// the two panels, or on the stage's own edge. The recorder knows the layout, so it
+// picks each hold's pose here and writes it to timeline.json.
+// ---------------------------------------------------------------------------
+
+// Ink that is partly in view, partly out: what an edge would cut.
+function cutsAt(l, t, W, H, ink) {
+  const cut = []
+  for (const r of ink) {
+    if (r.x >= l + W || r.x + r.w <= l || r.y >= t + H || r.y + r.h <= t) continue
+    if (r.x >= l - 0.75 && r.x + r.w <= l + W + 0.75 && r.y >= t - 0.75 && r.y + r.h <= t + H + 0.75) continue
+    cut.push(r)
+  }
+  return cut
+}
+
+// The smallest zoom in [zMin, zMax] whose view stays inside `region` (x0..x1), holds
+// `target`, and cuts nothing; among those, the one that centres the target best.
+function frameHold(name, target, ink, { region, zMin, zMax }) {
+  let best = null
+  const steps = (lo, hi, step) => {
+    const out = []
+    for (let v = lo; v < hi; v += step) out.push(v)
+    out.push(hi)
+    return out
+  }
+  for (let z = zMin; z <= zMax + 1e-9; z += 0.004) {
+    const W = STAGE.width / z
+    const H = STAGE.height / z
+    const lLo = Math.max(region[0], target.x + target.w - W)
+    const lHi = Math.min(region[1] - W, target.x)
+    const tLo = Math.max(0, target.y + target.h - H)
+    const tHi = Math.min(STAGE.height - H, target.y)
+    if (lLo > lHi + 0.01 || tLo > tHi + 0.01) continue
+    // keep a little air above and below what an edge frames (not past the stage; the
+    // panels' sides are edges of their own)
+    const pad = (r, m) => {
+      const y = Math.max(0, r.y - m)
+      return { ...r, y, h: Math.min(STAGE.height, r.y + r.h + m) - y }
+    }
+    const near = ink.map((r) => (r.soft ? r : pad(r, 6))).filter((r) => r.x < lHi + W && r.x + r.w > lLo && r.y < tHi + H && r.y + r.h > tLo)
+    for (const l of steps(lLo, Math.max(lLo, lHi), 2)) {
+      for (const t of steps(tLo, Math.max(tLo, tHi), 1)) {
+        const cuts = cutsAt(l, t, W, H, near)
+        const hard = cuts.filter((r) => !r.soft)
+        const cost =
+          hard.length * 1e4 +
+          (cuts.length - hard.length) * 2000 +
+          (z - zMin) * 300 +
+          Math.abs(t + H / 2 - (target.y + target.h / 2)) * 0.4 +
+          Math.abs(l + W / 2 - (target.x + target.w / 2)) * 0.1
+        if (!best || cost < best.cost) best = { cost, z, l, t, W, H, cuts: hard, soft: cuts.length - hard.length }
+      }
+    }
+  }
+  if (!best) throw new Error(`no framing for ${name}`)
+  const pose = {
+    zoom: +best.z.toFixed(4),
+    x: +((best.l + best.W / 2) / STAGE.width).toFixed(5),
+    y: +((best.t + best.H / 2) / STAGE.height).toFixed(5),
+    view: { x: +best.l.toFixed(1), y: +best.t.toFixed(1), w: +best.W.toFixed(1), h: +best.H.toFixed(1) },
+  }
+  if (best.soft) pose.softCuts = best.soft
+  if (best.cuts.length) {
+    console.warn(`\nfootage: ${name}: every framing cuts something; least: ${best.cuts.length} at`, best.cuts.map((r) => `${r.x.toFixed(0)},${r.y.toFixed(0)} ${r.w.toFixed(0)}x${r.h.toFixed(0)}`).join('; '))
+    pose.cuts = best.cuts.length
+  }
+  return pose
+}
 
 async function main() {
   const port = 4530 + Math.floor(Math.random() * 29) * 2
@@ -325,6 +537,8 @@ async function main() {
       '--no-default-browser-check',
       '--use-mock-keychain',
       '--hide-scrollbars',
+      // a wheel event scrolls at once, so the recorder's per-frame wheel steps are the motion
+      '--disable-smooth-scrolling',
       '--force-color-profile=srgb',
       '--font-render-hinting=none',
       'about:blank',
@@ -465,7 +679,7 @@ async function main() {
     for (;;) {
       const ready = await evaluate(`(() => {
         const f = document.querySelector('#editor'); const d = f && f.contentDocument
-        return !!(d && d.querySelector('.milkdown .ProseMirror') && d.querySelector('.milkdown').innerText.includes('Webhook Delivery Rollout Plan'))
+        return !!(d && d.querySelector('.milkdown .ProseMirror') && d.querySelector('.milkdown').innerText.includes(${JSON.stringify(FIND.title)}))
       })()`).catch(() => false)
       if (ready) break
       if (Date.now() > deadline) throw new Error('editor did not load' + (consoleErrors.length ? ':\n' + consoleErrors.join('\n') : ''))
@@ -503,6 +717,8 @@ async function main() {
       keys: [],
       captions: [],
       markers: {},
+      poses: {}, // per hold: the camera pose picked by frameHold()
+      toasts: [], // [frame, x, y, w, h] for each editor toast on screen
       rects: {},
     }
     const cursor = { x: STAGE.width * 0.9, y: STAGE.height + 40, down: false, shown: true }
@@ -531,7 +747,8 @@ async function main() {
       dbg("clock")
       await evaluate(`__clock.advance(${FRAME_MS}); __demo.ed().__clock.advance(${FRAME_MS})`)
       dbg("tick")
-      await evaluate(`__demo.tick(${(f * FRAME_MS).toFixed(3)})`)
+      const toasts = await evaluate(`__demo.tick(${(f * FRAME_MS).toFixed(3)})`)
+      for (const r of toasts) timeline.toasts.push([f, ...r])
       dbg("shot")
       const { data } = await send('Page.captureScreenshot', { format: 'jpeg', quality: 93, optimizeForSpeed: true })
       const hash = createHash('sha1').update(data).digest('hex')
@@ -627,17 +844,45 @@ async function main() {
       inEditor(`(() => { const el = ${pick || `d.querySelector(${JSON.stringify(sel)})`}; return el ? __demo.rect(el.getBoundingClientRect()) : null })()`)
     const hostRect = (sel) => evaluate(`__demo.rect(document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(), false)`)
 
+    // A hold's pose: what the camera must hold, inside one panel, nothing cut.
+    const EDITOR = [STAGE.chatWidth, STAGE.width]
+    const CHAT = [0, STAGE.chatWidth]
+    const pointerInk = () => ({ x: cursor.x - 2, y: cursor.y - 2, w: 21, h: 30 })
+    // where the editor's toasts appear (bottom centre of the editor), kept clear of edges
+    const toastZone = async () => {
+      const o = await evaluate(`__demo.rect(document.querySelector('#editor').getBoundingClientRect(), false)`)
+      return { x: o.x + o.w / 2 - 170, y: STAGE.height - 58, w: 340, h: 46 }
+    }
+    const poseFor = async (name, target, region, zoom, more = []) => {
+      const ink = [...(await evaluate('__demo.ink()')), pointerInk(), ...more]
+      const zMin = Math.max(zoom, STAGE.width / (region[1] - region[0]))
+      // a panel-wide bar counts from the panel's edge
+      const x0 = Math.max(target.x, region[0])
+      const x1 = Math.min(target.x + target.w, region[1])
+      timeline.poses[name] = frameHold(name, { ...target, x: x0, w: x1 - x0 }, ink, { region, zMin, zMax: zMin + 0.4 })
+      return ink
+    }
+    const wheel = async (dy, n) => {
+      let sent = 0
+      for (let i = 1; i <= n; i++) {
+        const to = Math.round(dy * easeInOut(i / n))
+        if (to !== sent) input('Input.dispatchMouseEvent', { type: 'mouseWheel', x: cursor.x, y: cursor.y, deltaX: 0, deltaY: to - sent })
+        sent = to
+        await frame()
+      }
+    }
+
     // ======================================================================
-    // Beat 1: the whole frame, the cursor comes in.
+    // Beat 1: the whole frame, still; then the pointer comes in.
     // ======================================================================
     caption(1)
     mark('beat1')
-    await hold(14)
-    const overviewP = `[...d.querySelectorAll('.milkdown .ProseMirror p')].find((el) => el.textContent.includes('per-endpoint concurrency limits.'))`
+    await hold(40)
+    const overviewP = `[...d.querySelectorAll('.milkdown .ProseMirror p')].find((el) => el.textContent.includes(${JSON.stringify(FIND.overview)}))`
     const pEnd = await inEditor(`__demo.textEdge(${overviewP}, true)`)
     mark('enter')
-    await moveTo(pEnd.x, pEnd.y, 78)
-    await hold(18)
+    await moveTo(pEnd.x, pEnd.y, 46)
+    await hold(12)
 
     // ======================================================================
     // Beat 2: click into the paragraph, push in, type, autosave, pull back.
@@ -647,19 +892,21 @@ async function main() {
     await click()
     // the pointer steps off the line so the words it types stay in view
     await moveTo(pEnd.x + 30, pEnd.y + 46, 26)
-    await hold(Math.max(0, CAM.pushFrames + 6 - 27 - 5))
-    await type(TYPED_SENTENCE)
+    // typing starts as the push lands
+    await hold(Math.max(0, CAM.pushFrames - 5 - 26))
+    await type(TYPED_SENTENCE, LANG === 'zh' ? 4.2 : 2.2)
     mark('typed')
-    timeline.rects.typing = await inEditor(`__demo.union([__demo.rect(${overviewP}.getBoundingClientRect()), __demo.rect(d.querySelector('#status').parentElement.getBoundingClientRect())])`)
     // the real autosave: on disk, nothing left unsaved, the status says so
     await until('autosave', async () =>
       (await fs.readFile(docPath, 'utf8')).includes(TYPED_SENTENCE.trim()) &&
       (await inEditor(`!w.__mir.hasLocalEdits() && d.querySelector('#dirty').hidden && d.querySelector('#status').classList.contains('ok')`)),
     )
     mark('saved')
-    await hold(48)
+    timeline.rects.typing = await inEditor(`__demo.union([__demo.rect(${overviewP}.getBoundingClientRect()), __demo.rect(d.querySelector('#status').parentElement.getBoundingClientRect())])`)
+    await poseFor('typing', timeline.rects.typing, EDITOR, CAM.editorZoom)
+    await hold(26)
     mark('typingPull')
-    await hold(CAM.pullFrames + 4)
+    await hold(6)
 
     // ======================================================================
     // Beat 3: select the checklist, ⌘L, one instruction, then to the chat.
@@ -667,22 +914,23 @@ async function main() {
     mark('beat3')
     caption(2)
     const items = `[...d.querySelectorAll('.milkdown .ProseMirror li p')]`
-    const firstItem = `${items}.find((el) => el.textContent.includes('Enable circuit breakers'))`
-    const lastItem = `${items}.find((el) => el.textContent.includes('Keep legacy synchronous retries'))`
-    // scroll so the checklist sits in the upper part, with room for the popover under it
+    const firstItem = `${items}.find((el) => el.textContent.includes(${JSON.stringify(FIND.first)}))`
+    const lastItem = `${items}.find((el) => el.textContent.includes(${JSON.stringify(FIND.last)}))`
+    // scroll so the checklist sits in the upper part, with room for the popover under
+    // it; the page scrolls while the camera pulls back
     await inEditor(`(() => {
-      const h = [...d.querySelectorAll('.milkdown .ProseMirror h2')].find((el) => el.textContent.includes('Rollout Checklist'))
+      const h = [...d.querySelectorAll('.milkdown .ProseMirror h2')].find((el) => el.textContent.includes(${JSON.stringify(FIND.checklist)}))
       const sc = d.querySelector('#scroller')
-      __demo.scroll(sc, h.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop - 150, 700)
+      __demo.scroll(sc, h.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop - 150, 760)
     })()`)
-    await hold(44)
+    await hold(40)
     const dragFrom = await inEditor(`__demo.textEdge(${firstItem}, false)`)
     const dragTo = await inEditor(`__demo.textEdge(${lastItem}, true)`)
     dragFrom.x -= 1
-    await moveTo(dragFrom.x, dragFrom.y, 40)
-    await hold(4)
+    // the camera pushes in while the pointer travels to the first item
     mark('climaxPush')
-    await hold(CAM.pushFrames + 4)
+    await moveTo(dragFrom.x, dragFrom.y, CAM.pushFrames)
+    await hold(6)
 
     // a real drag: press, travel, release
     timeline.clicks.push({ f, x: cursor.x, y: cursor.y, drag: true })
@@ -705,15 +953,18 @@ async function main() {
     cursor.down = false
     mouse('mouseReleased', { clickCount: 1 })
     mark('selected')
-    await hold(26)
+    await hold(16)
+    // the selection toolbar is up now; the climax framing must hold it too
+    const toolbarInk = (await evaluate('__demo.ink()')).filter((r) => r.y < dragFrom.y)
 
     await press({ key: 'l', code: 'KeyL', vk: 76, modifiers: 4 }, ['⌘', 'L'])
     await until('quote popover', () => inEditor(`!!d.querySelector('.qp textarea')`))
     mark('popover')
-    await hold(20)
-    await type(INSTRUCTION, LANG === 'zh' ? 5 : 3.2)
+    await hold(16)
+    await type(INSTRUCTION, LANG === 'zh' ? 4 : 2.3)
     timeline.rects.climax = await inEditor(`__demo.union([__demo.rect(${firstItem}.getBoundingClientRect()), __demo.rect(${lastItem}.getBoundingClientRect()), __demo.rect(d.querySelector('.qp').getBoundingClientRect())])`)
-    await hold(30)
+    await poseFor('climax', timeline.rects.climax, EDITOR, CAM.editorZoom, [...toolbarInk, await toastZone()])
+    await hold(42)
     await press({ key: 'Enter', code: 'Enter', vk: 13 }, ['↵'])
     await until('quote sent', () => inEditor(`!d.querySelector('.qp') && !!d.querySelector('#toasts .toast')`))
     const queued = await (async () => {
@@ -732,7 +983,7 @@ async function main() {
     mark('chip')
     await apiFetch('/api/quotes/ack', 'POST', { ids: queued.all.map((x) => x.id) })
     timeline.quote = { lines: q.lines, source: path.basename(q.source || docPath) }
-    await hold(24)
+    await hold(20)
 
     // pan to the chat, the pointer goes with it to the chip on the band
     mark('pan')
@@ -743,7 +994,8 @@ async function main() {
     mark('hover')
     await hold(6)
     timeline.rects.chat = await evaluate(`__demo.union([__demo.rect(document.querySelector('#band').getBoundingClientRect(), false), __demo.rect(document.querySelector('#box').getBoundingClientRect(), false)])`)
-    await hold(84)
+    await poseFor('chat', timeline.rects.chat, CHAT, 1)
+    await hold(76)
     const sendBtn = await hostRect('#send')
     await evaluate(`chat.hover(false)`)
     await moveTo(sendBtn.x + sendBtn.w / 2, sendBtn.y + sendBtn.h / 2, 30)
@@ -751,16 +1003,25 @@ async function main() {
     await click()
     await until('sent', () => evaluate(`chat.sent`), 5)
     mark('sent')
+    // The quote has left the editor; its selection would otherwise sit over whatever
+    // text the agent's edit puts there.
+    await inEditor(`(w.getSelection()?.removeAllRanges(), true)`)
 
     // ======================================================================
-    // Beat 4: the agent's edit lands live, then md_locate's flash.
+    // Beat 4: while the agent works, the person scrolls back to the top; the edit
+    // lands live, and md_locate brings them back to it.
     // ======================================================================
-    await hold(10)
+    await hold(4)
     mark('beat4')
     caption(3)
-    await hold(8)
     await evaluate(`chat.typing()`)
-    await hold(40)
+    // over the editor, low and to the right: clear of the passage the locate will show
+    await moveTo(1150, 740, 36)
+    await hold(4)
+    const top = await inEditor(`d.querySelector('#scroller').scrollTop`)
+    await wheel(-Math.ceil(top), 40)
+    await until('scrolled to the top', () => inEditor(`d.querySelector('#scroller').scrollTop < 1`), 20)
+    await hold(6)
     // the agent's edit: the file on disk changes, the editor follows
     const before = await fs.readFile(docPath, 'utf8')
     if (!before.includes(CHECKLIST_BEFORE.join('\n'))) throw new Error('expected checklist block not found in saved file')
@@ -772,18 +1033,24 @@ async function main() {
     await until('live update', () => inEditor(`d.querySelector('.milkdown').innerText.includes('webhook.async_delivery=false')`), 300)
     mark('updated')
     await evaluate(`chat.reply(${JSON.stringify(range)})`)
-    await hold(54)
+    await hold(50)
     caption(4)
-    // the camera starts in a beat before the flash, so the flash plays on the hold
-    mark('locatePush')
-    await hold(20)
     await apiFetch('/api/locate', 'POST', { path: docPath, lines: range })
     await until('locate flash', () => inEditor(`!!d.querySelector('.mir-flash-block')`), 120)
     mark('locate')
-    await hold(CAM.pushFrames - 20 + 96)
-    // measured once the locate scroll has settled: where the camera lands
-    const rollback = `[...d.querySelectorAll('.milkdown .ProseMirror li p')].find((el) => el.textContent.includes('Rollback:'))`
-    timeline.rects.rollback = await inEditor(`__demo.rect(${rollback}.getBoundingClientRect())`)
+    await until('locate scroll', async () => !(await evaluate('__demo.busy()')), 120)
+    // the camera starts in as the scroll eases out, so the flash plays on the hold
+    timeline.markers.locatePush = Math.max(timeline.markers.locate, f - 8)
+    mark('settled')
+    // a hand at rest still moves a pixel or two; the editor re-reads what is under it
+    cursor.x += 2
+    cursor.y += 1
+    mouse('mouseMoved')
+    const changed = `[...d.querySelectorAll('.milkdown .ProseMirror li')].filter((el) => ${JSON.stringify(FIND.changed)}.some((s) => el.textContent.includes(s)))`
+    timeline.rects.rollback = await inEditor(`__demo.union(${changed}.map((el) => __demo.rect(el.getBoundingClientRect())))`)
+    if (timeline.rects.rollback.x == null) throw new Error('changed items not found after the edit')
+    await poseFor('locate', timeline.rects.rollback, EDITOR, CAM.editorZoom, [await toastZone()])
+    await hold(CAM.pushFrames - 8 + 56)
     mark('end')
 
     process.stdout.write('\n')

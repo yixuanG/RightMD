@@ -5,12 +5,11 @@
   "output": { "width": 1920, "height": 1200 },
   "camera": {
     "pushFrames": 42,
-    "pullFrames": 36,
-    "panFrames": 66,
-    "typingZoom": 1.5,
-    "climaxZoom": 1.75,
-    "replyZoom": 1.05,
-    "locateZoom": 1.45
+    "pullFrames": 38,
+    "panFrames": 86,
+    "replyPullFrames": 54,
+    "editorZoom": 1.612
   },
-  "endCardFrames": 120
+  "endCardFrames": 150,
+  "crossfadeFrames": 18
 }

@@ -70,52 +70,13 @@
     Array.prototype.forEach.call(groups, function (g) { g.classList.add('in'); });
   });
 
-  /* ---- demo: video, falling back to the GIF while the mp4 does not exist yet ---- */
-  var media = doc.querySelector('.demo-media');
-  if (media) {
-    var video = media.querySelector('video');
-    var gif = media.getAttribute('data-fallback');
-    var swapped = false;
-    var showGif = function () {
-      if (swapped || !gif) return;
-      swapped = true;
-      var alt = video ? video.getAttribute('aria-label') : '';
-      if (video) video.remove();
-      if (reduce) {
-        // a GIF cannot be paused: show the still and let the visitor start it
-        var b = doc.createElement('button');
-        b.type = 'button';
-        b.className = 'demo-play';
-        b.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M4 2.5v11l9-5.5z"/></svg>' +
-          (zh ? '播放演示' : 'Play demo');
-        b.addEventListener('click', function () {
-          var img = doc.createElement('img');
-          img.src = gif; img.alt = alt; img.width = 1120; img.height = 700;
-          media.appendChild(img);
-          b.remove();
-        });
-        media.appendChild(b);
-      } else {
-        var img = doc.createElement('img');
-        img.src = gif; img.alt = alt; img.width = 1120; img.height = 700;
-        img.decoding = 'async';
-        media.appendChild(img);
-      }
-    };
-    if (video) {
-      if (reduce) {
-        video.removeAttribute('autoplay');
-        video.autoplay = false;
-        video.pause();
-        video.controls = true;
-      }
-      var sources = video.querySelectorAll('source');
-      var last = sources[sources.length - 1];
-      if (last) last.addEventListener('error', showGif);
-      video.addEventListener('error', showGif);
-      // the source may already have failed before this script ran
-      if (video.networkState === 3 /* NETWORK_NO_SOURCE */) showGif();
-    }
+  /* ---- demo: under reduced motion the video waits for the visitor (without JS it autoplays, muted) ---- */
+  var video = doc.querySelector('.demo-media video');
+  if (video && reduce) {
+    video.removeAttribute('autoplay');
+    video.autoplay = false;
+    video.pause();
+    video.controls = true;
   }
 
   /* ---- hero background: one static frame of Predictive Arc (MIT, Canvas 2D), terracotta ink ---- */
