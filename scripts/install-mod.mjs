@@ -147,6 +147,22 @@ async function removeLegacyRegistration(installed) {
   }
 }
 
+// An earlier name registered for this very folder. Claude Code keys a marketplace by
+// its folder, so it would install the plugin under that old name, and removing the
+// old name afterwards would take the new plugin with it. Nothing can be kept of such
+// an entry: the folder no longer holds a marketplace of that name. It goes first.
+async function removeMarketplacesOfThisFolder(installed, current) {
+  const marketplaces = (await readJson(path.join(PLUGINS, 'known_marketplaces.json'))) ?? {}
+  const here = await fsp.realpath(REPO)
+  for (const [name, record] of Object.entries(marketplaces)) {
+    const folder = record?.source?.path ?? record?.installLocation
+    if (name === current || typeof folder !== 'string') continue
+    if ((await fsp.realpath(folder).catch(() => folder)) !== here) continue
+    for (const id of installed) if (id.endsWith(`@${name}`)) uninstallPlugin(id)
+    runClaude(['plugin', 'marketplace', 'remove', name, '--scope', 'user'])
+  }
+}
+
 async function removeMarketplace(name) {
   const marketplaces = await readJson(path.join(PLUGINS, 'known_marketplaces.json'))
   if (Object.hasOwn(marketplaces ?? {}, name)) runClaude(['plugin', 'marketplace', 'remove', name, '--scope', 'user'])
@@ -225,8 +241,11 @@ async function main() {
   // The new install first: an earlier name's registration goes only once it is in,
   // so a failed install (which exits here) leaves the earlier one working.
   if (target) await installInSession(target)
-  else await installForEverySession(id, installed)
-  await removeLegacyRegistration(installed)
+  else {
+    await removeMarketplacesOfThisFolder(installed, id.split('@')[1])
+    await installForEverySession(id, installed)
+  }
+  await removeLegacyRegistration(await userPluginIds())
   await migrateLegacyRuntime(HOME)
 }
 
