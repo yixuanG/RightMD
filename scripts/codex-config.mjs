@@ -25,20 +25,21 @@ const parts = (value) => value.match(new RegExp(key.source, 'g')).map(unquote)
 function tables(lines) {
   const headers = []
   let quoted = ''
-  let arrayDepth = 0
+  let stringLine
+  const containers = []
   for (const [start, line] of lines.entries()) {
-    const header = !quoted && !arrayDepth && table.exec(line.trimEnd())
+    const header = !quoted && !containers.length && table.exec(line.trimEnd())
     if (header && header[1].length === header[3].length) {
       headers.push({ start, keys: parts(header[2]) })
       continue
     }
     // A line that opens like a table header but is not one: where the next table
     // starts is unknown, so no table before it can be safely replaced or removed.
-    if (!quoted && !arrayDepth && /^\s*\[/.test(line) && !assignment.test(line)) {
+    if (!quoted && !containers.length && /^\s*\[/.test(line) && !assignment.test(line)) {
       throw new Error(`line ${start + 1} is not a valid table header; fix the file first, nothing was changed`)
     }
     const parent = headers.at(-1)?.keys ?? []
-    const field = !quoted && !arrayDepth && parent.length < 2 && assignment.exec(line)
+    const field = !quoted && !containers.length && parent.length < 2 && assignment.exec(line)
     if (field) {
       const [scope, name] = [...parent, ...parts(field[1])]
       if (scope === 'mcp_servers' && !name) throw new Error('Use an [mcp_servers] table instead of an inline MCP config')
@@ -60,16 +61,19 @@ function tables(lines) {
         break
       } else if (char === '"' || char === "'") {
         const triple = char.repeat(3)
+        stringLine = start + 1
         quoted = line.startsWith(triple, i) ? triple : char
         i += quoted.length - 1
-      } else if (char === '[') {
-        arrayDepth++
-      } else if (char === ']') {
-        arrayDepth--
+      } else if (char === '[' || char === '{') {
+        containers.push({ end: char === '[' ? ']' : '}', line: start + 1 })
+      } else if (char === ']' || char === '}') {
+        if (containers.pop()?.end !== char) throw new Error(`line ${start + 1}: unexpected ${char}`)
       }
     }
+    if (quoted.length === 1) throw new Error(`line ${stringLine}: unterminated string`)
   }
-  if (quoted.length === 3 || arrayDepth > 0) throw new Error('unterminated string or array; fix the file first, nothing was changed')
+  if (quoted) throw new Error(`line ${stringLine}: unterminated multiline string`)
+  if (containers.length) throw new Error(`line ${containers.at(-1).line}: unterminated array or inline table`)
   return headers
 }
 

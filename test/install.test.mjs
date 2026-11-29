@@ -208,3 +208,24 @@ test('a Codex config with a malformed table header is left untouched', async () 
   const fine = 'm = [\n  [1, 2],\n  [3],\n]\n[[bin]]\nname = "x"\n'
   assert.ok(editCodexConfig(fine, entry, false).startsWith(fine))
 })
+
+test('Codex refuses malformed TOML anywhere before install or uninstall', async (t) => {
+  const f = await fixture(t)
+  const malformed = [
+    "[mcp_servers.markitright]\ncommand = 'unterminated\n[other]\nkeep = 42\n",
+    'a = "unfinished\nb = "also unfinished\n', 'a = """unfinished', "a = '''unfinished",
+    'a = [1,\n', 'a = { x = 1\n', '[a\n', '[[x]\n',
+  ]
+  for (const fragment of malformed) {
+    for (const prefix of ['', '[unrelated]\nkeep = 1\n']) {
+      for (const flags of [[], ['--uninstall']]) {
+        const before = Buffer.from(prefix + fragment)
+        await f.write(f.codex, before)
+        const result = f.runFailure('--harness', 'codex', ...flags)
+        assert.equal(result.status, 1, fragment)
+        assert.ok(result.stderr.includes(f.codex))
+        assert.deepEqual(await fs.readFile(f.codex), before)
+      }
+    }
+  }
+})

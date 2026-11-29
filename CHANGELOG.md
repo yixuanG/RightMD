@@ -14,6 +14,10 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 - Claude Desktop: the quote card no longer keeps four empty rows above the chips. It is drawn only while a chip or the card is under the pointer, with the file name, a two-line excerpt, and locate and remove at the bottom right.
 
+### Fixed
+
+- Codex installation and removal preserve the config when TOML strings, arrays, inline tables or headers are incomplete.
+
 ## [0.2.0] - 2026-11-29
 
 Renamed EditInClaude to **MarkItRight**. The installers replace legacy harness
