@@ -11,7 +11,7 @@ import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 
 const adapter = fileURLToPath(new URL('../adapters/mcp/server.mjs', import.meta.url))
-const rootHeader = { 'content-type': 'application/json', 'x-edit-in-claude': '1' }
+const rootHeader = { 'content-type': 'application/json', 'x-markitright': '1' }
 
 async function freePort() {
   const listener = net.createServer().listen(0, '127.0.0.1')
@@ -69,13 +69,13 @@ test('stdio MCP tools negotiate lazily and use the auto-started workspace bridge
   await fs.writeFile(path.join(root, 'plan.md'), '# Plan\n\nDraft\n')
   const port = await freePort()
   const origin = `http://127.0.0.1:${port}`
-  const tokenFile = path.join(home, '.claude', 'edit-in-claude', `token-${port}`)
-  const env = { ...process.env, HOME: home, EDIT_IN_CLAUDE_PORT: String(port), EDIT_IN_CLAUDE_ROOT: '', EDIT_IN_CLAUDE_TOKEN: '' }
+  const tokenFile = path.join(home, '.markitright', `token-${port}`)
+  const env = { ...process.env, HOME: home, MARKITRIGHT_PORT: String(port), MARKITRIGHT_ROOT: '', MARKITRIGHT_TOKEN: '' }
   let bridgePid
   t.after(async () => {
     if (!bridgePid) {
       bridgePid = await fs.readFile(tokenFile, 'utf8').then(async (token) => {
-        const response = await fetch(origin + '/api/health', { headers: { 'x-edit-in-claude-token': token.trim() } })
+        const response = await fetch(origin + '/api/health', { headers: { 'x-markitright-token': token.trim() } })
         return (await response.json()).pid
       }).catch(() => undefined)
     }
@@ -85,6 +85,7 @@ test('stdio MCP tools negotiate lazily and use the auto-started workspace bridge
   const mcp = connect(t, root, env)
   const init = (await mcp.initialize('2025-06-18')).result
   assert.equal(init.protocolVersion, '2025-06-18')
+  assert.deepEqual(init.serverInfo, { name: 'markitright', version: '0.2.0' })
   assert.deepEqual(init.capabilities.tools, {})
   assert.match(init.instructions, /md_selection.*md_locate/s)
   assert.match(init.instructions, /Ⓣ Selection/)
@@ -99,7 +100,7 @@ test('stdio MCP tools negotiate lazily and use the auto-started workspace bridge
   const status = async (client) => JSON.parse((await client.call('md_status')).content[0].text)
   const state = await status(mcp)
   const token = (await fs.readFile(tokenFile, 'utf8')).trim()
-  const headers = { ...rootHeader, 'x-edit-in-claude-token': token }
+  const headers = { ...rootHeader, 'x-markitright-token': token }
   const health = await (await fetch(origin + '/api/health', { headers })).json()
   bridgePid = health.pid
   assert.equal(health.root, root)
@@ -166,7 +167,7 @@ test('stdio MCP tools negotiate lazily and use the auto-started workspace bridge
   assert.equal((await mcp.call('md_selection', { ref })).content[0].text, expected)
   assert.match((await mcp.call('md_selection')).content[0].text, /no pending/i)
 
-  const second = connect(t, root, { ...env, EDIT_IN_CLAUDE_ROOT: other })
+  const second = connect(t, root, { ...env, MARKITRIGHT_ROOT: other })
   assert.equal((await second.initialize('2024-11-05')).result.protocolVersion, '2024-11-05')
   assert.equal((await second.call('md_selection', { ref })).isError, true)
   assert.equal((await second.call('md_locate', { path: 'plan.md', lines: '3' })).isError, true)
@@ -199,7 +200,7 @@ test('md_status reports down if the bridge port belongs to another service', { t
     await fs.rm(home, { recursive: true, force: true })
   })
   const mcp = connect(t, home, {
-    ...process.env, HOME: home, EDIT_IN_CLAUDE_ROOT: '', EDIT_IN_CLAUDE_PORT: String(listener.address().port),
+    ...process.env, HOME: home, MARKITRIGHT_ROOT: '', MARKITRIGHT_PORT: String(listener.address().port),
   })
   const { content } = await mcp.call('md_status')
   const { up, error } = JSON.parse(content[0].text)

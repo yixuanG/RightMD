@@ -19,7 +19,7 @@ export const app = {
 // Open files stay as tabs across reloads. Invalid entries are dropped quietly.
 app.tabs = (() => {
   try {
-    const t = JSON.parse(localStorage.getItem('eic-tabs') || '[]')
+    const t = JSON.parse(localStorage.getItem('mir-tabs') || '[]')
     return Array.isArray(t) ? t.filter((x) => x && typeof x.path === 'string').slice(0, 30) : []
   } catch {
     return []
@@ -27,5 +27,5 @@ app.tabs = (() => {
 })()
 
 export function storeTabs() {
-  localStorage.setItem('eic-tabs', JSON.stringify(app.tabs))
+  localStorage.setItem('mir-tabs', JSON.stringify(app.tabs))
 }

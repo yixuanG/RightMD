@@ -33,7 +33,7 @@ test('Codex appends a stdio table and keeps every existing byte', async (t) => {
   f.run('--harness', 'codex')
   const after = await fs.readFile(f.codex, 'utf8')
   assert.ok(after.startsWith(before))
-  assert.match(after, /\[mcp_servers\.edit-in-claude\]\n/)
+  assert.match(after, /\[mcp_servers\.markitright\]\n/)
   assert.ok(after.includes(`command = ${JSON.stringify(command.command)}\nargs = ${JSON.stringify(command.args)}\n`))
   f.run('--harness', 'codex')
   assert.equal(await fs.readFile(f.codex, 'utf8'), after)
@@ -43,15 +43,15 @@ test('Codex appends a stdio table and keeps every existing byte', async (t) => {
 
 test('Codex updates quoted and nested target tables while preserving sibling bytes and multiline strings', async (t) => {
   const f = await fixture(t)
-  const top = '# Prefix\r\nnote = """\r\n[mcp_servers.edit-in-claude]\r\nThis is a multiline string.\r\n"""\r\n'
-  const managed = '[mcp_servers . "edit-in-claude"] # old\r\ncommand = "old"\r\nargs = [\r\n  "old.mjs",\r\n]\r\n'
-  const sibling = '\r\n# Another server\r\n[mcp_servers.edit-in-claude-extra]\r\ncommand = "keep this"\r\n'
-  const nested = '[mcp_servers.edit-in-claude.env]\r\nOLD = "remove"\r\n'
+  const top = '# Prefix\r\nnote = """\r\n[mcp_servers.markitright]\r\nThis is a multiline string.\r\n"""\r\n'
+  const managed = '[mcp_servers . "markitright"] # old\r\ncommand = "old"\r\nargs = [\r\n  "old.mjs",\r\n]\r\n'
+  const sibling = '\r\n# Another server\r\n[mcp_servers.markitright-extra]\r\ncommand = "keep this"\r\n'
+  const nested = '[mcp_servers.markitright.env]\r\nOLD = "remove"\r\n'
   const tail = '\r\n# Another comment\r\n[features]\r\nabc = true\r\n'
   await f.write(f.codex, top + managed + sibling + nested + tail)
   f.run('--harness', 'codex')
   const after = await fs.readFile(f.codex, 'utf8')
-  assert.equal(after, top + `[mcp_servers.edit-in-claude]\r\ncommand = ${JSON.stringify(command.command)}\r\nargs = ${JSON.stringify(command.args)}\r\n` + sibling + tail)
+  assert.equal(after, top + `[mcp_servers.markitright]\r\ncommand = ${JSON.stringify(command.command)}\r\nargs = ${JSON.stringify(command.args)}\r\n` + sibling + tail)
   f.run('--harness', 'codex', '--uninstall')
   assert.equal(await fs.readFile(f.codex, 'utf8'), top + sibling + tail)
 })
@@ -63,7 +63,7 @@ test('Antigravity uses its installed app’s JSON layout and preserves unrelated
   f.run('--harness', 'antigravity')
   const after = await fs.readFile(f.antigravity, 'utf8')
   assert.deepEqual(JSON.parse(after), {
-    ...before, mcpServers: { ...before.mcpServers, 'edit-in-claude': command },
+    ...before, mcpServers: { ...before.mcpServers, 'markitright': command },
   })
   f.run('--harness', 'antigravity')
   assert.equal(await fs.readFile(f.antigravity, 'utf8'), after)
@@ -71,7 +71,7 @@ test('Antigravity uses its installed app’s JSON layout and preserves unrelated
   assert.deepEqual(JSON.parse(await fs.readFile(f.antigravity, 'utf8')), before)
   await f.write(f.antigravity, '')
   f.run('--harness', 'antigravity')
-  assert.deepEqual(JSON.parse(await fs.readFile(f.antigravity, 'utf8')).mcpServers['edit-in-claude'], command)
+  assert.deepEqual(JSON.parse(await fs.readFile(f.antigravity, 'utf8')).mcpServers['markitright'], command)
 })
 
 test('dry run touches no files and auto-detect stays inside the supplied home', async (t) => {
@@ -81,7 +81,7 @@ test('dry run touches no files and auto-detect stays inside the supplied home', 
   assert.deepEqual(await fs.readdir(f.home), [])
   await f.write(f.codex, '')
   f.run()
-  assert.match(await fs.readFile(f.codex, 'utf8'), /edit-in-claude/)
+  assert.match(await fs.readFile(f.codex, 'utf8'), /markitright/)
   await assert.rejects(fs.access(f.antigravity), { code: 'ENOENT' })
   assert.equal(f.runFailure('--harness', 'invalid').status, 1)
 })
@@ -109,7 +109,7 @@ test('Claude uninstall delegates the installed user-scoped plugin to the CLI und
   const { home, write } = await fixture(t)
   const registry = path.join(home, '.claude', 'plugins', 'installed_plugins.json')
   const { name } = JSON.parse(await fs.readFile(marketplace, 'utf8'))
-  const id = `edit-in-claude@${name}`
+  const id = `markitright@${name}`
   await write(registry, JSON.stringify({ plugins: { [id]: [{ scope: 'user' }] } }))
   const bin = path.join(home, 'fake-claude')
   await write(bin, '#!/bin/sh\nprintf "%s\\n" "$HOME" "$CLAUDE_CONFIG_DIR" "$@"\n')
@@ -117,4 +117,82 @@ test('Claude uninstall delegates the installed user-scoped plugin to the CLI und
   const env = { ...process.env, CLAUDE_BIN: bin, CLAUDE_CONFIG_DIR: path.join(home, 'unused') }
   const output = execFileSync(process.execPath, [installer, '--home', home, '--harness', 'claude', '--uninstall'], { env, encoding: 'utf8' })
   assert.deepEqual(output.trimEnd().split('\n'), [home, '', 'plugin', 'uninstall', id, '--scope', 'user', '--keep-data'])
+})
+
+test('Codex replaces legacy MCP tables with one MarkItRight entry', async (t) => {
+  const f = await fixture(t)
+  const before = 'model = "keep"\n\n[mcp_servers.other]\ncommand = "keep"\n'
+  await f.write(f.codex, before + '[mcp_servers.edit-in-claude]\ncommand = "old"\n[mcp_servers.edit-in-claude.env]\nROOT = "old"\n')
+  f.run('--harness', 'codex')
+  const after = await fs.readFile(f.codex, 'utf8')
+  assert.equal(after, before + `[mcp_servers.markitright]\ncommand = ${JSON.stringify(command.command)}\nargs = ${JSON.stringify(command.args)}\n`)
+  f.run('--harness', 'codex', '--uninstall')
+  assert.equal(await fs.readFile(f.codex, 'utf8'), before)
+})
+
+test('Antigravity removes the legacy MCP entry even if MarkItRight is already installed', async (t) => {
+  const f = await fixture(t)
+  const existing = { url: 'https://example.test' }
+  const old = { command: 'old' }
+  const before = { mcpServers: { existing, 'edit-in-claude': old, markitright: command } }
+  await f.write(f.antigravity, JSON.stringify(before))
+  f.run('--harness', 'antigravity')
+  assert.deepEqual(JSON.parse(await fs.readFile(f.antigravity, 'utf8')), { mcpServers: { existing, markitright: command } })
+  await f.write(f.antigravity, JSON.stringify(before))
+  f.run('--harness', 'antigravity', '--uninstall')
+  assert.deepEqual(JSON.parse(await fs.readFile(f.antigravity, 'utf8')), { mcpServers: { existing } })
+})
+
+test('Claude upgrade removes the old plugin, marketplace, session copies and its old runtime directory', async (t) => {
+  const { home, write } = await fixture(t)
+  const plugins = path.join(home, '.claude', 'plugins')
+  const id = 'edit-in-claude@edit-in-claude'
+  await write(path.join(plugins, 'installed_plugins.json'), JSON.stringify({ plugins: { [id]: [{ scope: 'user' }] } }))
+  await write(path.join(plugins, 'known_marketplaces.json'), JSON.stringify({ 'edit-in-claude': {} }))
+  const sessions = path.join(home, '.claude', 'dev-mods')
+  for (const [session, name] of [['a', 'edit-in-claude'], ['b', 'md-bridge'], ['a', 'unrelated']]) {
+    await write(path.join(sessions, session, name, 'placeholder'), '')
+  }
+
+  const oldRuntime = path.join(home, '.claude', 'edit-in-claude')
+  await write(path.join(oldRuntime, 'config.json'), '{}')
+  await write(path.join(oldRuntime, 'token-4517'), 'old token')
+
+  const bin = path.join(home, 'fake-claude')
+  await write(bin, '#!/bin/sh\nprintf "claude %s\\n" "$*"\n')
+  await fs.chmod(bin, 0o700)
+  const env = { ...process.env, CLAUDE_BIN: bin, CLAUDE_CONFIG_DIR: path.join(home, 'unused') }
+  const output = execFileSync(process.execPath, [installer, '--home', home, '--harness', 'claude'], { env, encoding: 'utf8' })
+  assert.ok(output.includes(`claude plugin uninstall ${id} --scope user --keep-data\n`))
+  assert.ok(output.includes('claude plugin marketplace remove edit-in-claude --scope user\n'))
+  assert.ok(output.includes('claude plugin install markitright --marketplace '))
+  assert.deepEqual(await fs.readdir(path.join(sessions, 'a')), ['unrelated'])
+  assert.deepEqual(await fs.readdir(path.join(sessions, 'b')), [])
+  await assert.rejects(fs.access(oldRuntime), { code: 'ENOENT' })
+  assert.equal((await fs.stat(path.join(home, '.markitright'))).mode & 0o777, 0o700)
+  const config = JSON.parse(await fs.readFile(path.join(home, '.markitright', 'config.json'), 'utf8'))
+  assert.equal(config.node, process.execPath)
+  assert.equal(config.server, fileURLToPath(new URL('../server/index.mjs', import.meta.url)))
+})
+
+test('uninstall preserves the entire old runtime directory when it contains unrelated data', async (t) => {
+  const f = await fixture(t)
+  const oldRuntime = path.join(f.home, '.claude', 'edit-in-claude')
+  const config = path.join(oldRuntime, 'config.json')
+  const unrelated = path.join(oldRuntime, 'notes.md')
+  await f.write(config, '{}')
+  await f.write(unrelated, 'keep')
+  f.run('--harness', 'codex', '--uninstall')
+  assert.equal(await fs.readFile(config, 'utf8'), '{}')
+  assert.equal(await fs.readFile(unrelated, 'utf8'), 'keep')
+
+  await fs.unlink(unrelated)
+  await fs.symlink(config, path.join(oldRuntime, 'token-4517'))
+  f.run('--harness', 'codex', '--uninstall')
+  assert.equal(await fs.readFile(config, 'utf8'), '{}')
+  assert.equal(await fs.readlink(path.join(oldRuntime, 'token-4517')), config)
+
+  await fs.unlink(path.join(oldRuntime, 'token-4517'))
+  f.run('--harness', 'codex', '--uninstall')
+  await assert.rejects(fs.access(oldRuntime), { code: 'ENOENT' })
 })

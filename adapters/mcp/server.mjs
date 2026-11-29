@@ -1,6 +1,6 @@
 import { createInterface } from 'node:readline'
 
-import { PRODUCT_SLUG } from '../../server/product.mjs'
+import { PRODUCT_SLUG, PRODUCT_VERSION } from '../../server/product.mjs'
 import { callTool, instructions, setClient, tools } from './tools.mjs'
 
 const version = '2025-06-18'
@@ -30,7 +30,7 @@ async function dispatch(line) {
       return send({ id, result: {
         protocolVersion: supported.has(params?.protocolVersion) ? params.protocolVersion : version,
         capabilities: { tools: {} },
-        serverInfo: { name: PRODUCT_SLUG, version: '0.1.0' },
+        serverInfo: { name: PRODUCT_SLUG, version: PRODUCT_VERSION },
         instructions,
       } })
     case 'ping':

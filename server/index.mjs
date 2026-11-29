@@ -1,11 +1,8 @@
-// edit-in-claude local server: CLI entry point.
+// Local bridge CLI entry point.
 // Listens on 127.0.0.1 only. Serves the built editor, reads/writes markdown files
 // with conflict detection, pushes external changes over SSE, and keeps a queue of
 // selection quotes that the Claude Code mod drains into the main prompt box.
 //
-//   EDIT_IN_CLAUDE_PORT   listen port               (default 4517)
-//   EDIT_IN_CLAUDE_ROOT   workspace root            (default cwd)
-//   EDIT_IN_CLAUDE_TOKEN  fixed session token       (default: random per run)
 //   --keep-alive     attach to an existing bridge, or relay if Preview moves us
 import fsSync from 'node:fs'
 import fsp from 'node:fs/promises'

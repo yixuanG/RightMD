@@ -3,8 +3,9 @@
 Build the editor with `npm ci` and `npm run build`. Keep the checkout and Node
 binary at the paths used during install. Rerun the installer if either moves.
 
-Run `npm run install-harness -- --harness <name>`, then start a new agent
-session. Omit `--harness` for auto-detection. Use `--dry-run` to see the
+Run `npm run install-harness -- --harness <name>` from the checkout or
+`markitright install --harness <name>` from an npm installation. Then start a
+new agent session. Omit `--harness` for auto-detection. Use `--dry-run` to see the
 changes or `--uninstall` to remove the selected integration.
 If an older bridge is already running when you upgrade, restart it so the
 MCP tools can use the new routes.
@@ -23,13 +24,13 @@ tools, register the adapter in the provider's CLI using the absolute paths
 to Node and the script.
 
 ```sh
-claude mcp add --scope user edit-in-claude -- /absolute/path/to/node /absolute/path/to/adapters/mcp/server.mjs
+claude mcp add --scope user markitright -- /absolute/path/to/node /absolute/path/to/adapters/mcp/server.mjs
 ```
 
 For other MCP clients, use local stdio transport with the same Node command
 and the absolute path to `adapters/mcp/server.mjs` as its first argument.
 The adapter uses the process working directory as the workspace. If a client
-starts servers from a fixed directory, set `EDIT_IN_CLAUDE_ROOT` in that MCP
+starts servers from a fixed directory, set `MARKITRIGHT_ROOT` in that MCP
 server's environment.
 
 ## Use the MCP tools

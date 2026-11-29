@@ -85,7 +85,7 @@ export function createLocate(ctx) {
       })
     }
     if (hit && hit.to <= hit.from) hit = null
-    let meta = hit && { ...hit, cls: 'eic-flash' }
+    let meta = hit && { ...hit, cls: 'mir-flash' }
     let target
     if (hit) {
       const node = view.domAtPos(hit.from).node

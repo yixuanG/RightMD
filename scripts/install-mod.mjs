@@ -5,15 +5,15 @@
 //   npm run install-mod -- --session ID  one session only: copies mod/ into its dev-mods folder
 //   npm run install-mod -- --list        prints the dev-mods folders it can see
 //
-// Both first write ~/.claude/edit-in-claude/config.json, so the mod can find this
+// Both first write ~/.markitright/config.json, so the mod can find this
 // checkout's server and the node that runs it.
 //
 // Every session: this checkout is a local plugin marketplace
-// (.claude-plugin/marketplace.json), and `claude plugin install` installs edit-in-claude
+// (.claude-plugin/marketplace.json), and `claude plugin install` installs MarkItRight
 // from it at user scope. Claude Code runs the plugin from a copy it makes at install time
 // (~/.claude/plugins/cache/...), so an edit to mod/ reaches sessions only through a fresh
 // install: run this again, then /reload-plugins in an open session. Session copies (from
-// --session, or the pre-release md-bridge) would load a second time, so they are removed.
+// --session or an older release) would load a second time, so they are removed.
 //
 // One session: the copy is staged first, so a failed install leaves the previous one.
 import { spawnSync } from 'node:child_process'
@@ -22,24 +22,26 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { BRIDGE_CONFIG_DIR, BRIDGE_CONFIG_FILE, CLAUDE_HOME_DIR, LEGACY_PRODUCT_SLUG, PRODUCT_SLUG } from '../server/product.mjs'
+import { removeLegacyRuntime } from './legacy-runtime.mjs'
+
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const MOD_SRC = path.join(REPO, 'mod')
 const MARKETPLACE = path.join(REPO, '.claude-plugin', 'marketplace.json')
 const HOME = process.env.HOME || os.homedir()
-const DEV_MODS = path.join(HOME, '.claude', 'dev-mods')
-const CONFIG_DIR = path.join(HOME, '.claude', 'edit-in-claude')
-const CONFIG = path.join(CONFIG_DIR, 'config.json')
-const INSTALLED = path.join(HOME, '.claude', 'plugins', 'installed_plugins.json')
-const PLUGIN = 'edit-in-claude'
-// Pre-release builds were installed as `md-bridge`. Both register /md and port 4517,
-// so a leftover copy would fight the new one.
-const LEGACY = 'md-bridge'
+const CLAUDE_CONFIG = process.env.CLAUDE_CONFIG_DIR || path.join(HOME, CLAUDE_HOME_DIR)
+const DEV_MODS = path.join(CLAUDE_CONFIG, 'dev-mods')
+const CONFIG_DIR = path.join(HOME, BRIDGE_CONFIG_DIR)
+const CONFIG = path.join(CONFIG_DIR, BRIDGE_CONFIG_FILE)
+const PLUGINS = path.join(CLAUDE_CONFIG, 'plugins')
+const LEGACY_MODS = [LEGACY_PRODUCT_SLUG, 'md-bridge']
 
-const USAGE = `Usage: npm run install-mod [-- --session <id> | --list]
+const USAGE = `Usage: npm run install-mod [-- --session <id> | --list | --uninstall]
 
   (no flag)       install for every session (user scope, read from this checkout)
   --session <id>  install into that session's dev-mods folder only
   --list          print the session folders found
+  --uninstall     remove the user-scoped plugin and session copies
 `
 
 function fail(message) {
@@ -55,6 +57,7 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
     if (arg === '--list') out.list = true
+    else if (arg === '--uninstall') out.uninstall = true
     else if (arg === '--session') {
       const value = argv[++i]
       if (!value || value.startsWith('--')) fail('--session needs a session id')
@@ -64,6 +67,7 @@ function parseArgs(argv) {
       process.exit(0)
     } else fail(`Unknown argument: ${arg}`)
   }
+  if (out.uninstall && (out.list || out.session)) fail('--uninstall cannot be combined with --list or --session')
   return out
 }
 
@@ -100,16 +104,19 @@ async function stageCopy(src, dest) {
   }
 }
 
-// `edit-in-claude@<marketplace>`, the id `claude plugin` knows the installed plugin by.
+// Claude plugin IDs include the marketplace name.
+
 async function pluginId() {
   const market = await readJson(MARKETPLACE)
   if (!market?.name) fail(`${MARKETPLACE} is missing or has no name.`)
-  return `${PLUGIN}@${market.name}`
+  return `${PRODUCT_SLUG}@${market.name}`
 }
 
-async function installedForEverySession(id) {
-  const installed = await readJson(INSTALLED)
-  return (installed?.plugins?.[id] ?? []).some((entry) => entry.scope === 'user')
+async function userPluginIds() {
+  const installed = await readJson(path.join(PLUGINS, 'installed_plugins.json'))
+  return Object.entries(installed?.plugins ?? {})
+    .filter(([, entries]) => entries.some((entry) => entry.scope === 'user'))
+    .map(([id]) => id)
 }
 
 function runClaude(args) {
@@ -127,44 +134,45 @@ function runClaude(args) {
   }
 }
 
-async function installForEverySession() {
-  const id = await pluginId()
-  // The installed copy does not follow mod/: replace it, keeping the plugin's data.
-  if (await installedForEverySession(id)) runClaude(['plugin', 'uninstall', id, '--scope', 'user', '--keep-data'])
-  runClaude(['plugin', 'install', PLUGIN, '--marketplace', REPO, '--scope', 'user'])
+const uninstallPlugin = (id) => runClaude(['plugin', 'uninstall', id, '--scope', 'user', '--keep-data'])
 
-  for (const s of await sessions()) {
-    for (const name of [PLUGIN, LEGACY]) {
-      const copy = path.join(s.dir, name)
+async function removeLegacyRegistration(installed) {
+  for (const id of installed) {
+    if (id.startsWith(`${LEGACY_PRODUCT_SLUG}@`)) uninstallPlugin(id)
+  }
+  const marketplaces = await readJson(path.join(PLUGINS, 'known_marketplaces.json'))
+  if (Object.hasOwn(marketplaces ?? {}, LEGACY_PRODUCT_SLUG)) {
+    runClaude(['plugin', 'marketplace', 'remove', LEGACY_PRODUCT_SLUG, '--scope', 'user'])
+  }
+}
+
+async function removeSessionCopies(targets, names) {
+  for (const session of targets) {
+    for (const name of names) {
+      const copy = path.join(session.dir, name)
       if (!(await exists(copy))) continue
       await fsp.rm(copy, { recursive: true, force: true })
       console.log(`removed session copy ${copy}`)
     }
   }
+}
 
+async function installForEverySession(id, installed) {
+  // The installed copy does not follow mod/: replace it, keeping the plugin's data.
+  if (installed.includes(id)) uninstallPlugin(id)
+  runClaude(['plugin', 'install', PRODUCT_SLUG, '--marketplace', REPO, '--scope', 'user'])
+
+  await removeSessionCopies(await sessions(), [PRODUCT_SLUG, ...LEGACY_MODS])
   console.log(`cfg    -> ${CONFIG}`)
   console.log(`plugin -> ${id} (user scope, a copy of ${MOD_SRC})`)
   console.log('New sessions load it. In a session that is already open, run /reload-plugins.')
 }
 
-async function installInSession(sessionId) {
-  const all = await sessions()
-  const target = all.find((s) => s.id === sessionId)
-  if (!target) fail(`Unknown session: ${sessionId}\nKnown: ${all.map((s) => s.id).join(', ')}`)
-  const id = await pluginId()
-  if (await installedForEverySession(id)) {
-    fail(`${id} is installed for every session, so that session would load it twice.\nRemove it first: claude plugin uninstall ${id}`)
-  }
-
-  const dest = path.join(target.dir, PLUGIN)
+async function installInSession(target) {
+  const dest = path.join(target.dir, PRODUCT_SLUG)
   await stageCopy(MOD_SRC, dest)
 
-  const legacy = path.join(target.dir, LEGACY)
-  if (await exists(legacy)) {
-    await fsp.rm(legacy, { recursive: true, force: true })
-    console.log(`removed legacy mod ${legacy}`)
-  }
-
+  await removeSessionCopies([target], LEGACY_MODS)
   console.log(`cfg  -> ${CONFIG}`)
   console.log(`mod  -> ${dest}`)
   console.log('Reload the session (or wait for the turn to end) to pick it up.')
@@ -178,7 +186,26 @@ async function main() {
     return
   }
 
+  const id = await pluginId()
+  const installed = await userPluginIds()
+  if (args.uninstall) {
+    if (installed.includes(id)) uninstallPlugin(id)
+    await removeLegacyRegistration(installed)
+    await removeSessionCopies(await sessions(), [PRODUCT_SLUG, ...LEGACY_MODS])
+    await removeLegacyRuntime(HOME)
+    return
+  }
+
   if (!(await exists(path.join(REPO, 'web', 'dist', 'index.html')))) fail('web/dist is missing. Run `npm run build` first.')
+  let target
+  if (args.session) {
+    const all = await sessions()
+    target = all.find((session) => session.id === args.session)
+    if (!target) fail(`Unknown session: ${args.session}\nKnown: ${all.map((session) => session.id).join(', ')}`)
+    if (installed.includes(id)) {
+      fail(`${id} is installed for every session, so that session would load it twice.\nRemove it first: claude plugin uninstall ${id}`)
+    }
+  }
 
   // Config first: the mod may load as soon as the plugin or the copy lands.
   await fsp.mkdir(CONFIG_DIR, { recursive: true, mode: 0o700 })
@@ -187,8 +214,10 @@ async function main() {
     `${JSON.stringify({ server: path.join(REPO, 'server', 'index.mjs'), node: process.execPath, repo: REPO }, null, 2)}\n`,
   )
 
-  if (args.session) await installInSession(args.session)
-  else await installForEverySession()
+  await removeLegacyRegistration(installed)
+  if (target) await installInSession(target)
+  else await installForEverySession(id, installed)
+  await removeLegacyRuntime(HOME)
 }
 
 main().catch((e) => {

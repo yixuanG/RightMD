@@ -1,18 +1,18 @@
-# EditInClaude
+# MarkItRight
 
 [English](README.md) | 简体中文
 
-[![CI](https://github.com/yixuanG/edit-in-claude/actions/workflows/ci.yml/badge.svg)](https://github.com/yixuanG/edit-in-claude/actions/workflows/ci.yml)
+[![CI](https://github.com/yixuanG/markitright/actions/workflows/ci.yml/badge.svg)](https://github.com/yixuanG/markitright/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D22.12-brightgreen.svg)](package.json)
 
 面向 Claude Code（CLI 与 Desktop）的本地优先、所见即所得 Markdown 侧栏编辑器：在聊天旁边直接编辑 `.md` 文件，选中文字按 `⌘L` 附上一句指令引用进对话，并随时跳回 Agent 改过的每一处位置。
 
-![EditInClaude 操作演示](docs/demo.gif)
+![MarkItRight 操作演示](docs/demo.gif)
 
 ## 解决什么问题
 
-和 coding agent 一起写规格书、设计文档或笔记时，经常要在 Claude Code 和 VS Code / Typora 之间反复切换、来回复制片段，还要手动核对 Agent 在磁盘上改了哪里。EditInClaude 把实时 Markdown 编辑器放到对话旁边，让你和 Claude 基于同一份文件协作——同步过程防冲突，选段引用带结构化上下文，改动位置一键跳回高亮。
+和 coding agent 一起写规格书、设计文档或笔记时，经常要在 Claude Code 和 VS Code / Typora 之间反复切换、来回复制片段，还要手动核对 Agent 在磁盘上改了哪里。MarkItRight 把实时 Markdown 编辑器放到对话旁边，让你和 Claude 基于同一份文件协作——同步过程防冲突，选段引用带结构化上下文，改动位置一键跳回高亮。
 
 ## 功能
 
@@ -23,7 +23,7 @@
 - **改动不会互相覆盖**：每次写入在单文件路径锁下校验 `baseHash`，外部修改通过 SSE 实时推送；遇到并发改动时弹出冲突条，可「看差异」、选「载入磁盘版本」或「用我的覆盖」，不会静默覆盖你的编辑。
 - **Claude Code Desktop 集成**：提供 `/md` 侧栏面板、在已完成的 `Write` 与 `Edit` 工具调用下方插入「在 Markdown 编辑器打开」链接，以及用于左右分屏编辑的 `--keep-alive` Preview 中继。
 
-> 说明：EditInClaude 0.1.0 仅支持 Markdown 与纯文本文件（`.md`、`.markdown`、`.mdx`、`.txt`）。编辑器界面支持中文和英文，默认跟随浏览器语言。
+> 说明：MarkItRight 0.2.0 仅支持 Markdown 与纯文本文件（`.md`、`.markdown`、`.mdx`、`.txt`）。编辑器界面支持中文和英文，默认跟随浏览器语言。
 
 ## 快速开始
 
@@ -34,17 +34,17 @@
 
 ### 从源码安装
 
-EditInClaude 尚未发布到 npm。克隆仓库、构建前端页面，然后安装 Claude Code mod：
+克隆仓库、构建前端页面，然后安装 Claude Code mod：
 
 ```bash
-git clone https://github.com/yixuanG/edit-in-claude.git
-cd edit-in-claude
+git clone https://github.com/yixuanG/markitright.git
+cd markitright
 npm install
 npm run build
 npm run install-mod
 ```
 
-`npm run install-mod` 会将 `mod/` 复制到最近一次 Claude Code 会话的 `~/.claude/dev-mods/<session>/edit-in-claude`，并生成 `~/.claude/edit-in-claude/config.json`，写入当前仓库的 `server/index.mjs` 和 `node` 路径。
+`npm run install-mod` 会在 Claude Code 的用户范围内安装 MarkItRight 插件，并生成 `~/.markitright/config.json`，写入当前仓库的 `server/index.mjs` 和 `node` 路径。
 
 如需安装到指定会话：
 
@@ -62,13 +62,13 @@ npm run install-mod -- --session <session-id>
 ### 独立运行（不装 mod）
 
 ```bash
-EDIT_IN_CLAUDE_ROOT=~/notes npm start
+MARKITRIGHT_ROOT=~/notes npm start
 ```
 
-服务监听 `127.0.0.1:4517`，并将本次运行的 token 写入 `~/.claude/edit-in-claude/token-4517`（权限 `0600`）。用带 token 的链接打开一次，即可换取 `HttpOnly` 会话 cookie：
+服务监听 `127.0.0.1:4517`，并将本次运行的 token 写入 `~/.markitright/token-4517`（权限 `0600`）。用带 token 的链接打开一次，即可换取 `HttpOnly` 会话 cookie：
 
 ```bash
-echo "http://127.0.0.1:4517/?t=$(cat ~/.claude/edit-in-claude/token-4517)"
+echo "http://127.0.0.1:4517/?t=$(cat ~/.markitright/token-4517)"
 ```
 
 ## 用法
@@ -110,17 +110,17 @@ echo "http://127.0.0.1:4517/?t=$(cat ~/.claude/edit-in-claude/token-4517)"
 
 | 环境变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `EDIT_IN_CLAUDE_ROOT` | `cwd` | 工作区目录，用于解析相对路径和扫描文件列表 |
-| `EDIT_IN_CLAUDE_PORT` | `4517` | `127.0.0.1` 监听端口（用于独立服务；mod 目前固定连接 `4517`） |
-| `EDIT_IN_CLAUDE_TOKEN` | 每次启动随机生成 | 固定会话 token（仍会写入 `~/.claude/edit-in-claude/token-<port>`） |
-| `EDIT_IN_CLAUDE_SERVER` | `~/.claude/edit-in-claude/config.json` | 覆盖 mod 使用的 `server/index.mjs` 路径 |
-| `EDIT_IN_CLAUDE_NODE` | `config.json`（或 `node`） | 覆盖 mod 使用的 `node` 可执行文件路径 |
+| `MARKITRIGHT_ROOT` | `cwd` | 工作区目录，用于解析相对路径和扫描文件列表 |
+| `MARKITRIGHT_PORT` | `4517` | `127.0.0.1` 监听端口（用于独立服务；mod 目前固定连接 `4517`） |
+| `MARKITRIGHT_TOKEN` | 每次启动随机生成 | 固定会话 token（仍会写入 `~/.markitright/token-<port>`） |
+| `MARKITRIGHT_SERVER` | `~/.markitright/config.json` | 覆盖 mod 使用的 `server/index.mjs` 路径 |
+| `MARKITRIGHT_NODE` | `config.json`（或 `node`） | 覆盖 mod 使用的 `node` 可执行文件路径 |
 
-运行时文件保存在 `~/.claude/edit-in-claude/`（包含 `config.json` 和按端口区分的 `token-<port>`）。
+运行时文件保存在 `~/.markitright/`（包含 `config.json` 和按端口区分的 `token-<port>`）。
 
 ## 工作原理
 
-EditInClaude 完全运行在本机，由三层组成：
+MarkItRight 完全运行在本机，由三层组成：
 
 - **`mod/`**（`mod/hooks/register.tsx`）— 以当前会话的 `cwd` 为根目录启动 `server/index.mjs`，每 600ms 轮询 `/api/quotes` 将引用投递进对话，并注册 `/md`、`/md-locate`、`md_locate` 与 `md_status`。
 - **`server/`**（`server/index.mjs`）— 监听 `127.0.0.1:4517` 的 Node.js HTTP + SSE 桥接服务，托管 `web/dist`，负责带 hash 校验的文件读写、文件监听与引用队列。
@@ -130,11 +130,11 @@ EditInClaude 完全运行在本机，由三层组成：
 
 ## 安全
 
-EditInClaude 是单用户本地服务，切勿暴露到回环地址之外。
+MarkItRight 是单用户本地服务，切勿暴露到回环地址之外。
 
 - **回环绑定 + Host 校验**：仅绑定 `127.0.0.1`，拒绝 `Host` 头不是 `127.0.0.1:<port>` 或 `localhost:<port>` 的请求。
-- **单次运行 token + CSRF 请求头**：API 路由要求提供 `~/.claude/edit-in-claude/token-<port>`（`0600` 权限）中的 token，通过 `/?t=<token>` 一次性换取 `HttpOnly; SameSite=Strict` cookie（或经由 15 秒窗口的同源 `preview-arm` / `preview-claim` 握手领取）；所有写操作路由还必须携带 `x-edit-in-claude: 1`。
-- **扩展名校验 + 沙箱渲染**：文件读写在解析符号链接后仅允许 `.md`、`.markdown`、`.mdx`、`.txt`（对于绝对路径，访问边界是 token 而非 `EDIT_IN_CLAUDE_ROOT`）。`/api/asset` 返回的图片附带 `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox` 与 `nosniff`；Mermaid 以 `securityLevel: 'strict'` 运行并作为 `<img>` 渲染。
+- **单次运行 token + CSRF 请求头**：API 路由要求提供 `~/.markitright/token-<port>`（`0600` 权限）中的 token，通过 `/?t=<token>` 一次性换取 `HttpOnly; SameSite=Strict` cookie（或经由 15 秒窗口的同源 `preview-arm` / `preview-claim` 握手领取）；所有写操作路由还必须携带 `x-markitright: 1`。
+- **扩展名校验 + 沙箱渲染**：文件读写在解析符号链接后仅允许 `.md`、`.markdown`、`.mdx`、`.txt`（对于绝对路径，访问边界是 token 而非 `MARKITRIGHT_ROOT`）。`/api/asset` 返回的图片附带 `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox` 与 `nosniff`；Mermaid 以 `securityLevel: 'strict'` 运行并作为 `<img>` 渲染。
 
 完整威胁模型、已知边界与漏洞上报方式见 [SECURITY.md](SECURITY.md)（英文）。
 
@@ -146,4 +146,4 @@ EditInClaude 是单用户本地服务，切勿暴露到回环地址之外。
 
 [MIT](LICENSE)
 
-> EditInClaude 是独立的开源项目，与 Anthropic 无隶属或背书关系。
+> MarkItRight 是独立的开源项目，与 Anthropic 无隶属或背书关系。

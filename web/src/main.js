@@ -5,4 +5,4 @@ import { createApp } from './app.js'
 
 const app = createApp()
 app.boot()
-window.__eic = app.debug
+window.__mir = app.debug

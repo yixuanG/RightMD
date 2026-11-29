@@ -1,9 +1,9 @@
 {
-  "name": "edit-in-claude",
+  "name": "markitright",
   "owner": { "name": "Yixuan Guo" },
   "plugins": [
     {
-      "name": "edit-in-claude",
+      "name": "markitright",
       "source": "./mod",
       "description": "Edit Markdown right inside Claude Code: a live WYSIWYG side pane, quote a selection plus an instruction into the chat, jump back to every edit"
     }

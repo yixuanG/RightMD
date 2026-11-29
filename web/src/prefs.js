@@ -1,10 +1,11 @@
 // Viewer preferences: light/dark, colour scheme and interface language. They
-// live in this browser only (localStorage 'eic-prefs' = {theme, lang, scheme}),
+// live in this browser only (localStorage 'mir-prefs' = {theme, lang, scheme}),
 // and every read and write survives a blocked or empty storage. index.html
 // applies theme and scheme before first paint with the same rules, so the page
 // never flashes the wrong colours. Keep the two in step.
-const KEY = 'eic-prefs'
-const HARNESS_KEY = 'eic-harness'
+const KEY = 'mir-prefs'
+const LEGACY_KEY = 'eic-prefs'
+const HARNESS_KEY = 'mir-harness'
 const THEMES = ['system', 'light', 'dark']
 const LANGS = ['system', 'zh', 'en']
 export const SCHEMES = ['auto', 'neutral', 'claude', 'codex']
@@ -12,7 +13,16 @@ export const SCHEMES = ['auto', 'neutral', 'claude', 'codex']
 function load() {
   let p = {}
   try {
-    p = JSON.parse(localStorage.getItem(KEY) || '{}') || {}
+    let saved = localStorage.getItem(KEY)
+    const legacy = localStorage.getItem(LEGACY_KEY)
+    if (legacy !== null) {
+      if (saved === null) {
+        saved = legacy
+        localStorage.setItem(KEY, saved)
+      }
+      localStorage.removeItem(LEGACY_KEY)
+    }
+    p = JSON.parse(saved || '{}') || {}
   } catch {}
   return {
     theme: THEMES.includes(p.theme) ? p.theme : 'system',
@@ -54,7 +64,7 @@ export function resolveScheme(scheme = prefs.scheme) {
 const systemDark = matchMedia('(prefers-color-scheme: dark)')
 
 // The look in effect, written to <html data-theme="light|dark" data-scheme="…">.
-// A change to either is announced as the window event 'eic-theme', so parts that
+// A change to either is announced as the window event 'mir-theme', so parts that
 // paint their own colours (code blocks, Mermaid diagrams) can redraw.
 export function applyTheme() {
   const root = document.documentElement
@@ -63,7 +73,7 @@ export function applyTheme() {
   const changed = root.dataset.theme !== theme || root.dataset.scheme !== scheme
   root.dataset.theme = theme
   root.dataset.scheme = scheme
-  if (changed) dispatchEvent(new CustomEvent('eic-theme', { detail: theme }))
+  if (changed) dispatchEvent(new CustomEvent('mir-theme', { detail: theme }))
   return theme
 }
 

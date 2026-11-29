@@ -1,18 +1,18 @@
-# EditInClaude
+# MarkItRight
 
 English | [简体中文](README.zh-CN.md)
 
-[![CI](https://github.com/yixuanG/edit-in-claude/actions/workflows/ci.yml/badge.svg)](https://github.com/yixuanG/edit-in-claude/actions/workflows/ci.yml)
+[![CI](https://github.com/yixuanG/markitright/actions/workflows/ci.yml/badge.svg)](https://github.com/yixuanG/markitright/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D22.12-brightgreen.svg)](package.json)
 
 Local-first WYSIWYG Markdown side editor for Claude Code (CLI and Desktop): edit `.md` files beside the chat, press `⌘L` to quote a selection with an instruction into the conversation, and jump back to every edit the agent makes.
 
-![EditInClaude demo](docs/demo.gif)
+![MarkItRight demo](docs/demo.gif)
 
 ## Why
 
-Writing specs, design docs, or notes with a coding agent usually means bouncing between Claude Code and VS Code or Typora, copying snippets back and forth, and hunting for what the agent changed on disk. EditInClaude puts a live Markdown editor right next to the chat so both you and Claude work on the same file with conflict-safe sync, structured selection quotes, and one-click jump-back highlights.
+Writing specs, design docs, or notes with a coding agent usually means bouncing between Claude Code and VS Code or Typora, copying snippets back and forth, and hunting for what the agent changed on disk. MarkItRight puts a live Markdown editor right next to the chat so both you and Claude work on the same file with conflict-safe sync, structured selection quotes, and one-click jump-back highlights.
 
 ## Features
 
@@ -23,7 +23,7 @@ Writing specs, design docs, or notes with a coding agent usually means bouncing 
 - **Conflict-safe local sync**: every write checks `baseHash` under a per-path lock, external edits stream over SSE, and concurrent changes open a diff bar (load disk version vs. overwrite) instead of silently clobbering edits.
 - **Claude Code Desktop integration**: `/md` side pane, inline "open in editor" links under completed `Write` and `Edit` tool calls, and a `--keep-alive` Preview relay for side-by-side editing.
 
-> Note: EditInClaude 0.1.0 is Markdown/text-only (`.md`, `.markdown`, `.mdx`, `.txt`). The editor UI is available in English and Chinese and follows the browser language by default.
+> Note: MarkItRight 0.2.0 is Markdown/text-only (`.md`, `.markdown`, `.mdx`, `.txt`). The editor UI is available in English and Chinese and follows the browser language by default.
 
 ## Quick start
 
@@ -34,17 +34,17 @@ Writing specs, design docs, or notes with a coding agent usually means bouncing 
 
 ### Install from source
 
-EditInClaude is not published on npm yet. Clone the repository, build the web UI, and install the Claude Code mod:
+Clone the repository, build the web UI, and install the Claude Code mod:
 
 ```bash
-git clone https://github.com/yixuanG/edit-in-claude.git
-cd edit-in-claude
+git clone https://github.com/yixuanG/markitright.git
+cd markitright
 npm install
 npm run build
 npm run install-mod
 ```
 
-`npm run install-mod` copies `mod/` into `~/.claude/dev-mods/<session>/edit-in-claude` for your most recent Claude Code session and writes `~/.claude/edit-in-claude/config.json` with this checkout's `server/index.mjs` and `node` paths.
+`npm run install-mod` installs the MarkItRight plugin in Claude Code's user scope and writes `~/.markitright/config.json` with this checkout's `server/index.mjs` and `node` paths.
 
 To target a specific session:
 
@@ -62,13 +62,13 @@ npm run install-mod -- --session <session-id>
 ### Standalone mode (without the mod)
 
 ```bash
-EDIT_IN_CLAUDE_ROOT=~/notes npm start
+MARKITRIGHT_ROOT=~/notes npm start
 ```
 
-The server binds `127.0.0.1:4517` and writes a per-run token to `~/.claude/edit-in-claude/token-4517` (mode `0600`). Open the URL with the token once to exchange it for an `HttpOnly` session cookie:
+The server binds `127.0.0.1:4517` and writes a per-run token to `~/.markitright/token-4517` (mode `0600`). Open the URL with the token once to exchange it for an `HttpOnly` session cookie:
 
 ```bash
-echo "http://127.0.0.1:4517/?t=$(cat ~/.claude/edit-in-claude/token-4517)"
+echo "http://127.0.0.1:4517/?t=$(cat ~/.markitright/token-4517)"
 ```
 
 ## Usage
@@ -110,17 +110,17 @@ Selected passage from the editor
 
 | Environment variable | Default | Description |
 | --- | --- | --- |
-| `EDIT_IN_CLAUDE_ROOT` | `cwd` | Workspace directory for relative paths and file listing |
-| `EDIT_IN_CLAUDE_PORT` | `4517` | Listen port on `127.0.0.1` (standalone server; the mod currently connects to `4517`) |
-| `EDIT_IN_CLAUDE_TOKEN` | random per run | Fixed session token (still written to `~/.claude/edit-in-claude/token-<port>`) |
-| `EDIT_IN_CLAUDE_SERVER` | `~/.claude/edit-in-claude/config.json` | Override the mod's path to `server/index.mjs` |
-| `EDIT_IN_CLAUDE_NODE` | `config.json` (or `node`) | Override the `node` binary used by the mod |
+| `MARKITRIGHT_ROOT` | `cwd` | Workspace directory for relative paths and file listing |
+| `MARKITRIGHT_PORT` | `4517` | Listen port on `127.0.0.1` (standalone server; the mod currently connects to `4517`) |
+| `MARKITRIGHT_TOKEN` | random per run | Fixed session token (still written to `~/.markitright/token-<port>`) |
+| `MARKITRIGHT_SERVER` | `~/.markitright/config.json` | Override the mod's path to `server/index.mjs` |
+| `MARKITRIGHT_NODE` | `config.json` (or `node`) | Override the `node` binary used by the mod |
 
-Runtime files live in `~/.claude/edit-in-claude/` (`config.json` and per-port `token-<port>`).
+Runtime files live in `~/.markitright/` (`config.json` and per-port `token-<port>`).
 
 ## How it works
 
-EditInClaude runs entirely on your machine across three layers:
+MarkItRight runs entirely on your machine across three layers:
 
 - **`mod/`** (`mod/hooks/register.tsx`) — spawns `server/index.mjs` for the session's `cwd`, polls `/api/quotes` every 600ms, delivers quotes into the chat, and registers `/md`, `/md-locate`, `md_locate`, and `md_status`.
 - **`server/`** (`server/index.mjs`) — Node.js HTTP + SSE bridge on `127.0.0.1:4517` serving `web/dist`, hash-checked file reads/writes, file watching, and the quote queue.
@@ -130,11 +130,11 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for module boundaries and data flows, [do
 
 ## Security
 
-EditInClaude is a single-user local service and must never be exposed beyond loopback.
+MarkItRight is a single-user local service and must never be exposed beyond loopback.
 
 - **Loopback + Host guard**: binds `127.0.0.1` only and rejects requests whose `Host` is not `127.0.0.1:<port>` or `localhost:<port>`.
-- **Per-run token + CSRF header**: API routes require the token from `~/.claude/edit-in-claude/token-<port>` (`0600`), exchanged once via `/?t=<token>` for an `HttpOnly; SameSite=Strict` cookie (or claimed via the 15s same-origin `preview-arm`/`preview-claim` handshake); mutating routes also require `x-edit-in-claude: 1`.
-- **Extension checks + sandboxed rendering**: reads and writes allow only `.md`, `.markdown`, `.mdx`, and `.txt` after resolving symlinks (the token, not `EDIT_IN_CLAUDE_ROOT`, is the access boundary for absolute paths). Images from `/api/asset` carry `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox` and `nosniff`; Mermaid runs with `securityLevel: 'strict'` and renders as an `<img>`.
+- **Per-run token + CSRF header**: API routes require the token from `~/.markitright/token-<port>` (`0600`), exchanged once via `/?t=<token>` for an `HttpOnly; SameSite=Strict` cookie (or claimed via the 15s same-origin `preview-arm`/`preview-claim` handshake); mutating routes also require `x-markitright: 1`.
+- **Extension checks + sandboxed rendering**: reads and writes allow only `.md`, `.markdown`, `.mdx`, and `.txt` after resolving symlinks (the token, not `MARKITRIGHT_ROOT`, is the access boundary for absolute paths). Images from `/api/asset` carry `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox` and `nosniff`; Mermaid runs with `securityLevel: 'strict'` and renders as an `<img>`.
 
 See [SECURITY.md](SECURITY.md) for the full threat model, known limits, and vulnerability reporting.
 
@@ -146,4 +146,4 @@ Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for local deve
 
 [MIT](LICENSE)
 
-> EditInClaude is an independent open-source project and is not affiliated with or endorsed by Anthropic.
+> MarkItRight is an independent open-source project and is not affiliated with or endorsed by Anthropic.

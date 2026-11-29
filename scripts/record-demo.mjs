@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Reproducible demo GIF recorder for EditInClaude.
+// Reproducible demo GIF recorder for MarkItRight.
 //
 // Starts a throwaway local bridge on an ephemeral port (4530-4588), launches
 // headless Chrome over the DevTools protocol in light mode, drives the real
@@ -19,6 +19,8 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+
+import { BRIDGE_ENV, BRIDGE_ENV_PREFIX, BRIDGE_TOKEN_HEADER, BRIDGE_WRITE_HEADER, PRODUCT_SLUG } from '../server/product.mjs'
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const DIST_INDEX = path.join(REPO, 'web/dist/index.html')
@@ -143,7 +145,7 @@ async function main() {
   const debugPort = port + 1
   const token = 'demo-' + Math.random().toString(36).slice(2)
 
-  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'edit-in-claude-demo-'))
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), `${PRODUCT_SLUG}-demo-`))
   const root = path.join(tmp, 'workspace')
   const profile = path.join(tmp, 'chrome-profile')
   const fakeHome = path.join(tmp, 'home')
@@ -163,9 +165,9 @@ async function main() {
     env: {
       ...process.env,
       HOME: fakeHome,
-      EDIT_IN_CLAUDE_PORT: String(port),
-      EDIT_IN_CLAUDE_ROOT: root,
-      EDIT_IN_CLAUDE_TOKEN: token,
+      [BRIDGE_ENV.port]: String(port),
+      [BRIDGE_ENV.root]: root,
+      [BRIDGE_ENV.token]: token,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
@@ -179,6 +181,7 @@ async function main() {
       `--window-size=${VIEWPORT.width},${VIEWPORT.height}`,
       '--no-first-run',
       '--no-default-browser-check',
+      '--use-mock-keychain', // Keep test cookies out of the system keychain on macOS.
       '--disable-gpu',
       '--hide-scrollbars',
       'about:blank',
@@ -215,7 +218,7 @@ async function main() {
   let ws = null
   try {
     await new Promise((resolve, reject) => {
-      server.stdout.on('data', (d) => String(d).includes('EDIT_IN_CLAUDE_READY') && resolve())
+      server.stdout.on('data', (d) => String(d).includes(`${BRIDGE_ENV_PREFIX}_READY`) && resolve())
       server.stderr.on('data', (d) => process.stderr.write(`[server] ${d}`))
       server.on('exit', (code) => reject(new Error(`server exited ${code}`)))
     })
@@ -265,8 +268,8 @@ async function main() {
       const res = await fetch(`http://127.0.0.1:${port}${urlPath}`, {
         method,
         headers: {
-          'x-edit-in-claude-token': token,
-          ...(method !== 'GET' ? { 'x-edit-in-claude': '1', 'content-type': 'application/json' } : {}),
+          [BRIDGE_TOKEN_HEADER]: token,
+          ...(method !== 'GET' ? { [BRIDGE_WRITE_HEADER]: '1', 'content-type': 'application/json' } : {}),
         },
         body: body !== undefined ? JSON.stringify(body) : undefined,
       })
@@ -293,7 +296,7 @@ async function main() {
     // Pin the editor's own settings so the recording never depends on this
     // machine's language or theme: English UI, light theme.
     await send('Page.addScriptToEvaluateOnNewDocument', {
-      source: `try { localStorage.setItem('eic-prefs', JSON.stringify({ theme: 'light', lang: 'en' })) } catch {}`,
+      source: `try { localStorage.setItem('mir-prefs', JSON.stringify({ theme: 'light', lang: 'en' })) } catch {}`,
     })
 
     const url = `http://127.0.0.1:${port}/?t=${encodeURIComponent(token)}&file=${encodeURIComponent(docPath)}`
@@ -311,7 +314,7 @@ async function main() {
     await evaluate(`(() => {
       const style = document.createElement('style')
       style.textContent = \`
-        #eic-demo-caption {
+        #mir-demo-caption {
           position: fixed;
           left: 18px;
           bottom: 18px;
@@ -328,7 +331,7 @@ async function main() {
           box-shadow: 0 6px 20px rgba(31, 35, 41, 0.18), 0 1px 3px rgba(31, 35, 41, 0.12);
           pointer-events: none;
         }
-        #eic-demo-caption .step-num {
+        #mir-demo-caption .step-num {
           width: 21px;
           height: 21px;
           border-radius: 50%;
@@ -343,14 +346,14 @@ async function main() {
       \`
       document.head.append(style)
       const pill = document.createElement('div')
-      pill.id = 'eic-demo-caption'
+      pill.id = 'mir-demo-caption'
       pill.innerHTML = '<span class="step-num">1</span><span class="step-text">Edit Markdown in place</span>'
       document.body.append(pill)
     })()`)
 
     const setCaption = (num, text) =>
       evaluate(`(() => {
-        const el = document.querySelector('#eic-demo-caption')
+        const el = document.querySelector('#mir-demo-caption')
         el.querySelector('.step-num').textContent = ${JSON.stringify(String(num))}
         el.querySelector('.step-text').textContent = ${JSON.stringify(text)}
       })()`)
@@ -413,7 +416,7 @@ async function main() {
 
     // Wait for the real 1.2s autosave to write to disk and show "Saved"
     await waitFor(() =>
-      evaluate(`document.querySelector('#status').textContent === 'Saved' && !window.__eic.hasLocalEdits()`),
+      evaluate(`document.querySelector('#status').textContent === 'Saved' && !window.__mir.hasLocalEdits()`),
     )
     await sleep(1200)
 
@@ -557,7 +560,7 @@ async function main() {
     await sleep(1000)
 
     await apiFetch('/api/locate', 'POST', { path: docPath, lines: findChecklistLineRange(diskAfter) })
-    await waitFor(() => evaluate(`!!document.querySelector('.eic-flash-block')`))
+    await waitFor(() => evaluate(`!!document.querySelector('.mir-flash-block')`))
     await sleep(2100)
 
     // Stop capture cleanly

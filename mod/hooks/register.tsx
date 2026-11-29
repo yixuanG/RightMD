@@ -1,4 +1,4 @@
-// edit-in-claude: Claude Code mod for edit-in-claude.
+// MarkItRight mod for Claude Code.
 // - starts the local bridge server (server/index.mjs) for the session
 // - drains the editor's selection-quote queue into the main prompt box
 //   ($.prompt.fill) or sends it straight away ($.prompt.submit). The box gets a
@@ -20,13 +20,19 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, McpToolResult, PromptDecoration, Register } from 'claude-code'
 
 import type { BridgeStatus, Delivered, Staged } from '../types'
+import { readLaunchEnv } from './bridge-env.mjs'
 
-const PANE = 'edit-in-claude'
+const PANE = 'markitright'
+const RUNTIME_DIR = `.${PANE}`
+const SERVER_ENV = 'MARKITRIGHT_SERVER'
+const NODE_ENV = 'MARKITRIGHT_NODE'
+const WRITE_HEADER = `x-${PANE}`
+const TOKEN_HEADER = `${WRITE_HEADER}-token`
 const PORT = 4517
 const BASE = `http://127.0.0.1:${PORT}`
-const H = { 'content-type': 'application/json', 'x-edit-in-claude': '1' }
+const H = { 'content-type': 'application/json', [WRITE_HEADER]: '1' }
 const POLL_MS = 600
-const BUILD = 'v9'
+const BUILD = 'v10'
 const TOOL = 'md_status'
 const EDITABLE_FILE = /\.(md|markdown|mdx|txt)$/i
 // Files this editor opens in place of the desktop app's own file pane. Plain text stays there.
@@ -38,19 +44,19 @@ const VIEW = 'ccd_view'
 const EDITOR_ORIGIN = new RegExp(`^http://(localhost|127\\.0\\.0\\.1):${PORT}$`)
 
 const status = atom(
-  { plugin: 'edit-in-claude', key: 'status' } as const,
+  { plugin: 'markitright', key: 'status' } as const,
   { up: false, root: '', current: '', currentAbs: '', pending: 0 } as BridgeStatus,
   { shape: 'status-1' },
 )
-const delivered = atom({ plugin: 'edit-in-claude', key: 'delivered' } as const, [] as Delivered[], {
+const delivered = atom({ plugin: 'markitright', key: 'delivered' } as const, [] as Delivered[], {
   shape: 'delivered-1',
 })
 // References put in the prompt box, waiting for the prompt that carries them.
 // Kept in session state so a mod reload does not lose a quote already shown.
-const staged = atom({ plugin: 'edit-in-claude', key: 'staged' } as const, [] as Staged[], { shape: 'staged-2' })
+const staged = atom({ plugin: 'markitright', key: 'staged' } as const, [] as Staged[], { shape: 'staged-2' })
 // The chips now standing in the prompt box, in the order they appear; null until the
 // box has been seen (then the band shows every staged quote).
-const shown = atom({ plugin: 'edit-in-claude', key: 'shown' } as const, null as string[] | null, { shape: 'shown-1' })
+const shown = atom({ plugin: 'markitright', key: 'shown' } as const, null as string[] | null, { shape: 'shown-1' })
 const STAGED_MAX = 20
 const STAGED_TTL = 24 * 60 * 60 * 1000
 
@@ -177,7 +183,7 @@ function errText(text: string): string {
 }
 
 // The bridge refuses /api calls without its per-instance token, which the server
-// writes to ~/.claude/edit-in-claude/token-<port> (0600). Read it lazily; on a 401 the
+// writes to ~/.markitright/token-<port> (0600). Read it lazily; on a 401 the
 // server was restarted with a new token, so read it again and retry once.
 let token = ''
 // The person's home. `$.process.hookEnv()` carries only Claude's own variables, so it is
@@ -186,7 +192,7 @@ const getHome = ($: EngineInterface) => $.env.get('HOME').then((h) => h ?? '', (
 async function loadToken($: EngineInterface): Promise<string> {
   const home = await getHome($)
   if (!home) return ''
-  const r = await $.process.run(['cat', `${home}/.claude/edit-in-claude/token-${PORT}`]).catch(() => null)
+  const r = await $.process.run(['cat', `${home}/${RUNTIME_DIR}/token-${PORT}`]).catch(() => null)
   const loaded = r?.exitCode === 0 ? r.stdout.trim() : ''
   if (loaded && token && loaded !== token) {
     parked.clear()
@@ -197,7 +203,7 @@ async function loadToken($: EngineInterface): Promise<string> {
 }
 type Init = { method?: string; headers?: Record<string, string>; body?: string }
 async function bridge($: EngineInterface, p: string, init: Init = {}) {
-  const go = (t: string) => $.http.fetch(`${BASE}${p}`, { ...init, headers: { ...(init.headers ?? {}), 'x-edit-in-claude-token': t } })
+  const go = (t: string) => $.http.fetch(`${BASE}${p}`, { ...init, headers: { ...(init.headers ?? {}), [TOKEN_HEADER]: t } })
   const sentToken = token || (await loadToken($))
   const r = await go(sentToken)
   if (r.status !== 401) return r
@@ -280,17 +286,17 @@ async function findNode($: EngineInterface, home: string): Promise<string> {
 }
 
 // Where the bridge lives, found with no setup step:
-//   1. EDIT_IN_CLAUDE_SERVER from the session environment
+//   1. MARKITRIGHT_SERVER from the session environment
 //   2. the server beside this mod, when the mod runs from the repository (installed from
 //      the checkout's folder, or from a clone of the repository)
-//   3. ~/.claude/edit-in-claude/config.json, written by `npm run install-mod`
-// The node that runs it: EDIT_IN_CLAUDE_NODE, else the config's, else one found on the machine.
+//   3. ~/.markitright/config.json, written by `npm run install-mod`
+// The node that runs it: MARKITRIGHT_NODE, else the config's, else one found on the machine.
 export async function resolveLaunch($: EngineInterface): Promise<{ node: string; server: string } | null> {
   if (launch) return launch
   const found = await findLaunch($)
   if ('error' in found) {
     launchError = found.error
-    $.ui.log(`edit-in-claude: ${launchError}`, { to: 'debug' })
+    $.ui.log(`${PANE}: ${launchError}`, { to: 'debug' })
     return null
   }
   launch = found
@@ -301,25 +307,26 @@ export async function resolveLaunch($: EngineInterface): Promise<{ node: string;
 export async function findLaunch($: EngineInterface): Promise<{ node: string; server: string } | { error: string }> {
   const home = await getHome($)
   let cfg: { server?: string; node?: string } = {}
-  const r = home ? await $.process.run(['cat', `${home}/.claude/edit-in-claude/config.json`]).catch(() => null) : null
+  const r = home ? await $.process.run(['cat', `${home}/${RUNTIME_DIR}/config.json`]).catch(() => null) : null
   if (r?.exitCode === 0) {
     try {
       cfg = JSON.parse(r.stdout) as typeof cfg
     } catch {}
   }
-  let server = (await $.env.get('EDIT_IN_CLAUDE_SERVER').catch(() => undefined)) ?? ''
+  const env = await readLaunchEnv($)
+  let server = env.server ?? ''
   if (!server) {
     const root = (await $.process.hookEnv().catch(() => ({}) as Record<string, string>)).CLAUDE_PLUGIN_ROOT
     const beside = root ? normalizePath(`${root}/../server/index.mjs`) : ''
     if (beside && (await isFile($, beside))) server = beside
   }
   if (!server && cfg.server && (await isFile($, cfg.server))) server = cfg.server
-  if (!server) return { error: '没有找到编辑器服务：从仓库安装这个插件，或设置 EDIT_IN_CLAUDE_SERVER=/path/to/server/index.mjs' }
+  if (!server) return { error: `没有找到编辑器服务：从仓库安装这个插件，或设置 ${SERVER_ENV}=/path/to/server/index.mjs` }
   const node =
-    (await $.env.get('EDIT_IN_CLAUDE_NODE').catch(() => undefined)) ||
+    env.node ||
     (cfg.node && (await isFile($, cfg.node)) ? cfg.node : '') ||
     (await findNode($, home))
-  if (!node) return { error: '没有找到 Node.js 22.12 或更新的版本：装好后重开会话，或设置 EDIT_IN_CLAUDE_NODE=/path/to/node' }
+  if (!node) return { error: `没有找到 Node.js 22.12 或更新的版本：装好后重开会话，或设置 ${NODE_ENV}=/path/to/node` }
   return { node, server }
 }
 
@@ -332,13 +339,13 @@ async function ensureServer($: EngineInterface, cwd: string) {
     return
   }
   const base = await $.process.hookEnv().catch(() => ({}) as Record<string, string>)
-  const env = { ...base, EDIT_IN_CLAUDE_ROOT: cwd, EDIT_IN_CLAUDE_PORT: String(PORT) }
+  const env = { ...base, MARKITRIGHT_ROOT: cwd, MARKITRIGHT_PORT: String(PORT) }
   void (async () => {
     try {
       const child = $.process.spawn({ argv: [target.node, target.server], env })
-      for await (const { text } of child) $.ui.log(`edit-in-claude: ${text.trim()}`, { to: 'debug' })
+      for await (const { text } of child) $.ui.log(`${PANE}: ${text.trim()}`, { to: 'debug' })
     } catch (err) {
-      $.ui.log(`edit-in-claude: server failed to start: ${String(err)}`, { to: 'debug' })
+      $.ui.log(`${PANE}: server failed to start: ${String(err)}`, { to: 'debug' })
     } finally {
       spawning = false
     }
@@ -723,13 +730,13 @@ export const register: Register = (on) => {
     const started = await next(e)
     await $.tool.register({
       name: TOOL,
-      description: 'edit-in-claude diagnostics: the side editor bridge status, quote queue and the last delivery reports. Read-only.',
+      description: 'MarkItRight diagnostics: the side editor bridge status, quote queue and the last delivery reports. Read-only.',
       isDeferred: true,
     })
     await $.tool.register({
       name: 'md_locate',
       description:
-        'Show a passage to the person in the edit-in-claude side Markdown editor: opens the file there if needed, scrolls to the passage and flashes it. Use after editing a file the person is looking at, to point at what changed. Give `text` (a verbatim excerpt) or `lines` ("12" or "12-14"), or both.',
+        'Show a passage to the person in the MarkItRight side Markdown editor: opens the file there if needed, scrolls to the passage and flashes it. Use after editing a file the person is looking at, to point at what changed. Give `text` (a verbatim excerpt) or `lines` ("12" or "12-14"), or both.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -753,7 +760,7 @@ export const register: Register = (on) => {
     return started
   })
 
-  on('tool.run', { tool: 'mcp__edit-in-claude__md_status' }, async ($) => {
+  on('tool.run', { tool: 'mcp__markitright__md_status' }, async ($) => {
     const r = await bridge($, `/api/mod-report`).catch((err: unknown) => ({ ok: false, text: String(err) }))
     // `launch`: where the bridge would start from now, looked up afresh
     const found = await findLaunch($)
@@ -955,7 +962,7 @@ export const register: Register = (on) => {
     return { text: r.ok ? `已在 ${target.path === s.currentAbs ? s.current : target.path} 里定位` : `定位失败：${errText(r.text)}` }
   })
 
-  on('tool.run', { tool: 'mcp__edit-in-claude__md_locate' }, async ($, e) => {
+  on('tool.run', { tool: 'mcp__markitright__md_locate' }, async ($, e) => {
     const raw = e as { path?: string; text?: string; lines?: string; input?: { path?: string; text?: string; lines?: string } }
     const input = raw.input ?? raw
     const s = await read($, status)
@@ -980,7 +987,7 @@ export const register: Register = (on) => {
     const r = await openInEditor($, path, { lines })
     if (!r.ok) return next(e)
     return {
-      result: `Opened ${r.rel} in EditInClaude, the Markdown editor docked in the right-hand pane${lines ? `, at line ${lines}` : ''}.`,
+      result: `Opened ${r.rel} in MarkItRight, the Markdown editor docked in the right-hand pane${lines ? `, at line ${lines}` : ''}.`,
     }
   })
 

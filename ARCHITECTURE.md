@@ -101,8 +101,8 @@ factory, so `files.js` can call `ctx.tabs.add(file)` without a dependency edge.
 | `mod/types/index.d.ts` | atom shapes |
 | `mod/.claude-plugin/plugin.json` | manifest |
 
-`register.tsx` resolves the server at runtime (`EDIT_IN_CLAUDE_SERVER`, else
-`~/.claude/edit-in-claude/config.json`, written by `npm run install-mod`) so a
+`register.tsx` resolves the server at runtime (`MARKITRIGHT_SERVER`, else
+`~/.markitright/config.json`, written by `npm run install-mod`) so a
 checkout can live anywhere.
 
 ## Adding things

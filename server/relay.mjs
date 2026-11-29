@@ -10,11 +10,11 @@ import http from 'node:http'
 import { HOST, PORT, PREVIEW_ARM_MS, tokenFile } from './config.mjs'
 import { httpError } from './errors.mjs'
 import { readRawBody, send, serveStatic } from './http.mjs'
-import { BRIDGE_ENV_PREFIX, BRIDGE_TOKEN_HEADER, BRIDGE_WRITE_HEADER } from './product.mjs'
+import { BRIDGE_ENV_PREFIX, BRIDGE_TOKEN_HEADER, BRIDGE_WRITE_HEADER, bridgeCookie } from './product.mjs'
 import { getRoot } from './store.mjs'
 
 export function startRelay(relayPort) {
-  const relayCookie = `eic_${relayPort}`
+  const relayCookie = bridgeCookie(relayPort)
   const relayToken = crypto.randomBytes(24).toString('base64url')
   const makeCookie = () => `${relayCookie}=${relayToken}; Path=/; HttpOnly; SameSite=Strict`
   let armUntil = Date.now() + PREVIEW_ARM_MS

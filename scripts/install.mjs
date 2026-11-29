@@ -6,14 +6,15 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { CLAUDE_HOME_DIR, PRODUCT_SLUG } from '../server/product.mjs'
+import { CLAUDE_HOME_DIR, LEGACY_PRODUCT_SLUG, PRODUCT_SLUG } from '../server/product.mjs'
 import { editCodexConfig } from './codex-config.mjs'
+import { removeLegacyRuntime } from './legacy-runtime.mjs'
 
 const repo = fileURLToPath(new URL('..', import.meta.url))
 const modInstaller = path.join(repo, 'scripts', 'install-mod.mjs')
 const entry = { command: process.execPath, args: [path.join(repo, 'adapters', 'mcp', 'server.mjs')] }
 const harnesses = ['claude', 'codex', 'antigravity']
-const usage = 'Usage: npm run install-harness -- [--harness claude|codex|antigravity|all] [--dry-run] [--uninstall] [--home <dir>]'
+const usage = `Usage: ${PRODUCT_SLUG} install [--harness claude|codex|antigravity|all] [--dry-run] [--uninstall] [--home <dir>]`
 const exists = (file, mode) => fs.access(file, mode).then(() => true, () => false)
 
 function parseArgs(args) {
@@ -111,13 +112,15 @@ function editAntigravityConfig(prior, uninstall) {
   const data = jsonObject(prior, 'the Antigravity config')
   const servers = Object.hasOwn(data, 'mcpServers') ? data.mcpServers : {}
   if (!servers || typeof servers !== 'object' || Array.isArray(servers)) throw new Error('mcpServers must be a JSON object')
+  const hasLegacy = Object.hasOwn(servers, LEGACY_PRODUCT_SLUG)
   if (uninstall) {
-    if (!Object.hasOwn(servers, PRODUCT_SLUG)) return prior
+    if (!hasLegacy && !Object.hasOwn(servers, PRODUCT_SLUG)) return prior
     delete servers[PRODUCT_SLUG]
   } else {
-    if (JSON.stringify(servers[PRODUCT_SLUG]) === JSON.stringify(entry)) return prior
+    if (!hasLegacy && JSON.stringify(servers[PRODUCT_SLUG]) === JSON.stringify(entry)) return prior
     servers[PRODUCT_SLUG] = entry
   }
+  delete servers[LEGACY_PRODUCT_SLUG]
   data.mcpServers = servers
   return JSON.stringify(data, null, 2) + '\n'
 }
@@ -139,30 +142,16 @@ async function updateMcp(name, file, options) {
   console.log(`${name}: ${actions[options.dryRun ? 0 : 1]} ${PRODUCT_SLUG} in ${file}`)
 }
 
-async function updateClaude(dir, options) {
-  let command = process.execPath
-  let args = [modInstaller]
-  if (options.uninstall) {
-    const marketplaceFile = path.join(repo, '.claude-plugin', 'marketplace.json')
-    const marketplace = jsonObject(await readText(marketplaceFile), marketplaceFile)
-    if (!marketplace.name) throw new Error(`${marketplaceFile} has no marketplace name`)
-    const id = `${PRODUCT_SLUG}@${marketplace.name}`
-    const file = path.join(dir, 'plugins', 'installed_plugins.json')
-    const installed = jsonObject(await readText(file), file)
-    if (!installed.plugins?.[id]?.some((plugin) => plugin.scope === 'user')) {
-      console.log(`claude: ${id} is already absent from user scope`)
-      return
-    }
-    command = claudeCommand()
-    args = ['plugin', 'uninstall', id, '--scope', 'user', '--keep-data']
-  }
+function updateClaude(options) {
+  const args = [modInstaller]
+  if (options.uninstall) args.push('--uninstall')
   if (options.dryRun) {
-    console.log(`claude: would run ${[command, ...args].join(' ')}`)
+    console.log(`claude: would run ${[process.execPath, ...args].join(' ')}`)
     return
   }
   const env = { ...process.env, HOME: options.home }
   if (options.explicitHome) delete env.CLAUDE_CONFIG_DIR
-  const result = spawnSync(command, args, { env, stdio: 'inherit' })
+  const result = spawnSync(process.execPath, args, { env, stdio: 'inherit' })
   if (result.error) throw result.error
   if (result.status !== 0) process.exitCode = result.status || 1
 }
@@ -178,8 +167,11 @@ async function main() {
     options.harness ? [options.harness] : await detect(options, config)
   if (!targets.length) console.log('No supported harnesses detected. ' + usage)
   for (const name of targets) {
-    if (name === 'claude') await updateClaude(config.claude, options)
+    if (name === 'claude') updateClaude(options)
     else await updateMcp(name, config[name], options)
+  }
+  if (!options.dryRun && !process.exitCode && targets.some((name) => name !== 'claude')) {
+    await removeLegacyRuntime(options.home)
   }
 }
 

@@ -40,7 +40,7 @@ export function createQuote(ctx) {
     const lifecycle = new AbortController()
     const { signal } = lifecycle
     ctx.locate.cancelPendingClear()
-    view.dispatch(view.state.tr.setMeta(hlKey, { from, to, cls: 'eic-hl' }))
+    view.dispatch(view.state.tr.setMeta(hlKey, { from, to, cls: 'mir-hl' }))
     const input = h('textarea', { rows: 2, 'aria-label': t('quote.inputAria'), placeholder: t('quote.placeholder') })
     const error = h('div', { class: 'qp-error', role: 'status', hidden: true })
     // Shown when no chat is listening for quotes (any harness without the composer

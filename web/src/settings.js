@@ -1,7 +1,7 @@
 // The settings menu behind the gear button: light/dark, colour scheme and
 // interface language. Appearance and scheme repaint at once and leave the menu
 // open, so choices can be compared (code blocks and Mermaid diagrams redraw on
-// the 'eic-theme' event). A language change reloads the page, after saving.
+// the 'mir-theme' event). A language change reloads the page, after saving.
 import { $, h, toast } from './dom.js'
 import { iconSettings } from './icons.js'
 import { t } from './i18n.js'

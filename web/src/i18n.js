@@ -223,4 +223,4 @@ export function t(key, vars) {
 }
 
 // CSS-drawn labels (the editor toolbar's AI button) read their text from here.
-document.documentElement.style.setProperty('--eic-ai-label', JSON.stringify(t('ai.edit')))
+document.documentElement.style.setProperty('--mir-ai-label', JSON.stringify(t('ai.edit')))

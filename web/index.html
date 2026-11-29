@@ -3,18 +3,29 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Markdown</title>
+    <title>MarkItRight</title>
     <script>
       // Same keys and rules as src/prefs.js; runs before the stylesheet paints.
       ;(function () {
         var d = document.documentElement
         var p = {}
         var h = ''
-        try { p = JSON.parse(localStorage.getItem('eic-prefs') || '{}') || {} } catch (e) {}
+        try {
+          var saved = localStorage.getItem('mir-prefs')
+          var legacy = localStorage.getItem('eic-prefs')
+          if (legacy !== null) {
+            if (saved === null) {
+              saved = legacy
+              localStorage.setItem('mir-prefs', saved)
+            }
+            localStorage.removeItem('eic-prefs')
+          }
+          p = JSON.parse(saved || '{}') || {}
+        } catch (e) {}
         try {
           h = new URLSearchParams(location.search).get('harness') || ''
-          if (h) sessionStorage.setItem('eic-harness', h)
-          else h = sessionStorage.getItem('eic-harness') || ''
+          if (h) sessionStorage.setItem('mir-harness', h)
+          else h = sessionStorage.getItem('mir-harness') || ''
         } catch (e) {}
         h = h.toLowerCase()
         var s = p.scheme

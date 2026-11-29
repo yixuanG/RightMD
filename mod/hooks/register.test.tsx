@@ -6,7 +6,7 @@ type On = Parameters<TestBody>[1]
 type McpCall = { server: string; tool: string; args: Record<string, unknown> }
 
 const toolRow = {
-  plugin: 'edit-in-claude',
+  plugin: 'markitright',
   surface: 'desktop',
   component: 'ToolUse',
   requestId: 'markdown-write',
@@ -33,9 +33,9 @@ const ran = (stdout: string, exitCode = 0) => ({
 
 // The machine as the mod's lookup sees it: HOME, the plugin's own folder, which files
 // exist, the config file if any, which node binaries run (and their versions), nvm's list.
-type Machine = { root?: string; files?: string[]; config?: object; nodes?: Record<string, string>; nvm?: string[] }
+type Machine = { root?: string; files?: string[]; config?: object; nodes?: Record<string, string>; nvm?: string[]; env?: Record<string, string> }
 function machine(on: On, m: Machine) {
-  mock.env(on, { HOME: '/home/me' })
+  mock.env(on, { HOME: '/home/me', ...m.env })
   on('process.hookEnv', () => ({ value: (m.root ? { CLAUDE_PLUGIN_ROOT: m.root } : {}) as Record<string, string> }))
   on('process.run', (_, e) => {
     const [cmd = '', arg = ''] = e.argv
@@ -127,7 +127,7 @@ test('a Markdown file linked from a desktop reply opens in the right-hand editor
   await start($)
   const text =
     'See [plan](docs/plan.md:12) and [a.ts](src/a.ts:3), `[code](x.md)`, ![pic](i.md), [web](https://example.com/README.md) and [notes](<~/设计 方案.md>).'
-  const reply = { plugin: 'edit-in-claude', surface: 'desktop', component: 'AssistantMessage', requestId: 'm1' } as const
+  const reply = { plugin: 'markitright', surface: 'desktop', component: 'AssistantMessage', requestId: 'm1' } as const
   const block = await $.ui.mount({ ...reply, props: { text, isFirstOfReply: true } })
   const md = await block.find({ type: 'Markdown', key: 'reply' })
   const plan = 'file:///workspace/docs/plan.md#L12'
@@ -185,7 +185,7 @@ test('Claude showing a Markdown file in the file pane gets the editor instead', 
   const show = (path: string) => $.tool.call({ tool: 'mcp__ccd_view__show_pane', tool_use_id: `show-${path}`, pane: 'file', path, line: 4 })
 
   const r = await show('docs/plan.md')
-  expect(r.result).toBe('Opened docs/plan.md in EditInClaude, the Markdown editor docked in the right-hand pane, at line 4.')
+  expect(r.result).toBe('Opened docs/plan.md in MarkItRight, the Markdown editor docked in the right-hand pane, at line 4.')
   expect(opened(calls)?.searchParams.get('lines')).toBe('4')
 
   expect((await show('src/a.ts')).result).toBe('the app file pane')
@@ -223,13 +223,13 @@ test('the bridge is found beside the mod, else from the config, with no setup st
   machine(on, m)
   // md_status reports the lookup as it stands now
   const findLaunch = async () => {
-    const r = await $.tool.run({ tool: 'mcp__edit-in-claude__md_status', tool_use_id: 'status' })
+    const r = await $.tool.run({ tool: 'mcp__markitright__md_status', tool_use_id: 'status' })
     return (JSON.parse(String(r.result)) as { launch: unknown }).launch
   }
   expect(await findLaunch()).toEqual({ node: 'node', server: '/repo/server/index.mjs' })
 
   // A copy in a session's mods folder has no server beside it: the config names one.
-  m.root = '/home/me/.claude/dev-mods/s1/edit-in-claude'
+  m.root = '/home/me/.claude/dev-mods/s1/markitright'
   m.config = { server: '/repo/server/index.mjs', node: '/opt/node' }
   m.files = ['/repo/server/index.mjs', '/opt/node']
   expect(await findLaunch()).toEqual({ node: '/opt/node', server: '/repo/server/index.mjs' })
@@ -246,6 +246,18 @@ test('the bridge is found beside the mod, else from the config, with no setup st
   expect(await findLaunch()).toHaveProperty('error')
   m.files = []
   expect(await findLaunch()).toHaveProperty('error')
+})
+
+test('legacy launch environment works and the new names take precedence', async ($, on) => {
+  machine(on, {
+    env: {
+      EDIT_IN_CLAUDE_SERVER: '/legacy/server.mjs',
+      EDIT_IN_CLAUDE_NODE: '/legacy/node',
+      MARKITRIGHT_NODE: '/current/node',
+    },
+  })
+  const result = await $.tool.run({ tool: 'mcp__markitright__md_status', tool_use_id: 'status' })
+  expect(JSON.parse(String(result.result)).launch).toEqual({ server: '/legacy/server.mjs', node: '/current/node' })
 })
 
 test('the server runs on Node 22.12 or newer', () => {
@@ -311,7 +323,7 @@ test('md_locate tool forwards top-level path and text arguments to /api/locate',
     }
     return { value: { status: 200, ok: true, headers: {}, text: '{"ok":true}' } }
   })
-  const res = await $.tool.run({ tool: 'mcp__edit-in-claude__md_locate', tool_use_id: 'locate-1', path: 'mod/README.md', text: 'Mermaid 图表' })
+  const res = await $.tool.run({ tool: 'mcp__markitright__md_locate', tool_use_id: 'locate-1', path: 'mod/README.md', text: 'Mermaid 图表' })
   expect(res).toEqual({ result: 'shown in the editor: mod/README.md' })
   expect(located).toEqual({ path: 'mod/README.md', text: 'Mermaid 图表' })
 })
@@ -476,7 +488,7 @@ test('an expired staged quote is not attached', async ($, on) => {
 
 const band = (surface: 'desktop' | 'terminal') =>
   ({
-    plugin: 'edit-in-claude',
+    plugin: 'markitright',
     surface,
     component: 'AbovePrompt',
     requestId: 'band',

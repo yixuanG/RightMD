@@ -1,20 +1,46 @@
 {
-  "name": "edit-in-claude",
-  "version": "0.1.0",
-  "description": "Local-first Markdown side editor for coding agents: quote a selection plus an instruction into the chat, and jump back to every edit.",
+  "name": "markitright",
+  "version": "0.2.0",
+  "description": "WYSIWYG Markdown editor that lives inside your AI agent app",
   "license": "MIT",
   "author": "Yixuan Guo",
   "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yixuanG/markitright.git"
+  },
+  "homepage": "https://github.com/yixuanG/markitright#readme",
+  "bugs": {
+    "url": "https://github.com/yixuanG/markitright/issues"
+  },
+  "bin": {
+    "markitright": "bin/markitright.mjs"
+  },
+  "files": [
+    "server",
+    "adapters",
+    "bin",
+    "scripts",
+    "web/dist",
+    "mod",
+    "docs",
+    "README*",
+    "LICENSE",
+    "CHANGELOG.md",
+    ".claude-plugin/marketplace.json"
+  ],
   "engines": {
     "node": ">=22.12.0"
   },
   "keywords": [
     "markdown",
     "editor",
-    "milkdown",
+    "wysiwyg",
+    "agent",
+    "mcp",
     "claude-code",
-    "local-first",
-    "wysiwyg"
+    "codex",
+    "local-first"
   ],
   "scripts": {
     "dev": "vite web",
@@ -25,15 +51,14 @@
     "mcp": "node adapters/mcp/server.mjs",
     "test": "node --test server/*.test.mjs test/*.test.mjs",
     "smoke": "node scripts/smoke.mjs",
-    "check": "npm run build && npm test"
+    "check": "npm run build && npm test",
+    "prepack": "npm run build"
   },
   "devDependencies": {
-    "vite": "^8.3.8"
-  },
-  "dependencies": {
     "@codemirror/theme-one-dark": "^6.1.3",
     "@milkdown/crepe": "^7.23.0",
     "@milkdown/kit": "^7.23.0",
-    "mermaid": "^12.3.0"
+    "mermaid": "^12.3.0",
+    "vite": "^8.3.8"
   }
 }

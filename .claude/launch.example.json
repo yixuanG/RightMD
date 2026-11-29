@@ -12,8 +12,8 @@
       "runtimeExecutable": "node",
       "runtimeArgs": ["server/index.mjs"],
       "env": {
-        "EDIT_IN_CLAUDE_PORT": "4519",
-        "EDIT_IN_CLAUDE_ROOT": "/tmp/edit-in-claude-test"
+        "MARKITRIGHT_PORT": "4519",
+        "MARKITRIGHT_ROOT": "/tmp/markitright-test"
       },
       "port": 4519
     }

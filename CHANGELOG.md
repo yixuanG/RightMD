@@ -4,7 +4,12 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.2.0] - 2026-11-29
+
+Renamed EditInClaude to **MarkItRight**. The installers replace legacy harness
+registrations and remove the old runtime directory when it contains only product
+files. Browser preferences migrate on first load, and legacy environment variable
+names remain silent fallbacks for this release.
 
 ### Changed
 
@@ -75,5 +80,5 @@ First public snapshot, published as **EditInClaude** (`edit-in-claude`).
 `md-bridge` server still holds port 4517, stop it (`lsof -ti tcp:4517 | xargs kill`)
 and reload the session. The old `~/.claude/md-bridge/` directory can be deleted.
 
-[Unreleased]: https://github.com/yixuanG/edit-in-claude/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/yixuanG/edit-in-claude/releases/tag/v0.1.0
+[0.2.0]: https://github.com/yixuanG/markitright/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/yixuanG/markitright/releases/tag/v0.1.0

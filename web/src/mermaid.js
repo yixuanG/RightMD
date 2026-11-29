@@ -50,7 +50,7 @@ async function loadRenderer() {
 // Diagrams on the page, by placeholder id, so a theme change can redraw them.
 const sources = new Map()
 
-addEventListener('eic-theme', () => {
+addEventListener('mir-theme', () => {
   renderer = undefined
   for (const [id, source] of sources) {
     const panel = document.getElementById(id)
@@ -87,7 +87,7 @@ async function draw(panel, id, source) {
 export function renderMermaidPreview(language, source) {
   if (language.trim().toLowerCase() !== 'mermaid') return null
   const placeholder = document.createElement('div')
-  placeholder.id = `eic-diagram-${++previewId}`
+  placeholder.id = `mir-diagram-${++previewId}`
   placeholder.className = 'mermaid-preview'
   placeholder.setAttribute('aria-live', 'polite')
   placeholder.textContent = source.trim() ? t('mermaid.drawing') : t('mermaid.empty')
