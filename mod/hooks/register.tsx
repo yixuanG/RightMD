@@ -198,11 +198,12 @@ export async function carryEarlierStaged($: EngineInterface): Promise<void> {
     if (Array.isArray(list)) earlier.push(...live(list.filter((s) => typeof s?.ref === 'string' && typeof s?.quote === 'string' && typeof s?.at === 'number'), now))
   }
   if (earlier.length) {
-    await update($, staged, (list) => {
+    const list = await update($, staged, (list) => {
       const merged = [...list]
       for (const entry of earlier) if (!merged.some((s) => s.ref === entry.ref)) merged.push(entry)
       return merged.sort((a, b) => a.at - b.at).slice(-STAGED_MAX)
     })
+    chipRefs = live(list).map((s) => s.ref)
   }
   await update($, carried, () => true)
 }
@@ -832,7 +833,8 @@ export const register: Register = (on) => {
     if (e.isMeta || (origin && !['composer', 'sdk', 'bridge'].includes(origin))) return next(e)
 
     // References the person kept in the prompt bring their quote along, unless
-    // the quote has expired.
+    // the quote has expired. Chips staged under an earlier name count too.
+    await carryEarlierStaged($).catch(() => {})
     const fresh = live(await read($, staged))
     const inText = new Set(chipSpans(e.text, fresh.map((s) => s.ref)).map((c) => c.ref))
     const hits = fresh.filter((s) => inText.has(s.ref))

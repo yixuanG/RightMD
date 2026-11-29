@@ -712,3 +712,15 @@ test('chips staged under the earlier plugin names are carried over once and atta
   expect(sent[1]).toEqual([])
   expect((held.get('rightmd/carried')?.value as { value: unknown }).value).toBe(true)
 })
+
+test('a draft kept across the upgrade sends its old chip even before the new plugin has started', async ($, on) => {
+  const passage = '<selection_quote source="notes.md" ref="Ⓣ 文字选区">\nquoted passage\n</selection_quote>'
+  sessionState(on, { 'markitright/staged': { shape: 'staged-2', value: [{ ref: 'Ⓣ 文字选区', quote: passage, at: Date.now() }] } })
+  const sent: (readonly string[])[] = []
+  on('prompt.submit', (_, e) => {
+    sent.push(e.context ?? [])
+    return { text: e.text, context: e.context }
+  })
+  await $.prompt.submit({ text: 'Ⓣ 文字选区 inspect this', wait: false, origin: { kind: 'composer' } })
+  expect(sent).toEqual([[passage]])
+})
