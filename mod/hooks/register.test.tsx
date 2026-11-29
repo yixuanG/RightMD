@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine, TestBody } from 'claude-code/testing'
-import { chipRuns, chipSpans, deleteWhole, dropChip, fileHref, fromFileHref, leadingJson, linkTarget, nodeOk, parseLocate, placeChip, quoteRef, rewriteLinks } from './register'
+import { CHIP_LABELS, STRINGS, chipNumber, chipRuns, chipSpans, deleteWhole, dropChip, fileHref, fromFileHref, leadingJson, linkTarget, localeLang, nodeOk, parseLocate, placeChip, quoteRef, rewriteLinks } from './register'
 
 type On = Parameters<TestBody>[1]
 type McpCall = { server: string; tool: string; args: Record<string, unknown> }
@@ -53,21 +53,21 @@ function machine(on: On, m: Machine) {
 // The bridge on 4517 and Claude Desktop's browser and pane tools, as a session in /workspace
 // sees them. `editors` is how many editor pages a switch of file reaches. A test registers
 // its own hooks, then calls `start`.
-function desktopMocks(on: On, opts: { tabs?: { tabId: string; origin: string }[]; editors?: number } = {}) {
+function desktopMocks(on: On, opts: { tabs?: { tabId: string; origin: string }[]; editors?: number; lang?: string | null; env?: Record<string, string>; commands?: boolean } = {}) {
   const calls: McpCall[] = []
   const posted: { path: string; body: Record<string, unknown> }[] = []
-  const bridge = { editors: opts.editors ?? 0 }
-  mock.clock(on)
+  const bridge = { editors: opts.editors ?? 0, lang: opts.lang ?? null }
+  const clock = mock.clock(on)
   on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  if (!opts.commands) on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('tool.register', (_, e) => ({ value: { tool: e.name } }))
-  machine(on, { root: '/repo/mod', files: ['/repo/server/index.mjs'], nodes: { node: '24.1.0' } })
+  machine(on, { root: '/repo/mod', files: ['/repo/server/index.mjs'], nodes: { node: '24.1.0' }, env: opts.env })
   on('http.fetch', (_, e) => {
     const pathname = new URL(e.url).pathname
     const body = typeof e.init?.body === 'string' ? (JSON.parse(e.init.body) as Record<string, unknown>) : {}
     if (e.init?.method === 'POST') posted.push({ path: pathname, body })
     let result: unknown = { ok: true }
-    if (pathname === '/api/state') result = { root: '/workspace', current: null, currentRel: null }
+    if (pathname === '/api/state') result = { root: '/workspace', current: null, currentRel: null, lang: bridge.lang }
     if (pathname === '/api/quotes') result = { quotes: [] }
     if (pathname === '/api/current' || pathname === '/api/locate') {
       const p = String(body.path)
@@ -85,7 +85,7 @@ function desktopMocks(on: On, opts: { tabs?: { tabId: string; origin: string }[]
     return { value: { content: [{ type: 'text', text }], isError: false } }
   })
   const start = ($: Engine) => $.session.start({ cwd: '/workspace', surface: 'desktop', isInteractive: true })
-  return { calls, posted, bridge, start }
+  return { calls, posted, bridge, start, clock }
 }
 
 const opened = (calls: McpCall[]) => {
@@ -104,7 +104,7 @@ test('successful Markdown writes add a desktop button that opens the file in the
 
   const row = await $.ui.mount(toolRow)
   expect(await row.find({ type: 'Text', text: 'Original tool output' })).toBeTruthy()
-  expect((await row.find({ type: 'Button', key: 'open-in-editor' }))?.text).toBe('在右侧 Markdown 编辑器打开')
+  expect((await row.find({ type: 'Button', key: 'open-in-editor' }))?.text).toBe('Open in the Markdown editor on the right')
   await row.press({ key: 'open-in-editor' })
   const url = opened(calls)
   expect(url?.hostname).toBe('localhost')
@@ -173,7 +173,7 @@ test('a live editor tab is brought to the front; a stale one is reloaded', async
   bridge.editors = 1
   const r = await md('docs/b.md')
   expect(calls.map((c) => c.tool)).toEqual(['tabs_context', 'tabs_select', 'show_pane'])
-  expect(r.text).toBe('已在右侧编辑器打开 docs/b.md')
+  expect(r.text).toBe('Opened docs/b.md in the editor on the right')
 })
 
 test('Claude showing a Markdown file in the file pane gets the editor instead', async ($, on) => {
@@ -342,10 +342,58 @@ test('md_locate tool forwards top-level path and text arguments to /api/locate',
   expect(located).toEqual({ path: 'mod/README.md', text: 'Mermaid 图表' })
 })
 
-test('a quote is a chip label in the box, numbered when others wait', () => {
-  expect(quoteRef()).toBe('Ⓣ 文字选区')
-  expect(quoteRef(['Ⓣ 文字选区'])).toBe('Ⓣ 文字选区 2')
-  expect(quoteRef(['Ⓣ 文字选区', 'Ⓣ 文字选区 2'])).toBe('Ⓣ 文字选区 3')
+test('a quote is a chip label in the box, numbered when others wait, in either language', () => {
+  for (const lang of ['en', 'zh'] as const) {
+    const label = CHIP_LABELS[lang]
+    expect(quoteRef([], lang)).toBe(label)
+    expect(quoteRef([label], lang)).toBe(`${label} 2`)
+    expect(quoteRef([label, `${label} 2`], lang)).toBe(`${label} 3`)
+  }
+  expect(CHIP_LABELS).toEqual({ en: 'Ⓣ Selection', zh: 'Ⓣ 文字选区' })
+  // a number taken under the other label is taken
+  expect(quoteRef(['Ⓣ 文字选区'], 'en')).toBe('Ⓣ Selection 2')
+  expect(quoteRef(['Ⓣ Selection', 'Ⓣ 文字选区 2'], 'zh')).toBe('Ⓣ 文字选区 3')
+  expect([chipNumber('Ⓣ Selection'), chipNumber('Ⓣ 文字选区 12'), chipNumber('Ⓣ Selection 0'), chipNumber('Ⓣ Selections'), chipNumber('note')]).toEqual([1, 12, 0, 0, 0])
+})
+
+test('the mod speaks the language of the locale, Chinese for any zh locale and English otherwise', () => {
+  expect([localeLang('zh_CN.UTF-8'), localeLang('zh-Hant-TW'), localeLang('zh'), localeLang('en_US.UTF-8'), localeLang('fr_FR'), localeLang('C'), localeLang('POSIX'), localeLang('C.UTF-8'), localeLang(''), localeLang(undefined)])
+    .toEqual(['zh', 'zh', 'zh', 'en', 'en', null, null, null, null, null])
+  // every string has both languages
+  expect(Object.keys(STRINGS.zh).sort()).toEqual(Object.keys(STRINGS.en).sort())
+})
+
+test('English with no locale, Chinese from a zh locale, and the editor’s own setting over both', async ($, on) => {
+  const { start, clock, bridge } = desktopMocks(on, { env: { LC_ALL: 'zh_CN.UTF-8', LANG: 'en_US.UTF-8' }, commands: true })
+  const registered: Record<string, string> = {}
+  on('command.register', (_, e) => {
+    registered[e.name] = e.description ?? ''
+    return { value: { command: e.name } }
+  })
+  on('state.get', () => upStatus())
+  await start($)
+  // LC_ALL comes before LANG
+  expect(registered.md).toBe(STRINGS.zh.mdCommand)
+  const md = (args: string) => $.command.run({ command: 'md', args, origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } })
+  await clock.advance(600)
+  expect((await md('docs/a.md')).text).toBe('已在右侧编辑器打开 docs/a.md')
+  // English picked in the editor's settings
+  bridge.lang = 'en'
+  await clock.advance(600)
+  expect((await md('docs/a.md')).text).toBe('Opened docs/a.md in the editor on the right')
+  bridge.lang = null
+  await clock.advance(600)
+  expect((await md('docs/a.md')).text).toBe('已在右侧编辑器打开 docs/a.md')
+})
+
+test('Chinese picked in the editor reaches the Desktop button and the band', async ($, on) => {
+  const { start, clock } = desktopMocks(on, { lang: 'zh', env: { LANG: 'en_US.UTF-8' } })
+  on('state.get', () => upStatus({ lang: 'zh' }))
+  await start($)
+  await clock.advance(600)
+  const row = await $.ui.mount(toolRow)
+  expect((await row.find({ type: 'Button', key: 'open-in-editor' }))?.text).toBe('在右侧 Markdown 编辑器打开')
+  await row.unmount()
 })
 
 test('chips are found where they stand, the longer label first', () => {
@@ -459,16 +507,16 @@ test('a second quote lands on a new line with its chip painted and the cursor af
   })
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await clock.advance(600)
-  expect(box).toBe('Ⓣ 文字选区 some instruction')
+  expect(box).toBe('Ⓣ Selection some instruction')
   box += ' '
   cursor = box.length
   waiting = [quotes[1]]
   await clock.advance(600)
-  expect(box).toBe('Ⓣ 文字选区 some instruction\nⓉ 文字选区 2 ')
+  expect(box).toBe('Ⓣ Selection some instruction\nⓉ Selection 2 ')
   const last = fills.at(-1)!
   expect(last.cursor).toBe(box.length)
-  expect(last.decorations).toEqual(chipRuns(box, ['Ⓣ 文字选区', 'Ⓣ 文字选区 2']))
-  expect(chipSpans(box, ['Ⓣ 文字选区', 'Ⓣ 文字选区 2']).map((c) => box.slice(c.start, c.end))).toEqual(['Ⓣ 文字选区', 'Ⓣ 文字选区 2'])
+  expect(last.decorations).toEqual(chipRuns(box, ['Ⓣ Selection', 'Ⓣ Selection 2']))
+  expect(chipSpans(box, ['Ⓣ Selection', 'Ⓣ Selection 2']).map((c) => box.slice(c.start, c.end))).toEqual(['Ⓣ Selection', 'Ⓣ Selection 2'])
 })
 
 test('an inserted quote shows a reference and is attached when that prompt is sent', async ($, on) => {
@@ -486,7 +534,8 @@ test('an inserted quote shows a reference and is attached when that prompt is se
     const pathname = new URL(e.url).pathname
     let result: unknown = { ok: true }
     if (pathname === '/api/quotes') result = { quotes: waiting ? [quote] : [] }
-    if (pathname === '/api/state') result = { root: '/', current: '/README.zh-CN.md', currentRel: 'README.zh-CN.md' }
+    // the editor is set to Chinese
+    if (pathname === '/api/state') result = { root: '/', current: '/README.zh-CN.md', currentRel: 'README.zh-CN.md', lang: 'zh' }
     if (pathname === '/api/quotes/ack') waiting = false
     return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify(result) } }
   })
@@ -725,4 +774,70 @@ test('a draft kept across the upgrade sends its old chip even before the new plu
   })
   await $.prompt.submit({ text: 'Ⓣ 文字选区 inspect this', wait: false, origin: { kind: 'composer' } })
   expect(sent).toEqual([[passage]])
+})
+
+test('a draft holding both labels submits, paints, numbers and removes every chip, whatever the language', async ($, on) => {
+  const clock = mock.clock(on)
+  const now = Date.now()
+  const zhChip = { ref: 'Ⓣ 文字选区', quote: '<selection_quote source="a.md" ref="Ⓣ 文字选区">\nfirst\n</selection_quote>', at: now - 2000, source: 'a.md', lines: '3', text: 'first' }
+  const enChip = { ref: 'Ⓣ Selection 2', quote: '<selection_quote source="b.md" ref="Ⓣ Selection 2">\nsecond\n</selection_quote>', at: now - 1000, source: 'b.md', lines: '4-5', text: 'second' }
+  sessionState(on, { 'rightmd/staged': { shape: 'staged-2', value: [zhChip, enChip] } })
+  let box = 'Ⓣ 文字选区 tighten\nⓉ Selection 2 and this'
+  const waiting = [{ id: 3, source: 'c.md', text: 'third', prompt: 'too', lines: '9', mode: 'insert' }]
+  const sent: (readonly string[])[] = []
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('tool.register', (_, e) => ({ value: { tool: e.name } }))
+  mock.env(on, { HOME: '/mock-home', LANG: 'en_US.UTF-8' })
+  on('process.hookEnv', () => ({ value: {} }))
+  on('process.run', () => ran('test-token'))
+  on('http.fetch', (_, e) => {
+    const pathname = new URL(e.url).pathname
+    let result: unknown = { ok: true }
+    if (pathname === '/api/quotes') result = { quotes: waiting }
+    if (pathname === '/api/state') result = { root: '/', current: null, currentRel: null, lang: null }
+    if (pathname === '/api/quotes/ack') waiting.length = 0
+    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify(result) } }
+  })
+  on('prompt.read', () => ({ value: { text: box, cursor: box.length } }))
+  on('prompt.fill', (_, e) => {
+    box = e.text
+    return { isFilled: true }
+  })
+  on('prompt.submit', (_, e) => {
+    sent.push(e.context ?? [])
+    return { text: e.text, context: e.context }
+  })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.advance(600)
+  // the new chip is English and takes the next number free under either label
+  expect(box).toBe('Ⓣ 文字选区 tighten\nⓉ Selection 2 and this\nⓉ Selection 3 too')
+  const refs = ['Ⓣ 文字选区', 'Ⓣ Selection 2', 'Ⓣ Selection 3']
+  expect(chipSpans(box, refs).map((c) => c.ref)).toEqual(refs)
+
+  // the band shows all three, and the Chinese one can be removed from an English session
+  const row = await $.ui.mount(band('desktop'))
+  for (const ref of refs) expect(await row.find({ type: 'Text', text: ` ${ref} ` })).toBeTruthy()
+  expect(await row.find({ type: 'Button', text: '⌖ Locate' })).toBeTruthy()
+  expect(await row.find({ type: 'Text', text: 'Lines 4-5' })).toBeTruthy()
+  await row.press({ key: 'drop-Ⓣ 文字选区' })
+  await row.unmount()
+  expect(box).toBe('tighten\nⓉ Selection 2 and this\nⓉ Selection 3 too')
+
+  await $.prompt.submit({ text: box, wait: false, origin: { kind: 'composer' } })
+  await clock.settle()
+  expect(sent[0]).toEqual([enChip.quote, '<selection_quote source="c.md" lines="9" ref="Ⓣ Selection 3">\nthird\n</selection_quote>'])
+})
+
+test('the band speaks Chinese when the editor is set to it', async ($, on) => {
+  sessionState(on, {
+    'rightmd/staged': { shape: 'staged-2', value: [{ ref: 'Ⓣ Selection', quote: 'q', at: Date.now(), source: 'a.md', lines: '7', text: 'x' }] },
+    'rightmd/status': { shape: 'status-1', value: { up: true, root: '/', current: '', currentAbs: '', pending: 0, lang: 'zh' } },
+  })
+  on('process.hookEnv', () => ({ value: {} }))
+  const row = await $.ui.mount(band('desktop'))
+  expect(await row.find({ type: 'Button', text: '⌖ 定位' })).toBeTruthy()
+  expect(await row.find({ type: 'Button', text: '✕ 移除' })).toBeTruthy()
+  expect(await row.find({ type: 'Text', text: '第 7 行' })).toBeTruthy()
+  await row.unmount()
 })

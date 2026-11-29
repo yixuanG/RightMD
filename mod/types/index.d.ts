@@ -7,6 +7,8 @@ export type BridgeStatus = {
   parked?: number
   // the bridge is rooted outside this session's folder: another session owns the editor
   elsewhere?: boolean
+  // the language the mod speaks: the editor's choice, else the session's locale
+  lang?: 'en' | 'zh'
 }
 
 export type Delivered = {

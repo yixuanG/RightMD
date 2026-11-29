@@ -6,19 +6,21 @@ in `adapters/mcp/` instead; see [docs/harnesses.md](../docs/harnesses.md).
 Select a passage in the editor, write one instruction, and it lands in the prompt
 box as a chip; the passage is attached when the prompt is sent.
 
-> The editor has English and Chinese. The mod's own strings (chip label, band,
-> pane, toasts) are Chinese only for now; they live in `mod/hooks/register.tsx`.
+The mod speaks English or Chinese: the language picked in the editor's settings,
+else the session's locale (`LC_ALL`, `LC_MESSAGES`, `LANG`), else English. Its
+strings are one table, `STRINGS` in `mod/hooks/register.tsx`. What goes to the
+model (the `<selection_quote>` block, tool results) is English either way.
 
 | Part | What it does |
 |---|---|
 | Local server | Starts `server/index.mjs` at session start (listens on 127.0.0.1:4517 only); the workspace root is the session's working directory |
-| Quote delivery | Reads the quote queue every 600ms. If the prompt box accepts it, a chip `Ⓣ 文字选区` (numbered when several wait) and the instruction are written in; if the desktop box refuses, the quote rides along with your next message as context |
-| Chips | Painted as a pill; a key that cuts into one deletes the whole chip |
-| Band above the prompt | Lists the chips in the box. In the terminal, one line each: file, lines, passage, "⌖ 定位", ✕. On Desktop, hovering a chip opens a card with the file name, the passage, "⌖ 定位" (scroll the editor to the passage and flash it) and ✕ (drop the quote) |
+| Quote delivery | Reads the quote queue every 600ms. If the prompt box accepts it, a chip `Ⓣ Selection` (`Ⓣ 文字选区` in Chinese; numbered when several wait) and the instruction are written in; if the desktop box refuses, the quote rides along with your next message as context |
+| Chips | Painted as a pill; a key that cuts into one deletes the whole chip. Both labels are chips in either language, so a draft from before a language switch (or from 0.2) still sends its passages |
+| Band above the prompt | Lists the chips in the box. In the terminal, one line each: file, lines, passage, "⌖ Locate", ✕. On Desktop, hovering a chip opens a card with the file name, the passage, "⌖ Locate" (scroll the editor to the passage and flash it) and "✕ Remove" (drop the quote) |
 | Default Markdown editor on Desktop | On Claude Desktop the editor is the right-hand pane's Markdown editor, shown in the app's built-in browser: a click on a `.md` link in a reply, `/md`, and Claude showing a `.md` file in the file pane all open it there (at the linked line). Other file links in those replies still open in the app's file pane, and so does a `.md` file while the editor cannot be reached |
 | Right-pane preview (`md-editor`) | Optional: starts `md-editor` in Claude Desktop's right Preview pane from a launch configuration, attaches to the 4517 bridge and completes local session auth |
 | Status pane | `/md --status` opens it: bridge status, current file, recent quotes. Where there is no built-in browser (the terminal), `/md` opens it with a link to the editor |
-| File links in chat | After a `Write` or `Edit` on a Markdown/text file, the tool row gets "在右侧 Markdown 编辑器打开" |
+| File links in chat | After a `Write` or `Edit` on a Markdown/text file, the tool row gets "Open in the Markdown editor on the right" |
 | `/md <path>` or `/md --new <path>` | Open an existing file, or create one, in the editor in the right-hand pane |
 | `/md-locate <text>` | Scroll and flash that passage in the current file |
 | `/md-locate <file>:12-14` or `/md-locate <file> <text>` | Switch to that file and highlight. Quote paths with spaces: `/md-locate "design notes.md":12-14` |
@@ -31,7 +33,7 @@ box as a chip; the passage is attached when the prompt is sent.
 The prompt box gets a chip and the instruction:
 
 ```
-Ⓣ 文字选区 your instruction
+Ⓣ Selection your instruction
 ```
 
 The quote is kept in session state (`staged`) and attached as context by the

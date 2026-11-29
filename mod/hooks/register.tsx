@@ -32,7 +32,7 @@ const PORT = 4517
 const BASE = `http://127.0.0.1:${PORT}`
 const H = { 'content-type': 'application/json', [WRITE_HEADER]: '1' }
 const POLL_MS = 600
-const BUILD = 'v14'
+const BUILD = 'v15'
 const TOOL = 'md_status'
 const EDITABLE_FILE = /\.(md|markdown|mdx|txt)$/i
 // Files this editor opens in place of the desktop app's own file pane. Plain text stays there.
@@ -42,6 +42,135 @@ const MD_FILE = /\.(md|markdown|mdx)$/i
 const BROWSER = 'Claude_Browser'
 const VIEW = 'ccd_view'
 const EDITOR_ORIGIN = new RegExp(`^http://(localhost|127\\.0\\.0\\.1):${PORT}$`)
+
+// ---- What the mod says, in English and Chinese ----
+//
+// The language: the one picked in the editor's settings (the page tells the bridge, and
+// /api/state hands it on), else the session's locale (LC_ALL, LC_MESSAGES, LANG, then the
+// runtime's own), else English. What goes to the model (the <selection_quote> block, tool
+// results) stays English whatever the language: only the chip label in it follows the box.
+export type Lang = 'en' | 'zh'
+
+// A chip's label, before its number. Both are chips in every language, so a draft
+// written before a switch (or under 0.2, which wrote the Chinese one) still works.
+export const CHIP_LABELS: Record<Lang, string> = { en: 'Ⓣ Selection', zh: 'Ⓣ 文字选区' }
+
+export const STRINGS = {
+  en: {
+    noServer: (env: string) => `Could not find the editor service: install RightMD with \`npx rightmd install\`, or set ${env}=/path/to/server/index.mjs`,
+    noNode: (env: string) => `Could not find Node.js 22.12 or newer: install it and reopen the session, or set ${env}=/path/to/node`,
+    locateUsage: 'Usage: /md-locate <text> · /md-locate <file>:12-14 · /md-locate <file> <text> (quote a path with spaces)',
+    serviceDown: (err: string) => `The editor service did not start: ${err}`,
+    notFound: (file: string) => `Not found: ${file}`,
+    cannotOpen: (file: string, err: string) => `Could not open ${file}: ${err}`,
+    paneFailed: (err: string) => `Could not open the right-hand pane: ${err}`,
+    useFilePane: (err: string) => `${err}. Opening it in the app's file pane instead`,
+    mdCommand: 'Open a file in the Markdown editor on the right: /md <path>, /md --new <path> to create one, /md --status for the editor status',
+    locateCommand: 'Find and highlight a passage in the editor: /md-locate <text>',
+    locateFailed: (err: string) => `Could not locate: ${err}`,
+    locateNoService: 'Could not locate: the editor service is not connected',
+    locate: '⌖ Locate',
+    remove: '✕ Remove',
+    lines: (l: string) => (l.includes('-') ? `Lines ${l}` : `Line ${l}`),
+    paneTitle: 'Markdown editor',
+    statusInPane: 'The editor status is in the side pane.',
+    openedFile: (rel: string) => `Opened ${rel} in the editor on the right`,
+    openedEditor: 'Opened the editor on the right',
+    createWith: (err: string, arg: string) => `${err}. To create it: /md --new ${arg}`,
+    pickedInPane: (arg: string) => `Selected ${arg}. Click "Open editor" in the side pane to continue.`,
+    pickInPane: 'Click "Open editor" in the side pane to choose a file.',
+    locatedIn: (file: string) => `Located in ${file}`,
+    openInEditor: 'Open in the Markdown editor on the right',
+    running: '● Editor service running',
+    reconnecting: '○ Editor service not connected, retrying…',
+    elsewhere: (root: string) => `The editor is in use by the session in ${root}, so quotes will not come here. Type /md to bring it to this session`,
+    root: (root: string) => `Root ${root}`,
+    currentFile: (file: string) => `Current file ${file}`,
+    noFile: 'No file open yet: type /md <path>',
+    openEditor: 'Open editor',
+    openInBrowser: 'Open in browser',
+    waiting: (n: number) => (n === 1 ? '1 quote waiting for the prompt box' : `${n} quotes waiting for the prompt box`),
+    parked: (n: number) => (n === 1 ? '1 quote will go to Claude with your next message' : `${n} quotes will go to Claude with your next message`),
+    recent: 'Recent quotes',
+    hint: 'Select text in the editor, then click "AI edit" or press ⌘L',
+    sent: 'Sent',
+    attached: 'Attached to a message',
+    inserted: 'Inserted',
+  },
+  zh: {
+    noServer: (env: string) => `没有找到编辑器服务：用 \`npx rightmd install\` 安装 RightMD，或设置 ${env}=/path/to/server/index.mjs`,
+    noNode: (env: string) => `没有找到 Node.js 22.12 或更新的版本：装好后重开会话，或设置 ${env}=/path/to/node`,
+    locateUsage: '用法 /md-locate <原文> · /md-locate <文件>:12-14 · /md-locate <文件> <原文>（路径有空格时加双引号）',
+    serviceDown: (err: string) => `编辑器服务没起来：${err}`,
+    notFound: (file: string) => `没找到 ${file}`,
+    cannotOpen: (file: string, err: string) => `打不开 ${file}：${err}`,
+    paneFailed: (err: string) => `右侧面板打不开：${err}`,
+    useFilePane: (err: string) => `${err}。先用自带的文件面板打开`,
+    mdCommand: '在右侧 Markdown 编辑器里打开文件：/md <路径>，/md --new <路径> 新建，/md --status 看编辑器状态',
+    locateCommand: '在编辑器里定位并高亮一段原文：/md-locate <原文>',
+    locateFailed: (err: string) => `定位失败：${err}`,
+    locateNoService: '定位失败：编辑器服务没连上',
+    locate: '⌖ 定位',
+    remove: '✕ 移除',
+    lines: (l: string) => `第 ${l} 行`,
+    paneTitle: 'Markdown 编辑器',
+    statusInPane: '编辑器状态在侧栏面板里。',
+    openedFile: (rel: string) => `已在右侧编辑器打开 ${rel}`,
+    openedEditor: '已在右侧打开编辑器',
+    createWith: (err: string, arg: string) => `${err}。要新建就用 /md --new ${arg}`,
+    pickedInPane: (arg: string) => `已选中 ${arg}。点侧栏的「打开编辑器」继续。`,
+    pickInPane: '点侧栏的「打开编辑器」选文件。',
+    locatedIn: (file: string) => `已在 ${file} 里定位`,
+    openInEditor: '在右侧 Markdown 编辑器打开',
+    running: '● 编辑器服务运行中',
+    reconnecting: '○ 编辑器服务未连接，正在重试…',
+    elsewhere: (root: string) => `编辑器现在给 ${root} 里的会话用，引用不会发到这里。输入 /md 把它切到这个会话`,
+    root: (root: string) => `根目录 ${root}`,
+    currentFile: (file: string) => `当前文件 ${file}`,
+    noFile: '还没打开文件：输入 /md <路径>',
+    openEditor: '打开编辑器',
+    openInBrowser: '在浏览器打开',
+    waiting: (n: number) => `${n} 条引用等待放进输入框`,
+    parked: (n: number) => `${n} 条引用会随你下一条消息一起发给 Claude`,
+    recent: '最近的引用',
+    hint: '在编辑器里选中文字，点「AI 编辑」或按 ⌘L',
+    sent: '已发送',
+    attached: '已随消息附上',
+    inserted: '已放入',
+  },
+} satisfies Record<Lang, Record<string, unknown>>
+
+// A locale name (zh_CN.UTF-8, en-US, zh-Hant-TW) as a language; the C and POSIX
+// locales say nothing.
+export function localeLang(value: string | undefined): Lang | null {
+  const v = (value ?? '').trim()
+  if (!v || /^(C|POSIX)([._@]|$)/i.test(v)) return null
+  return /^zh([-_.@]|$)/i.test(v) ? 'zh' : 'en'
+}
+
+// The language picked in the editor, as /api/state last reported it.
+let editorLang: Lang | null = null
+// The session's locale, read at session start.
+let systemLang: Lang | null = null
+export const currentLang = (): Lang => editorLang ?? systemLang ?? 'en'
+const say = (lang: Lang = currentLang()) => STRINGS[lang]
+
+async function readSystemLang($: EngineInterface): Promise<Lang | null> {
+  const env = [
+    await $.env.get('LC_ALL').catch(() => undefined),
+    await $.env.get('LC_MESSAGES').catch(() => undefined),
+    await $.env.get('LANG').catch(() => undefined),
+  ]
+  for (const value of env) {
+    const lang = localeLang(value)
+    if (lang) return lang
+  }
+  try {
+    return localeLang(Intl.DateTimeFormat().resolvedOptions().locale)
+  } catch {
+    return null
+  }
+}
 
 const status = atom(
   { plugin: 'rightmd', key: 'status' } as const,
@@ -102,14 +231,25 @@ export function formatQuote(q: Quote, ref?: string): string {
   return q.prompt ? `${body}\n${q.prompt}` : `${body}\n`
 }
 
-// What the prompt box shows for a quote: a short chip label, numbered when another
-// chip is already waiting. The passage, its file and lines stay out of the box: the
-// band above the prompt shows them, and the quote is attached when the prompt is sent.
-export const CHIP = 'Ⓣ 文字选区'
-export function quoteRef(taken: readonly string[] = []): string {
-  let ref = CHIP
-  for (let n = 2; taken.includes(ref); n++) ref = `${CHIP} ${n}`
-  return ref
+// What the prompt box shows for a quote: a short chip label in the current language,
+// numbered when another chip is already waiting. The passage, its file and lines stay
+// out of the box: the band above the prompt shows them, and the quote is attached when
+// the prompt is sent. A number taken under either label is taken.
+export function quoteRef(taken: readonly string[] = [], lang: Lang = currentLang()): string {
+  const used = new Set(taken.map(chipNumber))
+  let n = 1
+  while (used.has(n)) n++
+  return n === 1 ? CHIP_LABELS[lang] : `${CHIP_LABELS[lang]} ${n}`
+}
+
+// The number a chip label carries (the first chip has none), or 0 for any other text.
+export function chipNumber(ref: string): number {
+  for (const label of Object.values(CHIP_LABELS)) {
+    if (ref === label) return 1
+    const n = ref.startsWith(`${label} `) ? ref.slice(label.length + 1) : ''
+    if (/^[1-9]\d*$/.test(n)) return Number(n)
+  }
+  return 0
 }
 
 export type Span = { ref: string; start: number; end: number }
@@ -380,12 +520,12 @@ export async function findLaunch($: EngineInterface): Promise<{ node: string; se
     if (beside && (await isFile($, beside))) server = beside
   }
   if (!server && cfg.server && (await isFile($, cfg.server))) server = cfg.server
-  if (!server) return { error: `没有找到编辑器服务：从仓库安装这个插件，或设置 ${SERVER_ENV}=/path/to/server/index.mjs` }
+  if (!server) return { error: say().noServer(SERVER_ENV) }
   const node =
     env.node ||
     (cfg.node && (await isFile($, cfg.node)) ? cfg.node : '') ||
     (await findNode($, home))
-  if (!node) return { error: `没有找到 Node.js 22.12 或更新的版本：装好后重开会话，或设置 ${NODE_ENV}=/path/to/node` }
+  if (!node) return { error: say().noNode(NODE_ENV) }
   return { node, server }
 }
 
@@ -421,7 +561,10 @@ async function poll($: EngineInterface, cwd: string) {
       root: string
       current: string | null
       currentRel: string | null
+      lang?: string | null
     }
+    // an older bridge does not report it: the locale decides
+    editorLang = st.lang === 'en' || st.lang === 'zh' ? st.lang : null
     // Other sessions poll the same queue: take only the quotes made for this folder.
     const quotes = (JSON.parse(qr.text) as { quotes: Quote[] }).quotes.filter((q) => holds(cwd, q.root ?? st.root))
     failures = 0
@@ -433,6 +576,7 @@ async function poll($: EngineInterface, cwd: string) {
       pending: quotes.length,
       parked: quotes.filter((q) => parked.has(q.id) && !pendingAck.has(q.id)).length,
       elsewhere: !holds(cwd, st.root),
+      lang: currentLang(),
     }
     const prev = await read($, status)
     if (JSON.stringify(prev) !== JSON.stringify(next)) await update($, status, () => next)
@@ -493,8 +637,6 @@ async function poll($: EngineInterface, cwd: string) {
   }
 }
 
-const LOCATE_USAGE =
-  '用法 /md-locate <原文> · /md-locate <文件>:12-14 · /md-locate <文件> <原文>（路径有空格时加双引号）'
 type LocateTarget = { path: string; text: string; lines?: string }
 const FILE_ARG = /^(?:"([^"\n]+\.(?:md|markdown|mdx|txt))"|(\S+\.(?:md|markdown|mdx|txt)))(?::(\d+(?:-\d+)?))?(?:\s+([\s\S]*))?$/i
 
@@ -530,7 +672,7 @@ async function claim($: EngineInterface): Promise<void> {
 
 // ---- The editor in Claude Desktop's right-hand pane ----
 
-type Opened = { ok: true; rel: string } | { ok: false; stage: 'bridge' | 'file' | 'pane'; error: string }
+type Opened = { ok: true; rel: string } | { ok: false; stage: 'bridge' | 'file' | 'pane'; error: string; missing?: boolean }
 
 const textOf = (r: McpToolResult) => r.content.map((b) => (b.type === 'text' ? (b.text ?? '') : '')).join('\n')
 
@@ -596,7 +738,7 @@ async function showEditor($: EngineInterface, abs: string, lines: string | undef
 // right-hand pane, rooting the bridge at this session's folder first. Without a file the
 // editor opens on the one it showed last.
 async function openInEditor($: EngineInterface, file: string, opts: { create?: boolean; lines?: string } = {}): Promise<Opened> {
-  const down = (err: unknown): Opened => ({ ok: false, stage: 'bridge', error: launchError || `编辑器服务没起来：${String(err)}` })
+  const down = (err: unknown): Opened => ({ ok: false, stage: 'bridge', error: launchError || say().serviceDown(String(err)) })
   try {
     await claim($)
   } catch (err) {
@@ -622,7 +764,8 @@ async function openInEditor($: EngineInterface, file: string, opts: { create?: b
     }
     if (!r.ok) {
       const msg = errText(r.text)
-      return { ok: false, stage: 'file', error: msg.startsWith('not found') ? `没找到 ${file}` : `打不开 ${file}：${msg}` }
+      const missing = msg.startsWith('not found')
+      return { ok: false, stage: 'file', missing, error: missing ? say().notFound(file) : say().cannotOpen(file, msg) }
     }
     // An older bridge answers a locate with { ok } alone.
     const cur = JSON.parse(r.text) as { path?: string; rel?: string; editors?: number }
@@ -633,7 +776,7 @@ async function openInEditor($: EngineInterface, file: string, opts: { create?: b
   try {
     await showEditor($, abs, opts.lines, editors)
   } catch (err) {
-    return { ok: false, stage: 'pane', error: `右侧面板打不开：${String(err)}` }
+    return { ok: false, stage: 'pane', error: say().paneFailed(String(err)) }
   }
   return { ok: true, rel: shown }
 }
@@ -655,12 +798,12 @@ async function openFromChat($: EngineInterface, path: string, lines?: string, in
       $.ui.toast(r.error)
       return
     }
-    $.ui.toast(`${r.error}。先用自带的文件面板打开`)
+    $.ui.toast(say().useFilePane(r.error))
   }
   try {
     await showFilePane($, path, lines)
   } catch (err) {
-    $.ui.toast(`打不开 ${path}：${String(err)}`)
+    $.ui.toast(say().cannotOpen(path, String(err)))
   }
 }
 
@@ -805,11 +948,13 @@ export const register: Register = (on) => {
       },
       isDeferred: true,
     })
-    await $.command.register({
-      name: 'md',
-      description: '在右侧 Markdown 编辑器里打开文件：/md <路径>，/md --new <路径> 新建，/md --status 看编辑器状态',
-    })
-    await $.command.register({ name: 'md-locate', description: '在编辑器里定位并高亮一段原文：/md-locate <原文>' })
+    // the descriptions are registered before the bridge is asked: the last language
+    // this session saw, else the locale
+    systemLang = await readSystemLang($)
+    const before = (await read($, status).catch(() => null))?.lang
+    if (before === 'en' || before === 'zh') editorLang ??= before
+    await $.command.register({ name: 'md', description: say().mdCommand })
+    await $.command.register({ name: 'md-locate', description: say().locateCommand })
     sessionCwd = e.cwd
     await carryEarlierStaged($).catch(() => {})
     chipRefs = live(await read($, staged)).map((s) => s.ref)
@@ -902,10 +1047,11 @@ export const register: Register = (on) => {
     const chips = inBox ? inBox.flatMap((ref) => all.filter((s) => s.ref === ref)) : all
     if (!chips.length) return next(e)
     const { Box, Text, Button } = $.ui.resolve(e)
+    const L = say((await read($, status)).lang ?? currentLang())
 
     const locate = async (c: Staged) => {
       const r = await locateIn($, { path: c.source ?? '', text: c.text ?? '', lines: c.lines }).catch(() => null)
-      if (!r?.ok) $.ui.toast(r ? `定位失败：${errText(r.text)}` : '定位失败：编辑器服务没连上')
+      if (!r?.ok) $.ui.toast(r ? L.locateFailed(errText(r.text)) : L.locateNoService)
     }
     const drop = async (c: Staged) => {
       await unstage($, [c.ref])
@@ -931,7 +1077,7 @@ export const register: Register = (on) => {
                 {name(c)}
                 {c.lines ? `:${c.lines}` : ''} · {excerpt(c).slice(0, room)}
               </Text>
-              <Button key={`locate-${c.ref}`} plain onPress={() => locate(c)}>⌖ 定位</Button>
+              <Button key={`locate-${c.ref}`} plain onPress={() => locate(c)}>{L.locate}</Button>
               <Button key={`drop-${c.ref}`} plain onPress={() => drop(c)}>✕</Button>
             </Box>
           ))}
@@ -942,7 +1088,8 @@ export const register: Register = (on) => {
     // It is drawn as a row of the band that only exists while its chip (or the card
     // itself) is under the pointer: the band grows upward, the chips stay where they are.
     const width = Math.min(56, Math.max(24, e.props.bodyColumns - 2))
-    const group = (c: Staged) => `quote-${c.ref.match(/\d+$/)?.[0] ?? '1'}`
+    // one hover scope a chip, whichever label it carries
+    const group = (c: Staged) => `quote-${chips.indexOf(c)}`
     return (
       <Box flexDirection="column">
         {chips.map((c) => (
@@ -958,12 +1105,12 @@ export const register: Register = (on) => {
           >
             <Box flexDirection="row" gap={1}>
               <Text bold wrap="truncate-end">▤ {name(c)}</Text>
-              {c.lines ? <Text dimColor>{`第 ${c.lines} 行`}</Text> : null}
+              {c.lines ? <Text dimColor>{L.lines(c.lines)}</Text> : null}
             </Box>
             <Text maxLines={2}>{excerpt(c).slice(0, 240)}</Text>
             <Box flexDirection="row" justifyContent="flex-end" gap={2}>
-              <Button key={`drop-${c.ref}`} plain onPress={() => drop(c)}>✕ 移除</Button>
-              <Button key={`locate-${c.ref}`} plain onPress={() => locate(c)}>⌖ 定位</Button>
+              <Button key={`drop-${c.ref}`} plain onPress={() => drop(c)}>{L.remove}</Button>
+              <Button key={`locate-${c.ref}`} plain onPress={() => locate(c)}>{L.locate}</Button>
             </Box>
           </Box>
         ))}
@@ -983,23 +1130,24 @@ export const register: Register = (on) => {
     let arg = e.args.trim()
     const create = /^--new\s+/.test(arg)
     if (create) arg = arg.replace(/^--new\s+/, '')
+    const L = say()
     const openPane = async (text: string) => {
-      await $.ui.open({ id: PANE, title: 'Markdown 编辑器' })
+      await $.ui.open({ id: PANE, title: L.paneTitle })
       return { text }
     }
     if (arg === '--status') {
       await claim($).catch(() => {})
-      return openPane('编辑器状态在侧栏面板里。')
+      return openPane(L.statusInPane)
     }
     const r = await openInEditor($, arg, { create })
-    if (r.ok) return { text: arg ? `已在右侧编辑器打开 ${r.rel}` : '已在右侧打开编辑器' }
+    if (r.ok) return { text: arg ? L.openedFile(r.rel) : L.openedEditor }
     if (r.stage === 'file') {
-      return { text: r.error.startsWith('没找到') ? `${r.error}。要新建就用 /md --new ${arg}` : r.error }
+      return { text: r.missing ? L.createWith(r.error, arg) : r.error }
     }
     // No built-in browser here (the terminal, or browser tools off): the status pane links
     // the editor instead. It also says why when the bridge is down.
     if (r.stage === 'pane' || !arg) {
-      return openPane(arg ? `已选中 ${arg}。点侧栏的「打开编辑器」继续。` : '点侧栏的「打开编辑器」选文件。')
+      return openPane(arg ? L.pickedInPane(arg) : L.pickInPane)
     }
     return { text: r.error }
   })
@@ -1010,14 +1158,14 @@ export const register: Register = (on) => {
   on('command.run', { command: 'md-locate' }, async ($, e) => {
     const s = await read($, status)
     const target = parseLocate(e.args, s.currentAbs)
-    if (!target) return { text: LOCATE_USAGE }
+    if (!target) return { text: say().locateUsage }
     try {
       await claim($)
     } catch (err) {
-      return { text: launchError || `定位失败：${String(err)}` }
+      return { text: launchError || say().locateFailed(String(err)) }
     }
     const r = await locateIn($, target)
-    return { text: r.ok ? `已在 ${target.path === s.currentAbs ? s.current : target.path} 里定位` : `定位失败：${errText(r.text)}` }
+    return { text: r.ok ? say().locatedIn(target.path === s.currentAbs ? s.current : target.path) : say().locateFailed(errText(r.text)) }
   })
 
   on('tool.run', { tool: 'mcp__rightmd__md_locate' }, async ($, e) => {
@@ -1083,7 +1231,7 @@ export const register: Register = (on) => {
         {await next(e)}
         <Box flexDirection="row">
           <Button key="open-in-editor" onPress={() => openFromChat($, file, undefined, true)}>
-            在右侧 Markdown 编辑器打开
+            {say(s.lang ?? currentLang()).openInEditor}
           </Button>
         </Box>
       </Box>
@@ -1095,30 +1243,31 @@ export const register: Register = (on) => {
     const s = await read($, status)
     const list = await read($, delivered)
     const url = editorUrl(s.currentAbs)
+    const L = say(s.lang ?? currentLang())
 
     return (
       <Box flexDirection="column">
         <Text>
-          {s.up ? '● 编辑器服务运行中' : launchError ? `○ ${launchError}` : '○ 编辑器服务未连接，正在重试…'}
+          {s.up ? L.running : launchError ? `○ ${launchError}` : L.reconnecting}
         </Text>
-        {s.up && s.elsewhere && <Text>编辑器现在给 {s.root} 里的会话用，引用不会发到这里。输入 /md 把它切到这个会话</Text>}
-        {s.up && !s.elsewhere && <Text dimColor>根目录 {s.root}</Text>}
-        <Text>{s.current ? `当前文件 ${s.current}` : '还没打开文件：输入 /md <路径>'}</Text>
+        {s.up && s.elsewhere && <Text>{L.elsewhere(s.root)}</Text>}
+        {s.up && !s.elsewhere && <Text dimColor>{L.root(s.root)}</Text>}
+        <Text>{s.current ? L.currentFile(s.current) : L.noFile}</Text>
         <Box flexDirection="row">
-          <Link href={url} label="打开编辑器" />
+          <Link href={url} label={L.openEditor} />
           <Text> </Text>
-          <Button onPress={() => void $.process.run(['open', url])}>在浏览器打开</Button>
+          <Button onPress={() => void $.process.run(['open', url])}>{L.openInBrowser}</Button>
         </Box>
-        {s.pending - (s.parked ?? 0) > 0 && <Text>{s.pending - (s.parked ?? 0)} 条引用等待放进输入框</Text>}
-        {(s.parked ?? 0) > 0 && <Text>{s.parked} 条引用会随你下一条消息一起发给 Claude</Text>}
-        <Text dimColor>最近的引用</Text>
-        {list.length === 0 && <Text dimColor>在编辑器里选中文字，点「AI 编辑」或按 ⌘L</Text>}
+        {s.pending - (s.parked ?? 0) > 0 && <Text>{L.waiting(s.pending - (s.parked ?? 0))}</Text>}
+        {(s.parked ?? 0) > 0 && <Text>{L.parked(s.parked ?? 0)}</Text>}
+        <Text dimColor>{L.recent}</Text>
+        {list.length === 0 && <Text dimColor>{L.hint}</Text>}
         {list
           .slice()
           .reverse()
           .map((d) => (
             <Text key={String(d.id)} dimColor>
-              {d.mode === 'send' ? '已发送' : d.mode === 'attach' ? '已随消息附上' : '已放入'} {d.source}
+              {d.mode === 'send' ? L.sent : d.mode === 'attach' ? L.attached : L.inserted} {d.source}
               {d.lines ? `:${d.lines}` : ''} {d.prompt ? `· ${d.prompt.slice(0, 40)}` : ''}
             </Text>
           ))}

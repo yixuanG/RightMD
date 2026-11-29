@@ -54,6 +54,18 @@ export const routes = [
     handler: ({ res }) => send(res, 200, { ticket: issueOpenTicket() }),
   },
   {
+    // The editor page's language setting: 'en', 'zh', or null when it follows the
+    // system. The Claude Code mod reads it back from /api/state to speak the same.
+    method: 'POST',
+    path: '/api/lang',
+    handler: async ({ res, body }) => {
+      const { lang = null } = (await body()) ?? {}
+      if (lang !== null && lang !== 'en' && lang !== 'zh') throw httpError(400, 'lang must be "en", "zh" or null')
+      state.lang = lang
+      return send(res, 200, { lang })
+    },
+  },
+  {
     method: 'POST',
     path: '/api/preview-arm',
     handler: ({ res }) => {
@@ -80,6 +92,7 @@ export const routes = [
         recent: state.recent.map((a) => ({ path: a, rel: rel(a), name: path.basename(a) })),
         composer: composerActive(),
         editors: sseClients.size,
+        lang: state.lang,
         pending: pendingQuotes(selectionRoot(url.searchParams.get('root') ?? undefined)).length,
       }),
   },

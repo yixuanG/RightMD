@@ -2,6 +2,7 @@
 // slice; that is how e.g. files.js can call ctx.tabs.add without importing it,
 // and why no two features need to import each other.
 import { api } from './api.js'
+import { prefs } from './prefs.js'
 import { createBanner } from './banner.js'
 import { createEditor } from './editor.js'
 import { createEmpty } from './empty.js'
@@ -37,6 +38,9 @@ export function createApp() {
   bindKeys(ctx)
 
   async function boot() {
+    // The chat app's plugin speaks the language picked here (a change reloads the page)
+    const chosen = prefs.lang === 'en' || prefs.lang === 'zh' ? prefs.lang : null
+    void api.send('POST', '/api/lang', { lang: chosen }).catch(() => {})
     ctx.outline.syncPreference()
     const params = new URLSearchParams(location.search)
     const want = params.get('file')
