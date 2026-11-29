@@ -347,3 +347,13 @@ test('Antigravity refuses a config with duplicate keys', async () => {
     for (const uninstall of [false, true]) assert.throws(() => editAntigravityConfig(source, entry, uninstall), /duplicate keys/)
   }
 })
+
+test('Codex closes a parent table once a dotted key has added to it', () => {
+  const entry = { command: 'node', args: [] }
+  assert.throws(() => editCodexConfig('[a.b.c]\nx = 1\n[a]\nb.d = 2\n[a.b]\ny = 3\n', entry, false), /conflicting key b/)
+})
+
+test('Codex uninstall takes the comment above a subtable it removes', () => {
+  const source = '[other]\nx = 1\n\n[mcp_servers.markitright]\ncommand = "old"\n# about env\n[mcp_servers.markitright.env]\nFOO = "1"\n\n# keep\n[z]\n'
+  assert.equal(editCodexConfig(source, { command: 'node', args: [] }, true), '[other]\nx = 1\n\n\n# keep\n[z]\n')
+})

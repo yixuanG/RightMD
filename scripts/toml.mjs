@@ -105,6 +105,8 @@ export function readToml(source, onAssignment = () => {}) {
       // deeper header, such as b after [a.b.c]. It may not reopen a declared one.
       const open = prior?.kind === 'dotted' || prior?.kind === 'implicit'
       if (prior?.kind === 'value' || (kind === 'value' && prior && !open)) fail('conflicting key ' + name)
+      // From here on the table is closed to a header of its own.
+      if (kind === 'value' && prior?.kind === 'implicit') prior.kind = 'dotted'
       if (!prior) scope.set(name, { kind: kind === 'value' ? 'dotted' : 'implicit', children: new Map() })
       scope = scope.get(name).children
     }

@@ -300,21 +300,46 @@ export const normLine = (l) =>
     .replace(/\s+/g, ' ')
     .trim()
 
-// Source lines of the fenced code block that is block `idx`, when its body is
-// exactly `code`: { open, first, close } (close is 0 for an unclosed fence).
-export function codeBlockLines(out, idx, code) {
+// Source lines of the `nth` fenced code block inside block `idx`, when its body
+// is `code`: { open, first, close } (close is 0 for an unclosed fence). List and
+// quote markers in front of a line, and indentation the parser strips, are allowed.
+export function codeBlockLines(out, idx, code, nth = 0) {
   const range = out.blocks[idx]
   if (!range) return undefined
-  const raw = out.text.slice(range[0], range[1]).replace(/\r\n/g, '\n').replace(/\n+$/, '')
-  const rows = raw.split('\n')
-  const fence = /^ {0,3}(`{3,}|~{3,})/.exec(rows[0])
-  if (!fence) return undefined
-  const closing = new RegExp('^ {0,3}' + fence[1][0] + '{' + fence[1].length + ',}\\s*$')
-  const closed = rows.length > 1 && closing.test(rows[rows.length - 1])
-  const body = rows.slice(1, closed ? -1 : undefined)
-  if (body.join('\n') !== code.replace(/\r\n/g, '\n')) return undefined
-  const open = lineAt(out.text, range[0])
-  return { open, first: open + 1, close: closed ? open + rows.length - 1 : 0 }
+  const rows = out.text.slice(range[0], range[1]).replace(/\r\n/g, '\n').split('\n')
+  const top = lineAt(out.text, range[0])
+  const OPEN = /^[\s>]*(?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?)*[\s>]*(`{3,}|~{3,})/
+  let seen = -1
+  for (let i = 0; i < rows.length; i++) {
+    const fence = OPEN.exec(rows[i])
+    if (!fence) continue
+    const closing = new RegExp('^[\\s>]*' + fence[1][0] + '{' + fence[1].length + ',}\\s*$')
+    let j = i + 1
+    while (j < rows.length && !closing.test(rows[j])) j++
+    if (++seen < nth) {
+      i = j
+      continue
+    }
+    const closed = j < rows.length
+    const body = rows.slice(i + 1, j)
+    if (!closed) while (body.length && !body[body.length - 1].trim()) body.pop()
+    const want = code.replace(/\r\n/g, '\n').split('\n')
+    if (code === '' && !body.length) return { open: top + i, first: top + i + 1, close: closed ? top + j : 0 }
+    if (body.length !== want.length || !body.every((row, n) => row.trimEnd().endsWith(want[n].trimEnd()))) return undefined
+    return { open: top + i, first: top + i + 1, close: closed ? top + j : 0 }
+  }
+  return undefined
+}
+
+// Source line of each row of the table that is block `idx`, or undefined when
+// the block is not a table of `rows` rows.
+export function tableRowLines(out, idx, rows) {
+  const range = out.blocks[idx]
+  if (!range) return undefined
+  const top = lineAt(out.text, range[0])
+  const lines = out.text.slice(range[0], range[1]).replace(/\r\n/g, '\n').replace(/\n+$/, '').split('\n')
+  if (lines.length !== rows + 1 || !/^\s*\|?[\s:|-]*-[\s:|-]*$/.test(lines[1] ?? '') || lines.some((line) => !line.includes('|'))) return undefined
+  return lines.map((_, i) => top + i).filter((_, i) => i !== 1)
 }
 
 const TABLE_RULE = /^\s*\|[\s:|-]*-[\s:|-]*$/

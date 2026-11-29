@@ -56,6 +56,13 @@ async function main() {
     '# H', '', '```js', 'l1', 'l2', 'l3', 'l4', '```', '',
     '| Color | Fruit |', '| ----- | ----- |', '| Red | Apple |', '', '```', 'p1', 'p2', '```', '',
   ].join('\n'))
+  const nested = [
+    '# H', '', '- item', '', '  ```js', '  n1', '  n2', '  n3', '  ```', '',
+    '> ```js', '> q1', '> q2', '> q3', '> ```', '', '  ```js', '  i1', '  i2', '  i3', '  ```', '',
+    '| Name | State |', '| ---- | ----- |', '| Al | Active |', '| Bo | Pending |', '| Cy | Active |', '',
+  ]
+  await fs.writeFile(`${ROOT}/nested.md`, nested.join('\n'))
+  await fs.writeFile(`${ROOT}/crlf.md`, ['---', 'a: 1', '---', '# H', '', '```python', 'c1 = "a"', 'c2 = "b"', 'c3 = "c"', '```', ''].join('\r\n'))
   await fs.writeFile(`${ROOT}/fence.md`, ['# Heading', '', 'Intro', '', '```js', 'A-->B', '```', ''].join('\n'))
 
   const server = spawn(process.execPath, [path.join(REPO, 'server/index.mjs')], {
@@ -245,30 +252,49 @@ async function main() {
       })()`)
 
     // Selections inside a code block or a table report their own source lines.
-    checks.blockQuoteLines = await evaluate(`
+    const quoteCases = (file, cases) => evaluate(`
       (async () => {
-        await __mir.openFile(${JSON.stringify(`${ROOT}/code.md`)})
+        await __mir.openFile(${JSON.stringify(`${ROOT}/${file}`)})
         const view = __mir.app.crepe.editor.action(ctx => ctx.get('editorView'))
         const at = {}
         view.state.doc.descendants((node, pos) => {
           if (node.type.name === 'code_block') at[node.textContent.slice(0, 2)] = pos + 1
-          if (node.isText && node.text === 'Apple') at.cell = pos
+          if (node.isText && !node.text.includes('\\n')) at[node.text] ??= pos
+          if (node.isText && node.text === 'Active') at.lastActive = pos
         })
-        const cases = [
-          ['l1', 0, 5, '4-5'], ['l1', 3, 8, '5-6'], ['l1', 9, 11, '7'], ['l1', 9, 10, '7'],
-          ['l1', 0, 8, '4-6'], ['l1', 0, 11, '3-8'], ['p1', 0, 5, '14-17'], ['p1', 3, 5, '16'],
-          ['cell', 0, 5, '12'],
-        ]
         const wrong = []
-        for (const [block, from, to, want] of cases) {
+        for (const [block, from, to, want, text] of ${JSON.stringify(cases)}) {
           view.focus()
           view.dispatch(view.state.tr.setSelection(view.state.selection.constructor.create(view.state.doc, at[block] + from, at[block] + to)))
           dispatchEvent(new KeyboardEvent('keydown', { key: 'l', metaKey: true, ctrlKey: true }))
           const got = document.querySelector('.qp-location')?.textContent
-          if (got !== 'code.md:' + want) wrong.push(block + ' ' + from + '-' + to + ' gave ' + got + ', want ' + want)
+          if (got !== ${JSON.stringify(file)} + ':' + want) wrong.push(block + ' ' + from + '-' + to + ' gave ' + got + ', want ' + want)
+          const quoted = document.querySelector('.qp-text')?.textContent
+          if (text && !quoted?.includes(text)) wrong.push(block + ' gave text ' + JSON.stringify(quoted))
           document.querySelector('.qp-location').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
         }
         return wrong.length ? wrong.join('; ') : true
+      })()`)
+    checks.blockQuoteLines = await quoteCases('code.md', [
+      ['l1', 0, 5, '4-5'], ['l1', 3, 8, '5-6'], ['l1', 9, 11, '7'], ['l1', 9, 10, '7'],
+      ['l1', 0, 8, '4-6'], ['l1', 0, 11, '3-8'], ['p1', 0, 5, '14-17'], ['p1', 3, 5, '16'],
+      ['Apple', 0, 5, '12'],
+    ])
+    checks.nestedQuoteLines = await quoteCases('nested.md', [
+      ['n1', 3, 5, '7'], ['n1', 6, 8, '8'], ['n1', 0, 8, '5-9'],
+      ['q1', 3, 5, '13'], ['q1', 6, 8, '14'], ['i1', 3, 5, '19'], ['i1', 6, 8, '20'],
+      ['Active', 0, 6, '25'], ['Pending', 0, 7, '26'], ['lastActive', 0, 6, '27'], ['Name', 0, 4, '23'],
+    ])
+    checks.crlfQuoteLines = await quoteCases('crlf.md', [
+      ['c1', 18, 26, '9', 'c3 = "c"'], ['c1', 9, 17, '8', 'c2 = "b"'], ['c1', 0, 26, '6-10'],
+    ])
+
+    // Opening a CRLF file leaves its text as it is on disk.
+    checks.crlfUntouched = await evaluate(`
+      (() => {
+        const { app } = __mir
+        const view = app.crepe.editor.action(ctx => ctx.get('editorView'))
+        return app.savedText.includes('\\r\\n') && app.preserver.output(view.state.doc).text === app.savedText
       })()`)
 
     const bad = Object.entries(checks).filter(([, v]) => v !== true && !v || typeof v === 'string' && /gave/.test(v))

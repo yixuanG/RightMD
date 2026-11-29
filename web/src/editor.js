@@ -11,7 +11,7 @@ import { Decoration, DecorationSet } from '@milkdown/kit/prose/view'
 import { $ } from './dom.js'
 import { iconSpark } from './icons.js'
 import { renderMermaidPreview } from './mermaid.js'
-import { Preserver, codeBlockLines, quoteLines } from './preserve.js'
+import { Preserver, codeBlockLines, quoteLines, tableRowLines } from './preserve.js'
 import { app } from './state.js'
 import { t } from './i18n.js'
 import { isDark } from './prefs.js'
@@ -171,27 +171,44 @@ export function createEditor(ctx) {
     return { from, to, text, lines, heading, view: v }
   }
 
-  // Code is kept verbatim, so an end of the selection inside a top-level code
-  // block has an exact source line. The fences count only when the selection
-  // takes the block whole or runs past it on that side.
+  // Code is kept verbatim, so an end of the selection inside a code block has an
+  // exact source line. The fences count only when the selection takes the block
+  // whole or runs past it on that side. A table row has an exact line as well.
   function codeLines(out, $from, $to, toIdx) {
-    const inCode = ($pos) => $pos.depth === 1 && $pos.parent.type.name === 'code_block'
+    const inCode = ($pos) => $pos.parent.type.name === 'code_block'
     const row = ($pos) => $pos.parent.textContent.slice(0, $pos.parentOffset).split('\n').length - 1
     const atEnd = ($pos) => $pos.parentOffset === $pos.parent.content.size
-    const same = inCode($from) && inCode($to) && $from.index(0) === $to.index(0)
+    const same = inCode($from) && inCode($to) && $from.parent === $to.parent
+    const find = ($pos) => {
+      if (!inCode($pos)) return undefined
+      const top = $pos.node(1)
+      let nth = 0
+      let seen = 0
+      top.descendants((node) => {
+        if (node.type.name !== 'code_block') return true
+        if (node === $pos.parent) nth = seen
+        seen++
+        return false
+      })
+      return codeBlockLines(out, $pos.index(0), $pos.parent.textContent, nth)
+    }
+    const tableRow = ($pos) => {
+      if ($pos.depth < 2 || $pos.node(1).type.name !== 'table') return undefined
+      return tableRowLines(out, $pos.index(0), $pos.node(1).childCount)?.[$pos.index(1)]
+    }
     const exact = {}
-    const head = inCode($from) && codeBlockLines(out, $from.index(0), $from.parent.textContent)
+    const head = find($from)
     if (head) {
       const whole = $from.parentOffset === 0 && (!same || atEnd($to))
       exact.start = whole ? head.open : head.first + row($from)
-    }
-    const tail = inCode($to) && $to.index(0) === toIdx && codeBlockLines(out, toIdx, $to.parent.textContent)
+    } else exact.start = tableRow($from)
+    const tail = $to.index(0) === toIdx ? find($to) : undefined
     if (tail) {
       const whole = atEnd($to) && tail.close && (!same || $from.parentOffset === 0)
       // An end just after a line break has not entered the next line.
       const spill = $to.parentOffset > 0 && $to.parent.textContent[$to.parentOffset - 1] === '\n' && !atEnd($to)
       exact.end = whole ? tail.close : tail.first + row($to) - (spill ? 1 : 0)
-    }
+    } else if ($to.index(0) === toIdx) exact.end = tableRow($to)
     return exact
   }
 

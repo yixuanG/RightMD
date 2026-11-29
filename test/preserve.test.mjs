@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { lcsMatch, pairEdited, mergeLines, lineDiff, quoteLines, codeBlockLines, splitFrontmatter } from '../web/src/preserve.js'
+import { lcsMatch, pairEdited, mergeLines, lineDiff, quoteLines, codeBlockLines, tableRowLines, splitFrontmatter } from '../web/src/preserve.js'
 
 test('pairEdited pairs edited blocks between LCS anchors', () => {
   const base = ['a', 'b', 'c', 'd']
@@ -151,4 +151,25 @@ test('quoteLines keeps a selection inside a table to its own rows', () => {
   assert.equal(quoteLines(out, 1, 1, '| Color |\n| ----- |'), '3')
   assert.equal(quoteLines(out, 1, 1, '| Apple |\n| ----- |'), '5')
   assert.equal(quoteLines(out, 1, 1, text.slice(7).trim()), '3-6')
+})
+
+test('codeBlockLines reads fences behind list and quote markers and stripped indentation', () => {
+  const block = (text) => ({ text, blocks: [[0, text.length]] })
+  assert.deepEqual(codeBlockLines(block('- item\n\n  ```js\n  a\n  b\n  ```\n'), 0, 'a\nb'), { open: 3, first: 4, close: 6 })
+  assert.deepEqual(codeBlockLines(block('> ```js\n> a\n> b\n> ```\n'), 0, 'a\nb'), { open: 1, first: 2, close: 4 })
+  assert.deepEqual(codeBlockLines(block('  ~~~\n  a\n\n  b\n  ~~~\n'), 0, 'a\n\nb'), { open: 1, first: 2, close: 5 })
+  assert.deepEqual(codeBlockLines(block('````\n```\nx\n```\n````\n'), 0, '```\nx\n```'), { open: 1, first: 2, close: 5 })
+  assert.deepEqual(codeBlockLines(block('```js\r\na\r\nb\r\n```\r\n'), 0, 'a\nb'), { open: 1, first: 2, close: 4 })
+  const two = block('- one\n  ```\n  a\n  ```\n- two\n  ```\n  b\n  ```\n')
+  assert.deepEqual(codeBlockLines(two, 0, 'b', 1), { open: 6, first: 7, close: 8 })
+  assert.equal(codeBlockLines(two, 0, 'b', 0), undefined)
+  assert.deepEqual(codeBlockLines(block('```\n```\n'), 0, ''), { open: 1, first: 2, close: 2 })
+})
+
+test('tableRowLines gives each row its line and skips the delimiter row', () => {
+  const text = 'intro\n\n| N | S |\n|:--|--:|\n| A | Active |\n| B | Active |\n'
+  const out = { text, blocks: [[0, 5], [7, text.length - 1]] }
+  assert.deepEqual(tableRowLines(out, 1, 3), [3, 5, 6])
+  assert.equal(tableRowLines(out, 1, 4), undefined)
+  assert.equal(tableRowLines(out, 0, 1), undefined)
 })

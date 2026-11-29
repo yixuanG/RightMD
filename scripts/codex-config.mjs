@@ -33,8 +33,10 @@ export function editCodexConfig(input, entry, uninstall) {
     updated += lines.slice(cursor, start).join('')
     const next = sections[index + 1]
     cursor = next?.start ?? lines.length
-    // Comments right above the next table belong to it. At the end of the file they are ours.
-    while (next && cursor > start + 1 && trivia.test(lines[cursor - 1].trimEnd())) cursor--
+    // Comments right above the next table belong to it, unless that table goes
+    // too. At the end of the file they are ours.
+    const kept = next && !(next.keys[0] === 'mcp_servers' && managed.has(next.keys[1]))
+    while (kept && cursor > start + 1 && trivia.test(lines[cursor - 1].trimEnd())) cursor--
     if (!uninstall && !replaced && keys.length === 2) {
       updated += block
       replaced = true
