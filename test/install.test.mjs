@@ -229,3 +229,34 @@ test('Codex refuses malformed TOML anywhere before install or uninstall', async 
     }
   }
 })
+
+test('one unreadable config stops an all-harness run before anything is changed', async (t) => {
+  const f = await fixture(t)
+  const settings = path.join(f.home, '.claude', 'settings.json')
+  const codexBefore = '# mine\n[other]\nkeep = 42\n'
+  await f.write(settings, '{broken')
+  await f.write(f.codex, codexBefore)
+  await f.write(f.antigravity, '{"env":{"QA":"keep"}}\n')
+  for (const extra of [[], ['--dry-run']]) {
+    const result = f.runFailure('--harness', 'all', ...extra)
+    assert.equal(result.status, 1)
+    assert.match(result.stderr, /Nothing was changed/)
+    assert.match(result.stderr, /settings\.json/)
+    assert.equal(await fs.readFile(f.codex, 'utf8'), codexBefore)
+    assert.equal(await fs.readFile(f.antigravity, 'utf8'), '{"env":{"QA":"keep"}}\n')
+    assert.equal(await fs.readFile(settings, 'utf8'), '{broken')
+  }
+})
+
+test('Antigravity keeps the file’s own layout and takes back the table it added', async (t) => {
+  const f = await fixture(t)
+  for (const before of ['{"env":{"QA":"keep"}}\n', '{\n    "env": {\n        "QA": "keep"\n    }\n}', '{\n\t"env": {\n\t\t"QA": "keep"\n\t}\n}\n']) {
+    await f.write(f.antigravity, before)
+    f.run('--harness', 'antigravity')
+    const installed = await fs.readFile(f.antigravity, 'utf8')
+    assert.deepEqual(JSON.parse(installed).mcpServers.markitright, command)
+    assert.equal(installed.endsWith('\n'), before.endsWith('\n'))
+    f.run('--harness', 'antigravity', '--uninstall')
+    assert.equal(await fs.readFile(f.antigravity, 'utf8'), before)
+  }
+})

@@ -9,6 +9,7 @@ import { t } from './i18n.js'
 export function createEvents(ctx) {
   let source = null
   let sourcePath = null
+  let dropped = false
 
   function connect() {
     if (source && sourcePath === app.path) return
@@ -20,8 +21,22 @@ export function createEvents(ctx) {
       // a 401 closes an EventSource for good; ask once so the banner explains why
       if (source.readyState === EventSource.CLOSED) api.get('/api/health').catch(() => {})
       setStatus(auth.lost ? t('status.unauthorized') : t('status.reconnecting'), 'warn')
+      dropped = true
     }
-    source.onopen = () => $('#status').textContent === t('status.reconnecting') && setStatus('')
+    source.onopen = () => {
+      if ($('#status').textContent === t('status.reconnecting')) setStatus('')
+      if (dropped) void catchUp()
+      dropped = false
+    }
+  }
+
+  // Changes made on disk while the connection was down sent no event: read the file
+  // again and treat a difference as the change it is.
+  async function catchUp() {
+    const path = app.path
+    if (!path || app.loading) return
+    const file = await api.get(`/api/file?path=${encodeURIComponent(path)}`).catch(() => null)
+    if (file && path === app.path) await onEvent({ type: 'file-changed', path, hash: file.hash, content: file.content })
   }
 
   async function onEvent(ev) {

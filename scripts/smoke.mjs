@@ -50,6 +50,7 @@ async function main() {
   await fs.mkdir(ROOT, { recursive: true })
   await fs.writeFile(`${ROOT}/notes.md`, '# Notes\n\nFirst paragraph.\n\n## Section\n\nSecond paragraph here.\n')
   await fs.writeFile(`${ROOT}/other.md`, '# Other\n\nAnother file.\n')
+  await fs.writeFile(`${ROOT}/legacy.md`, Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a])) // Latin-1, not UTF-8
 
   const server = spawn(process.execPath, [path.join(REPO, 'server/index.mjs')], {
     cwd: REPO,
@@ -191,6 +192,11 @@ async function main() {
     checks.readingHandle = !!handle && handle.show !== 'false' && handle.left >= 0 && handle.width > 0
     if (!checks.readingDefault || !checks.readingLarge || !checks.readingFull || !checks.readingHandle)
       console.log('reading:', JSON.stringify({ standard, full, handle }))
+
+    // A file in another encoding opens read-only with a banner; a UTF-8 one is editable again.
+    checks.notUtf8ReadOnly = await evaluate(
+      `(async () => { await window.__mir.openFile(${JSON.stringify(`${ROOT}/legacy.md`)}); const pm = document.querySelector('.milkdown .ProseMirror'); const locked = pm.getAttribute('contenteditable') === 'false' && !document.querySelector('#banner').hidden; await window.__mir.openFile(${JSON.stringify(`${ROOT}/notes.md`)}); return locked && document.querySelector('.milkdown .ProseMirror').getAttribute('contenteditable') === 'true' && document.querySelector('#banner').hidden })()`,
+    )
 
     const bad = Object.entries(checks).filter(([, v]) => !v)
     for (const [name, value] of Object.entries(checks)) console.log(`${value ? 'ok  ' : 'FAIL'} ${name} ${value === true ? '' : `(${value})`}`)

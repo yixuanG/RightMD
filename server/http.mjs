@@ -17,12 +17,16 @@ export function send(res, status, body, headers = {}) {
   res.end(isJson ? JSON.stringify(body) : body)
 }
 
+// A file at the size limit must still fit once it is a JSON string: escaping can
+// triple it (quotes, newlines, \u escapes of control characters are rarer).
+const MAX_BODY = MAX_BYTES * 3 + 64 * 1024
+
 async function collect(req) {
   const chunks = []
   let size = 0
   for await (const c of req) {
     size += c.length
-    if (size > MAX_BYTES) throw httpError(413, 'body too large')
+    if (size > MAX_BODY) throw httpError(413, 'body too large')
     chunks.push(c)
   }
   return Buffer.concat(chunks)

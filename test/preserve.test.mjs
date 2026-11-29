@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { lcsMatch, pairEdited, mergeLines, lineDiff, splitFrontmatter } from '../web/src/preserve.js'
+import { lcsMatch, pairEdited, mergeLines, lineDiff, quoteLines, splitFrontmatter } from '../web/src/preserve.js'
 
 test('pairEdited pairs edited blocks between LCS anchors', () => {
   const base = ['a', 'b', 'c', 'd']
@@ -107,4 +107,20 @@ test('splitFrontmatter closes an empty frontmatter on the very next line', () =>
 
 test('splitFrontmatter leaves a document without frontmatter alone', () => {
   assert.deepEqual(splitFrontmatter('# H\n\n---\n\nx\n'), { fm: '', body: '# H\n\n---\n\nx\n' })
+})
+
+test('quoteLines counts the closing fence of a code block the selection ends with', () => {
+  for (const eol of ['\n', '\r\n']) {
+    for (const tail of ['', eol]) {
+      const lines = ['# T', '', 'intro words', '', '```js', 'const a = 1', '```', '', '```mermaid', 'graph TD', 'A-->B', '```']
+      const text = lines.join(eol) + tail
+      const at = (n) => lines.slice(0, n - 1).join(eol).length + (n > 1 ? eol.length : 0)
+      // one block from "intro words" to the end of the file
+      const out = { text, blocks: [[at(3), text.length]] }
+      const quote = lines.slice(2).join('\n')
+      assert.equal(quoteLines(out, 0, 0, quote), '3-12', JSON.stringify([eol, tail]))
+      // a selection that stops inside the diagram does not reach the fence
+      assert.equal(quoteLines(out, 0, 0, lines.slice(2, 11).join('\n')), '3-11')
+    }
+  }
 })

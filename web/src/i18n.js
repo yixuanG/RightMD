@@ -26,6 +26,7 @@ const zh = {
   'conflict.external': '磁盘上的文件被改过（可能是 AI 改的），而你还有没保存的修改。',
   'conflict.unsaved': '磁盘上的文件被改过，而你还有没保存的修改。',
   'file.removed': '文件已被删除或移走。',
+  'file.notUtf8': '这个文件不是 UTF-8 编码，在这里只能看，不能改（保存会损坏原有内容）。',
   'file.resave': '重新保存',
 
   'status.unauthorized': '未授权',
@@ -87,6 +88,7 @@ const zh = {
   'quote.resolveFirst': '请先解决当前文件的保存问题。',
   'quote.queued': '已发到对话',
   'quote.failed': '没能发出。{msg}',
+  'quote.full': '已有 50 条选区在等对话框接收，先发送或清掉一些。',
   'quote.copied': '引用已复制，粘贴到对话里即可',
   'quote.copy': '复制引用',
   'quote.copyManual': '没能写入剪贴板，请手动复制上面这一行。',
@@ -135,6 +137,7 @@ const en = {
   'conflict.external': 'The file changed on disk (maybe the AI edited it), and you have unsaved changes.',
   'conflict.unsaved': 'The file changed on disk, and you have unsaved changes.',
   'file.removed': 'The file was deleted or moved.',
+  'file.notUtf8': 'This file is not UTF-8. It is shown read-only here, because saving would damage it.',
   'file.resave': 'Save again',
 
   'status.unauthorized': 'Not authorized',
@@ -196,6 +199,7 @@ const en = {
   'quote.resolveFirst': 'Fix the save problem in this file first.',
   'quote.queued': 'Sent to chat',
   'quote.failed': 'Couldn’t send. {msg}',
+  'quote.full': '50 selections are already waiting for the chat. Send or clear some first.',
   'quote.copied': 'Reference copied — paste it into the chat',
   'quote.copy': 'Copy reference',
   'quote.copyManual': 'Could not reach the clipboard. Copy the line above by hand.',

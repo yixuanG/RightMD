@@ -6,7 +6,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-import { forgetSelfWrites, isSelfWrite, sseClients, state } from './store.mjs'
+import { forgetSelfWrites, isSelfWrite, sseClients, state, withPathLock } from './store.mjs'
 import { readFile } from './files.mjs'
 import { resolveFilePath } from './paths.mjs'
 
@@ -43,24 +43,30 @@ function watchPath(watched, opened) {
 }
 
 async function onFileMaybeChanged(abs) {
-  let info, target
+  let target
   try {
     target = await resolveFilePath(abs)
-    info = await readFile(target)
   } catch {
     broadcast({ type: 'file-removed', path: abs }, abs)
     return
   }
-  if (state.lastHash.get(abs) === info.hash) return
-  if (isSelfWrite(target, info.hash)) {
+  // Under the lock our saves take, so the disk and "our latest write" are read as a
+  // pair: never the file of one save beside the record of the next.
+  await withPathLock(target, async () => {
+    let info
+    try {
+      info = await readFile(target)
+    } catch {
+      broadcast({ type: 'file-removed', path: abs }, abs)
+      return
+    }
+    if (state.lastHash.get(abs) === info.hash) return
     state.lastHash.set(abs, info.hash)
-    return
-  }
-  state.lastHash.set(abs, info.hash)
-  // Someone else wrote the file: from here on, content equal to an earlier save of
-  // ours (a restore, an undo by the agent) is their change too, not our echo.
-  forgetSelfWrites(target)
-  broadcast({ type: 'file-changed', path: abs, ...info }, abs)
+    if (isSelfWrite(target, info.hash)) return
+    // Someone else wrote the file: content equal to our last save is theirs from here on.
+    forgetSelfWrites(target)
+    broadcast({ type: 'file-changed', path: abs, ...info }, abs)
+  })
 }
 
 // Returns how many open editors the event reached.
