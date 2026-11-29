@@ -6,7 +6,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-import { isSelfWrite, sseClients, state } from './store.mjs'
+import { forgetSelfWrites, isSelfWrite, sseClients, state } from './store.mjs'
 import { readFile } from './files.mjs'
 import { resolveFilePath } from './paths.mjs'
 
@@ -57,6 +57,9 @@ async function onFileMaybeChanged(abs) {
     return
   }
   state.lastHash.set(abs, info.hash)
+  // Someone else wrote the file: from here on, content equal to an earlier save of
+  // ours (a restore, an undo by the agent) is their change too, not our echo.
+  forgetSelfWrites(target)
   broadcast({ type: 'file-changed', path: abs, ...info }, abs)
 }
 

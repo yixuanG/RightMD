@@ -140,10 +140,12 @@ async function removeLegacyRegistration(installed) {
   for (const id of installed) {
     if (id.startsWith(`${LEGACY_PRODUCT_SLUG}@`)) uninstallPlugin(id)
   }
+  await removeMarketplace(LEGACY_PRODUCT_SLUG)
+}
+
+async function removeMarketplace(name) {
   const marketplaces = await readJson(path.join(PLUGINS, 'known_marketplaces.json'))
-  if (Object.hasOwn(marketplaces ?? {}, LEGACY_PRODUCT_SLUG)) {
-    runClaude(['plugin', 'marketplace', 'remove', LEGACY_PRODUCT_SLUG, '--scope', 'user'])
-  }
+  if (Object.hasOwn(marketplaces ?? {}, name)) runClaude(['plugin', 'marketplace', 'remove', name, '--scope', 'user'])
 }
 
 async function removeSessionCopies(targets, names) {
@@ -190,6 +192,8 @@ async function main() {
   const installed = await userPluginIds()
   if (args.uninstall) {
     if (installed.includes(id)) uninstallPlugin(id)
+    // this checkout was registered as the plugin's marketplace: leave no pointer to it
+    await removeMarketplace(id.split('@')[1])
     await removeLegacyRegistration(installed)
     await removeSessionCopies(await sessions(), [PRODUCT_SLUG, ...LEGACY_MODS])
     await removeLegacyRuntime(HOME)

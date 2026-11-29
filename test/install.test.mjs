@@ -196,3 +196,15 @@ test('uninstall preserves the entire old runtime directory when it contains unre
   f.run('--harness', 'codex', '--uninstall')
   await assert.rejects(fs.access(oldRuntime), { code: 'ENOENT' })
 })
+
+test('a Codex config with a malformed table header is left untouched', async () => {
+  const { editCodexConfig } = await import('../scripts/codex-config.mjs')
+  const entry = { command: '/usr/bin/node', args: ['/x/server.mjs'] }
+  const broken = '[mcp_servers.edit-in-claude]\ncommand = "node"\n\n[unrelated\nimportant = "keep me"\n'
+  assert.throws(() => editCodexConfig(broken, entry, false), /not a valid table header/)
+  assert.throws(() => editCodexConfig(broken, entry, true), /not a valid table header/)
+  assert.throws(() => editCodexConfig('a = [1,\n', entry, false), /unterminated/)
+  // arrays of arrays and array-of-tables headers still parse
+  const fine = 'm = [\n  [1, 2],\n  [3],\n]\n[[bin]]\nname = "x"\n'
+  assert.ok(editCodexConfig(fine, entry, false).startsWith(fine))
+})

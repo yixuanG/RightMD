@@ -27,7 +27,8 @@
     "README*",
     "LICENSE",
     "CHANGELOG.md",
-    ".claude-plugin/marketplace.json"
+    ".claude-plugin/marketplace.json",
+    "!**/*.test.*"
   ],
   "engines": {
     "node": ">=22.12.0"

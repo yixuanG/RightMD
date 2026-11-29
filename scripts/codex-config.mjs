@@ -32,6 +32,11 @@ function tables(lines) {
       headers.push({ start, keys: parts(header[2]) })
       continue
     }
+    // A line that opens like a table header but is not one: where the next table
+    // starts is unknown, so no table before it can be safely replaced or removed.
+    if (!quoted && !arrayDepth && /^\s*\[/.test(line) && !assignment.test(line)) {
+      throw new Error(`line ${start + 1} is not a valid table header; fix the file first, nothing was changed`)
+    }
     const parent = headers.at(-1)?.keys ?? []
     const field = !quoted && !arrayDepth && parent.length < 2 && assignment.exec(line)
     if (field) {
@@ -64,6 +69,7 @@ function tables(lines) {
       }
     }
   }
+  if (quoted.length === 3 || arrayDepth > 0) throw new Error('unterminated string or array; fix the file first, nothing was changed')
   return headers
 }
 

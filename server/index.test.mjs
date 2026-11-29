@@ -250,6 +250,25 @@ test('quote history retains the last 50 for 24 hours without evicting queued com
   assert.equal(store.composerActive(), false)
 })
 
+test('a reference is never handed to a second passage, even after its quote left the history', async () => {
+  const store = await import('./store.mjs')
+  const first = store.enqueueQuote({ source: 'reuse.md', lines: '1', text: 'old', mode: 'clipboard' })
+  for (let n = 0; n < 50; n++) store.enqueueQuote({ source: `reuse-${n}.md`, mode: 'clipboard' })
+  assert.equal(store.quoteByRef(first.ref, store.getRoot()), undefined)
+  const again = store.enqueueQuote({ source: 'reuse.md', lines: '1', text: 'new', mode: 'clipboard' })
+  assert.notEqual(again.ref, first.ref)
+  assert.equal(store.quoteByRef(first.ref, store.getRoot()), undefined)
+  assert.equal(store.quoteByRef(again.ref, store.getRoot()).text, 'new')
+})
+
+test('content equal to an earlier save of ours is an echo only until someone else writes', async () => {
+  const store = await import('./store.mjs')
+  store.rememberSelfWrite('/tmp/self.md', 'hash-a')
+  assert.equal(store.isSelfWrite('/tmp/self.md', 'hash-a'), true)
+  store.forgetSelfWrites('/tmp/self.md') // what the watcher does on an outside change
+  assert.equal(store.isSelfWrite('/tmp/self.md', 'hash-a'), false)
+})
+
 test('an authenticated open link exchanges a single-use ticket for the editor cookie', async () => {
   assert.equal((await post('/api/open-link', {}, T)).status, 403)
   const ticket = await post('/api/open-link', {})

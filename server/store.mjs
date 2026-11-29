@@ -45,6 +45,10 @@ export function rememberSelfWrite(abs, hash) {
   state.selfWrites.set(abs, list.slice(-10))
 }
 
+export function forgetSelfWrites(abs) {
+  state.selfWrites.delete(abs)
+}
+
 export function isSelfWrite(abs, hash) {
   const now = Date.now()
   return (state.selfWrites.get(abs) || []).some((w) => w.hash === hash && now - w.at < SELF_WRITE_TTL)
@@ -62,6 +66,11 @@ export function withPathLock(abs, fn) {
 }
 
 const quoteHistory = new Map() // ref -> { quote, pending }
+// Every reference handed out by this bridge. A reference is never given to a second
+// passage, even after its quote left the history: a pasted old reference must come back
+// as "not found", not as some other text at the same lines.
+const usedRefs = new Set()
+const USED_REFS_LIMIT = 5000
 
 function pruneQuoteHistory(now = Date.now()) {
   for (const [ref, { quote }] of quoteHistory) {
@@ -74,7 +83,9 @@ export function enqueueQuote(quote) {
   pruneQuoteHistory(now)
   const base = quote.lines ? `${quote.source}:${quote.lines}` : quote.source
   let ref = `‹${base}›`
-  for (let n = 2; quoteHistory.has(ref); n++) ref = `‹${base} #${n}›`
+  for (let n = 2; usedRefs.has(ref); n++) ref = `‹${base} #${n}›`
+  usedRefs.add(ref)
+  if (usedRefs.size > USED_REFS_LIMIT) usedRefs.delete(usedRefs.values().next().value)
   const q = { id: ++state.quoteSeq, at: now, ...quote, root: getRoot(), ref }
   quoteHistory.set(ref, { quote: q, pending: true })
   if (quoteHistory.size > QUOTE_LIMIT) quoteHistory.delete(quoteHistory.keys().next().value)

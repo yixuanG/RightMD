@@ -53,7 +53,10 @@ includes its creation `root`, `id`, timestamp `at`, and reference, for example
 `‹docs/plan.md:12-14›`. Repeated selections at the same path and lines get a
 numbered reference while the previous one is retained.
 
-The most recent 50 selections are kept in memory for up to 24 hours.
+The most recent 50 selections are kept in memory for up to 24 hours, and a
+reference is never reused for another passage while the bridge runs. The
+composer queue (`GET /api/quotes`) has no time limit of its own: a quote
+stays there until the Claude mod acknowledges it.
 Reference lookup works after either type of delivery. Supply an absolute
 `root` to look up or take quotes created in that folder or below it. The
 default scope is the active workspace. The Claude mod acknowledges delivery
