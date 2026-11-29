@@ -722,7 +722,9 @@ test('the band above the prompt shows each chip with its file, passage and a loc
 
   for (const surface of ['desktop', 'terminal'] as const) {
     const row = await $.ui.mount(band(surface))
-    expect(await row.find({ type: 'Text', text: ' Ⓣ 文字选区 ' })).toBeTruthy()
+    // the band shows the mark and the number only
+    expect(await row.find({ type: 'Text', text: ' Ⓣ 1 ' })).toBeTruthy()
+    expect(await row.find({ type: 'Text', text: ' Ⓣ 文字选区 ' })).toBeFalsy()
     await row.press({ key: 'locate-Ⓣ 文字选区' })
     expect(posted.at(-1)).toEqual({ path: 'docs/1112-方案.md', text: '罗列直播间\n第二行', lines: '12-14' })
     await row.unmount()
@@ -852,7 +854,7 @@ test('a draft holding both labels submits, paints, numbers and removes every chi
 
   // the band shows all three, and the Chinese one can be removed from an English session
   const row = await $.ui.mount(band('desktop'))
-  for (const ref of refs) expect(await row.find({ type: 'Text', text: ` ${ref} ` })).toBeTruthy()
+  for (const n of [1, 2, 3]) expect(await row.find({ type: 'Text', text: ` Ⓣ ${n} ` })).toBeTruthy()
   expect(await row.find({ type: 'Button', text: '⌖ Locate' })).toBeTruthy()
   expect(await row.find({ type: 'Text', text: 'Lines 4-5' })).toBeTruthy()
   await row.press({ key: 'drop-Ⓣ 文字选区' })
@@ -1087,7 +1089,7 @@ test('entries an earlier build staged under its label are read by number, the la
   await c.add('third')
   expect(c.io.box).toBe('Ⓣ Selection 1 x\nⓉ Selection 2\nⓉ Selection 3 ')
   const row = await $.ui.mount(band('desktop'))
-  expect(await row.find({ type: 'Text', text: ' Ⓣ 文字选区 ' })).toBeTruthy()
+  expect(await row.find({ type: 'Text', text: ' Ⓣ 1 ' })).toBeTruthy()
   await row.unmount()
   expect(await c.send()).toEqual([attached('Ⓣ Selection 2', 'second'), attached('Ⓣ Selection 1', 'newer Chinese first'), attached('Ⓣ Selection 3', 'third')])
 })
