@@ -242,6 +242,16 @@ export function quoteRef(taken: readonly string[] = [], lang: Lang = currentLang
   return n === 1 ? CHIP_LABELS[lang] : `${CHIP_LABELS[lang]} ${n}`
 }
 
+// The chip labels standing in a draft, staged or not: what holds a number. A label
+// left in the text after its quote was dropped still holds it, so a new chip never
+// shares a label with text already in the box.
+const LABEL_RUN = new RegExp(`(?:${Object.values(CHIP_LABELS).join('|')})(?: [1-9]\\d*)?`, 'g')
+export function chipsInDraft(text: string, staged: readonly string[] = []): string[] {
+  const found = new Set(chipSpans(text, staged).map((c) => c.ref))
+  for (const m of text.matchAll(LABEL_RUN)) found.add(m[0])
+  return [...found]
+}
+
 // The number a chip label carries (the first chip has none), or 0 for any other text.
 export function chipNumber(ref: string): number {
   for (const label of Object.values(CHIP_LABELS)) {
@@ -353,9 +363,11 @@ export async function carryEarlierStaged($: EngineInterface): Promise<void> {
 let chipRefs: string[] = []
 const live = (list: readonly Staged[], now = Date.now()) => list.filter((s) => now - s.at < STAGED_TTL)
 
+// A label reused for a new quote replaces the entry it had: the quote dropped from the
+// draft earlier must not ride along in its place.
 async function stage($: EngineInterface, entry: Omit<Staged, 'at'>) {
   const now = Date.now()
-  const list = await update($, staged, (list) => [...live(list, now), { ...entry, at: now }].slice(-STAGED_MAX))
+  const list = await update($, staged, (list) => [...live(list, now).filter((s) => s.ref !== entry.ref), { ...entry, at: now }].slice(-STAGED_MAX))
   chipRefs = list.map((s) => s.ref)
 }
 
@@ -593,9 +605,12 @@ async function poll($: EngineInterface, cwd: string) {
       } else {
         void report($, { kind: 'try', id: q.id, build: BUILD })
         const taken = live(await read($, staged)).map((s) => s.ref)
-        const ref = quoteRef(taken)
-        const text = q.prompt ? `${ref} ${q.prompt}` : `${ref} `
         const box = await $.prompt.read()
+        // The lowest number free in the draft as it is now: a chip removed from it (with
+        // its ✕ or by deleting its text) gives its number back, and an empty box starts
+        // again from the first.
+        const ref = quoteRef(chipsInDraft(box.text, taken))
+        const text = q.prompt ? `${ref} ${q.prompt}` : `${ref} `
         // The whole draft goes back in one write, so one list of runs paints every chip:
         // an insert would paint the new chip alone and leave the others bare.
         const { draft, cursor } = placeChip(box.text, box.cursor, text)
@@ -603,7 +618,7 @@ async function poll($: EngineInterface, cwd: string) {
           text: draft,
           mode: 'replace',
           cursor,
-          decorations: chipRuns(draft, [...taken, ref]),
+          decorations: chipRuns(draft, [...taken.filter((r) => r !== ref), ref]),
         })
         if (filled.isFilled) {
           await stage($, { ref, quote: formatQuote(q, ref), source: q.source, lines: q.lines, text: q.text })

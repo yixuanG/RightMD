@@ -841,3 +841,126 @@ test('the band speaks Chinese when the editor is set to it', async ($, on) => {
   expect(await row.find({ type: 'Text', text: '第 7 行' })).toBeTruthy()
   await row.unmount()
 })
+
+// A session whose prompt box takes quotes from the editor: `add` makes one in the editor
+// and lets a poll put it in the box, `drop` presses a chip's ✕ on the band, `send`
+// submits the box and clears it, as the composer does.
+function composer($: Engine, on: On, seed: Record<string, { shape: string; value: unknown }> = {}) {
+  const clock = mock.clock(on)
+  sessionState(on, seed)
+  const io = { box: '', queue: [] as unknown[], sent: [] as (readonly string[])[], id: 100 }
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('tool.register', (_, e) => ({ value: { tool: e.name } }))
+  mock.env(on, { HOME: '/mock-home', LANG: 'en_US.UTF-8' })
+  on('process.hookEnv', () => ({ value: {} }))
+  on('process.run', () => ran('test-token'))
+  on('http.fetch', (_, e) => {
+    const pathname = new URL(e.url).pathname
+    let result: unknown = { ok: true }
+    if (pathname === '/api/quotes') result = { quotes: io.queue }
+    if (pathname === '/api/state') result = { root: '/', current: null, currentRel: null, lang: null }
+    if (pathname === '/api/quotes/ack') io.queue = []
+    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify(result) } }
+  })
+  on('prompt.read', () => ({ value: { text: io.box, cursor: io.box.length } }))
+  on('prompt.fill', (_, e) => {
+    io.box = e.text
+    return { isFilled: true }
+  })
+  on('prompt.submit', (_, e) => {
+    io.sent.push(e.context ?? [])
+    return { text: e.text, context: e.context }
+  })
+  return {
+    io,
+    start: async () => {
+      await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+      await clock.settle()
+    },
+    add: async (text: string) => {
+      io.queue = [{ id: ++io.id, source: 'a.md', text, prompt: '', lines: '1', mode: 'insert' }]
+      await clock.advance(600)
+    },
+    drop: async (ref: string) => {
+      const row = await $.ui.mount(band('desktop'))
+      await row.press({ key: `drop-${ref}` })
+      await row.unmount()
+    },
+    send: async () => {
+      await $.prompt.submit({ text: io.box, wait: false, origin: { kind: 'composer' } })
+      await clock.settle()
+      io.box = ''
+      return io.sent.at(-1)
+    },
+  }
+}
+const attached = (ref: string, text: string) => `<selection_quote source="a.md" lines="1" ref="${ref}">\n${text}\n</selection_quote>`
+
+test('a chip removed with its ✕ gives its number back, and the reused number sends the new passage', async ($, on) => {
+  const c = composer($, on)
+  await c.start()
+  await c.add('passage A')
+  expect(c.io.box).toBe('Ⓣ Selection ')
+  await c.drop('Ⓣ Selection')
+  expect(c.io.box).toBe('')
+  await c.add('passage B')
+  expect(c.io.box).toBe('Ⓣ Selection ')
+  expect(await c.send()).toEqual([attached('Ⓣ Selection', 'passage B')])
+})
+
+test('removing the middle of three chips and adding one takes the middle number; the others keep their passages', async ($, on) => {
+  const c = composer($, on)
+  await c.start()
+  for (const text of ['one', 'two', 'three']) await c.add(text)
+  expect(c.io.box).toBe('Ⓣ Selection\nⓉ Selection 2\nⓉ Selection 3 ')
+  await c.drop('Ⓣ Selection 2')
+  await c.add('new two')
+  expect(c.io.box).toBe('Ⓣ Selection\nⓉ Selection 3\nⓉ Selection 2 ')
+  // a fourth takes 4: 1, 2 and 3 are all in the box
+  await c.add('four')
+  expect(c.io.box.endsWith('\nⓉ Selection 4 ')).toBe(true)
+  expect(await c.send()).toEqual([
+    attached('Ⓣ Selection', 'one'),
+    attached('Ⓣ Selection 3', 'three'),
+    attached('Ⓣ Selection 2', 'new two'),
+    attached('Ⓣ Selection 4', 'four'),
+  ])
+})
+
+test('a chip deleted by hand from the box gives its number back, and its old passage is not sent', async ($, on) => {
+  const c = composer($, on)
+  await c.start()
+  await c.add('passage A')
+  await c.add('passage B')
+  expect(c.io.box).toBe('Ⓣ Selection\nⓉ Selection 2 ')
+  // the person selects the first line and deletes it
+  c.io.box = 'Ⓣ Selection 2 '
+  await c.add('passage C')
+  expect(c.io.box).toBe('Ⓣ Selection 2\nⓉ Selection ')
+  expect(await c.send()).toEqual([attached('Ⓣ Selection 2', 'passage B'), attached('Ⓣ Selection', 'passage C')])
+})
+
+test('a number in use under either label is taken, and one freed under the other label is reused', async ($, on) => {
+  const zh = { ref: 'Ⓣ 文字选区', quote: attached('Ⓣ 文字选区', 'from 0.2'), at: Date.now() - 1000, source: 'a.md', lines: '1', text: 'from 0.2' }
+  const c = composer($, on, { 'rightmd/staged': { shape: 'staged-2', value: [zh] } })
+  await c.start()
+  c.io.box = 'Ⓣ 文字选区 '
+  await c.add('english one')
+  expect(c.io.box).toBe('Ⓣ 文字选区\nⓉ Selection 2 ')
+  await c.drop('Ⓣ 文字选区')
+  await c.add('english two')
+  expect(c.io.box).toBe('Ⓣ Selection 2\nⓉ Selection ')
+  expect(await c.send()).toEqual([attached('Ⓣ Selection 2', 'english one'), attached('Ⓣ Selection', 'english two')])
+})
+
+test('after a prompt is sent and the box is empty, numbering starts again from the first chip', async ($, on) => {
+  const c = composer($, on)
+  await c.start()
+  await c.add('first')
+  await c.add('second')
+  expect(await c.send()).toEqual([attached('Ⓣ Selection', 'first'), attached('Ⓣ Selection 2', 'second')])
+  await c.add('third')
+  expect(c.io.box).toBe('Ⓣ Selection ')
+  expect(await c.send()).toEqual([attached('Ⓣ Selection', 'third')])
+})
