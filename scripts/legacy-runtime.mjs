@@ -17,7 +17,8 @@ const ignoreMissing = (error) => {
 }
 const tokenPort = (name) => {
   const port = name.slice(BRIDGE_TOKEN_FILE_PREFIX.length)
-  return name.startsWith(BRIDGE_TOKEN_FILE_PREFIX) && /^\d+$/.test(port) ? Number(port) : 0
+  // a number that is not a port names no bridge; the file is left alone
+  return name.startsWith(BRIDGE_TOKEN_FILE_PREFIX) && /^\d{1,5}$/.test(port) && Number(port) >= 1 && Number(port) <= 65535 ? Number(port) : 0
 }
 
 async function readObject(file) {

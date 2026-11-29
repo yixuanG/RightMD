@@ -23,6 +23,21 @@ function renamedKey(text) {
   return prefix ? quote + ENV_PREFIX + inner.slice(prefix.length) : null
 }
 
+// Whether the value on an assignment line opens an inline table. The key may be
+// quoted, with anything in it, so the line is walked to its first = outside quotes.
+function inlineTable(line) {
+  let quote = ''
+  for (let i = 0; i < line.length; i++) {
+    const char = line[i]
+    if (quote) {
+      if (char === '\\' && quote === '"') i++
+      else if (char === quote) quote = ''
+    } else if (char === '"' || char === "'") quote = char
+    else if (char === '=') return /^\s*\{/.test(line.slice(i + 1))
+  }
+  return false
+}
+
 export function editCodexConfig(input, entry, uninstall) {
   const bom = input.startsWith('﻿') ? '﻿' : ''
   const source = input.slice(bom.length)
@@ -70,7 +85,7 @@ export function editCodexConfig(input, entry, uninstall) {
       }
     }
     for (const { path, startLine } of values) {
-      const inline = path.length === 3 && new RegExp(`^\\s*["']?${path[2]}["']?\\s*=\\s*\\{`).test(lines[startLine - 1])
+      const inline = path.length === 3 && inlineTable(lines[startLine - 1])
       if (path[1] === kept && OWNED.includes(path[2]) && (path.length > 3 || inline)) {
         throw new Error(`line ${startLine}: ${path[2]} of [mcp_servers.${kept}] must be a plain value, not a table`)
       }

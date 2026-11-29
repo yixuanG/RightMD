@@ -503,3 +503,13 @@ test('Antigravity leaves top-level members alone, keeps large numbers and odd en
   assert.ok(out.includes('RIGHTMD_ROOT'))
   assert.equal(editAntigravityConfig(out, entry, false), out)
 })
+
+test('Codex reads a quoted or escaped key when looking for an inline table', () => {
+  const entry = { command: 'node', args: ['x'] }
+  for (const line of ['"comm\\u0061nd" = { custom = "keep" }', '"\\u0061rgs" = { custom = "keep" }', "'command' = { a = 1 }"]) {
+    assert.throws(() => editCodexConfig(`[mcp_servers.markitright]\n${line}\n`, entry, false), /must be a plain value/, line)
+  }
+  // a key that is not a pattern, and a value that only looks like a table
+  const odd = '[mcp_servers.markitright]\ncommand = "a={"\n"(" = "keep"\n'
+  assert.ok(editCodexConfig(odd, entry, false).includes('"(" = "keep"'))
+})

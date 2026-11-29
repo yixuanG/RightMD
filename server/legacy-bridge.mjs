@@ -74,8 +74,9 @@ export async function commandLine(pid) {
   return ''
 }
 
-// Every earlier bridge was started as `node <checkout>/server/index.mjs`.
-const BRIDGE_COMMAND = /(?:^|[\s/\\])server[/\\]index\.mjs(?:\s|$)/
+// Every earlier bridge was started as `node <checkout>/server/index.mjs`, or as
+// `node index.mjs` from inside that folder.
+const BRIDGE_COMMAND = /(?:^|[\s/\\])index\.mjs(?:\s|$)/
 // ps prints a start time as "Sun Nov 29 10:15:59 2026"; anything else is no answer.
 const START_TIME = /^[A-Za-z]{3} +[A-Za-z]{3} +\d{1,2} +\d\d:\d\d:\d\d +\d{4}$/
 

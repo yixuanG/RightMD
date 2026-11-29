@@ -405,3 +405,10 @@ test('a server open to anyone is not taken for the current bridge, and the old t
   await migrateLegacyRuntime(home, { log: () => {} })
   assert.equal(await fs.readFile(path.join(home, '.markitright', `token-${open.port}`), 'utf8'), 'old-token\n')
 })
+
+test('a token file named for a number that is not a port is left alone', async (t) => {
+  const home = await tempHome(t)
+  await write(path.join(home, '.markitright', 'token-65536'), 'x\n')
+  await migrateLegacyRuntime(home, { log: () => {} })
+  assert.ok(await exists(path.join(home, '.markitright', 'token-65536')))
+})
