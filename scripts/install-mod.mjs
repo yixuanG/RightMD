@@ -222,6 +222,8 @@ async function main() {
     await removeMarketplace(id.split('@')[1])
     await removeLegacyRegistration(installed)
     await removeSessionCopies(await sessions(), [PRODUCT_SLUG, ...LEGACY_MODS])
+    // where the plugin found the server: nothing reads it once the plugin is gone
+    await fsp.rm(CONFIG, { force: true })
     await migrateLegacyRuntime(HOME, { uninstall: true })
     return
   }

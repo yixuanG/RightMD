@@ -6,7 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { CLAUDE_HOME_DIR, PRODUCT_SLUG, PRODUCT_VERSION } from '../server/product.mjs'
+import { BRIDGE_CONFIG_DIR, BRIDGE_CONFIG_FILE, CLAUDE_HOME_DIR, PRODUCT_SLUG, PRODUCT_VERSION } from '../server/product.mjs'
 import { editAntigravityConfig } from './antigravity-config.mjs'
 import { appRoot, isEphemeral, pruneApps, removeApps, stageApp } from './app-home.mjs'
 import { editCodexConfig } from './codex-config.mjs'
@@ -156,10 +156,17 @@ function updateClaude(options) {
   if (result.status !== 0) process.exitCode = result.status || 1
 }
 
-// Whether any host still names a file under ~/.rightmd/app: the copies stay until none does.
+// Whether any host still names a file under ~/.rightmd/app: the copies stay until none
+// does. The Claude plugin names it twice: as its marketplace, and in
+// ~/.rightmd/config.json, which the plugin's uninstall removes.
 async function appsReferenced(options, config) {
   const root = appRoot(options.home)
-  const files = [config.codex, config.antigravity, path.join(config.claude, 'plugins', 'known_marketplaces.json')]
+  const files = [
+    config.codex,
+    config.antigravity,
+    path.join(config.claude, 'plugins', 'known_marketplaces.json'),
+    path.join(options.home, BRIDGE_CONFIG_DIR, BRIDGE_CONFIG_FILE),
+  ]
   const texts = await Promise.all(files.map(readText))
   return texts.some((text) => text.includes(root) || text.includes(JSON.stringify(root).slice(1, -1)))
 }

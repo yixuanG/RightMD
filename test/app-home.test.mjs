@@ -103,3 +103,21 @@ test('an install from a checkout leaves an earlier npx copy that a host still na
   execFileSync(process.execPath, [installer, '--home', home, '--harness', 'antigravity'], { encoding: 'utf8' })
   await assert.rejects(fs.access(appRoot(home)), { code: 'ENOENT' })
 })
+
+test('the copy stays while the Claude plugin still names it, and goes with the plugin', async (t) => {
+  const dir = await tempHome(t)
+  const home = path.join(dir, 'home')
+  const copy = path.join(appRoot(home), '0.0.1')
+  await fs.mkdir(copy, { recursive: true })
+  const config = path.join(home, '.rightmd', 'config.json')
+  await fs.writeFile(config, JSON.stringify({ server: path.join(copy, 'server', 'index.mjs') }))
+  const installer = path.join(repo, 'scripts', 'install.mjs')
+  execFileSync(process.execPath, [installer, '--home', home, '--harness', 'codex', '--uninstall'], { encoding: 'utf8' })
+  await fs.access(copy)
+  const bin = path.join(dir, 'fake-claude')
+  await fs.writeFile(bin, '#!/bin/sh\nexit 0\n', { mode: 0o700 })
+  const env = { ...process.env, CLAUDE_BIN: bin }
+  execFileSync(process.execPath, [installer, '--home', home, '--harness', 'claude', '--uninstall'], { encoding: 'utf8', env })
+  await assert.rejects(fs.access(config), { code: 'ENOENT' })
+  await assert.rejects(fs.access(appRoot(home)), { code: 'ENOENT' })
+})
