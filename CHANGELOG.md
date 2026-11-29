@@ -16,6 +16,8 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Codex install, uninstall and dry-run report the line of an invalid TOML value or duplicate definition before editing any config.
+
 - Codex installation and removal preserve the config when TOML strings, arrays, inline tables or headers are incomplete.
 - A file that is not UTF-8 opens read-only. Saving one used to replace its non-UTF-8 bytes.
 - A selection reference is never issued twice, however many others come between.

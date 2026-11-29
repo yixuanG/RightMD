@@ -6,6 +6,8 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
+import { editCodexConfig } from '../scripts/codex-config.mjs'
+
 const installer = fileURLToPath(new URL('../scripts/install.mjs', import.meta.url))
 const modInstaller = fileURLToPath(new URL('../scripts/install-mod.mjs', import.meta.url))
 const adapter = fileURLToPath(new URL('../adapters/mcp/server.mjs', import.meta.url))
@@ -198,7 +200,6 @@ test('uninstall preserves the entire old runtime directory when it contains unre
 })
 
 test('a Codex config with a malformed table header is left untouched', async () => {
-  const { editCodexConfig } = await import('../scripts/codex-config.mjs')
   const entry = { command: '/usr/bin/node', args: ['/x/server.mjs'] }
   const broken = '[mcp_servers.edit-in-claude]\ncommand = "node"\n\n[unrelated\nimportant = "keep me"\n'
   assert.throws(() => editCodexConfig(broken, entry, false), /not a valid table header/)
@@ -216,18 +217,32 @@ test('Codex refuses malformed TOML anywhere before install or uninstall', async 
     'a = "unfinished\nb = "also unfinished\n', 'a = """unfinished', "a = '''unfinished",
     'a = [1,\n', 'a = { x = 1\n', '[a\n', '[[x]\n',
   ]
+  for (const invalid of ['command =', 'command = node', 'command = 1\ncommand = 2', '[other]']) {
+    malformed.push(`[mcp_servers.markitright]\n${invalid}\n[other]\nkeep = 42\n`)
+  }
+  malformed.push('a.b = 1\na."b" = 2', 'a = { b = 1, b = 2 }', 'a = [1 node]')
   for (const fragment of malformed) {
     for (const prefix of ['', '[unrelated]\nkeep = 1\n']) {
-      for (const flags of [[], ['--uninstall']]) {
+      for (const flags of [['codex'], ['codex', '--uninstall'], ['all', '--dry-run']]) {
         const before = Buffer.from(prefix + fragment)
         await f.write(f.codex, before)
-        const result = f.runFailure('--harness', 'codex', ...flags)
+        const result = f.runFailure('--harness', ...flags)
         assert.equal(result.status, 1, fragment)
         assert.ok(result.stderr.includes(f.codex))
+        assert.match(result.stderr, /line \d+/)
         assert.deepEqual(await fs.readFile(f.codex), before)
       }
     }
   }
+})
+
+test('Codex accepts repeated arrays of tables and TOML value types', () => {
+  const source = [
+    '[[job]]', 'id = [0xF_F, 0o77, 0b10, -3_000, +1.2e-4, inf, -nan]',
+    '[[job]]', 'id = { active = true, dates = [1979-05-27, 07:32:00, 1979-05-27 07:32:00Z] }',
+    "note = '''literal", "text'''", 'other = """basic', 'text"""', '',
+  ].join('\n')
+  assert.equal(editCodexConfig(source, command, true), source)
 })
 
 test('one unreadable config stops an all-harness run before anything is changed', async (t) => {
