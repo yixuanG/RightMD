@@ -32,7 +32,7 @@ const PORT = 4517
 const BASE = `http://127.0.0.1:${PORT}`
 const H = { 'content-type': 'application/json', [WRITE_HEADER]: '1' }
 const POLL_MS = 600
-const BUILD = 'v13'
+const BUILD = 'v14'
 const TOOL = 'md_status'
 const EDITABLE_FILE = /\.(md|markdown|mdx|txt)$/i
 // Files this editor opens in place of the desktop app's own file pane. Plain text stays there.
@@ -150,10 +150,12 @@ export function deleteWhole(text: string, start: number, end: number, refs: read
 
 // A new chip starts a line of its own when text stands before the cursor; that line
 // loses its trailing spaces. An empty or blank box, or a cursor already at the start
-// of a line, takes the chip where it is. Text after the cursor is left as it is.
+// of a line, takes the chip where it is. Text after the cursor is left as it is. The
+// break is the draft's own: \r\n when the text before the cursor uses it.
 export function placeChip(text: string, cursor: number, insert: string): { draft: string; cursor: number } {
   let before = text.slice(0, cursor)
-  if (/\S/.test(before) && !/\n[ \t]*$/.test(before)) before = `${before.replace(/[ \t]+$/, '')}\n`
+  const lineBreak = before.includes('\r\n') ? '\r\n' : '\n'
+  if (/\S/.test(before) && !/\n[ \t]*$/.test(before)) before = `${before.replace(/[ \t]+$/, '')}${lineBreak}`
   return { draft: before + insert + text.slice(cursor), cursor: before.length + insert.length }
 }
 
@@ -173,6 +175,36 @@ export function dropChip(text: string, at: Span): { text: string; cursor: number
   }
   const next = text.slice(0, start) + text.slice(end)
   return { text: next, cursor: Math.min(start, next.length) }
+}
+
+// The same lists as stored by the earlier names of this plugin (MarkItRight 0.2,
+// EditInClaude 0.1). Session state stays under the plugin that wrote it, and the
+// upgrade puts a new plugin in its place within the same session: a draft kept across
+// it still holds the old chips. Any plugin may read another's value, so the first
+// start of this one takes the live entries over, once (`carried`).
+const markitrightStaged = atom({ plugin: 'markitright', key: 'staged' } as const, [] as Staged[], { shape: 'staged-2' })
+const editInClaudeStaged = atom({ plugin: 'edit-in-claude', key: 'staged' } as const, [] as Staged[], { shape: 'staged-1' })
+const carried = atom({ plugin: 'rightmd', key: 'carried' } as const, false, { shape: 'carried-1' })
+
+export async function carryEarlierStaged($: EngineInterface): Promise<void> {
+  if (await read($, carried)) return
+  const now = Date.now()
+  const earlier: Staged[] = []
+  const lists = [
+    await read($, markitrightStaged).catch(() => [] as Staged[]),
+    await read($, editInClaudeStaged).catch(() => [] as Staged[]),
+  ]
+  for (const list of lists) {
+    if (Array.isArray(list)) earlier.push(...live(list.filter((s) => typeof s?.ref === 'string' && typeof s?.quote === 'string' && typeof s?.at === 'number'), now))
+  }
+  if (earlier.length) {
+    await update($, staged, (list) => {
+      const merged = [...list]
+      for (const entry of earlier) if (!merged.some((s) => s.ref === entry.ref)) merged.push(entry)
+      return merged.sort((a, b) => a.at - b.at).slice(-STAGED_MAX)
+    })
+  }
+  await update($, carried, () => true)
 }
 
 // The staged labels, kept beside the atom so the hook on every keystroke reads no state.
@@ -777,6 +809,7 @@ export const register: Register = (on) => {
     })
     await $.command.register({ name: 'md-locate', description: '在编辑器里定位并高亮一段原文：/md-locate <原文>' })
     sessionCwd = e.cwd
+    await carryEarlierStaged($).catch(() => {})
     chipRefs = live(await read($, staged)).map((s) => s.ref)
     homeDir = await getHome($)
     await ensureServer($, e.cwd)

@@ -43,17 +43,21 @@ test('Codex appends a stdio table and keeps every existing byte', async (t) => {
   assert.equal(await fs.readFile(f.codex, 'utf8'), before)
 })
 
-test('Codex updates quoted and nested target tables while preserving sibling bytes and multiline strings', async (t) => {
+test('Codex updates quoted and nested target tables in place, keeping the person’s subtables, sibling bytes and multiline strings', async (t) => {
   const f = await fixture(t)
   const top = '# Prefix\r\nnote = """\r\n[mcp_servers.rightmd]\r\nThis is a multiline string.\r\n"""\r\n'
   const managed = '[mcp_servers . "rightmd"] # old\r\ncommand = "old"\r\nargs = [\r\n  "old.mjs",\r\n]\r\n'
   const sibling = '\r\n# Another server\r\n[mcp_servers.rightmd-extra]\r\ncommand = "keep this"\r\n'
-  const nested = '[mcp_servers.rightmd.env]\r\nOLD = "remove"\r\n'
+  const nested = '[mcp_servers.rightmd.env]\r\nOLD = "kept"\r\n'
   const tail = '\r\n# Another comment\r\n[features]\r\nabc = true\r\n'
   await f.write(f.codex, top + managed + sibling + nested + tail)
   f.run('--harness', 'codex')
   const after = await fs.readFile(f.codex, 'utf8')
-  assert.equal(after, top + `[mcp_servers.rightmd]\r\ncommand = ${JSON.stringify(command.command)}\r\nargs = ${JSON.stringify(command.args)}\r\n` + sibling + tail)
+  // the header and the env subtable stay as written; only command and args are the installer's
+  const table = `[mcp_servers . "rightmd"] # old\r\ncommand = ${JSON.stringify(command.command)}\r\nargs = ${JSON.stringify(command.args)}\r\n`
+  assert.equal(after, top + table + sibling + nested + tail)
+  f.run('--harness', 'codex')
+  assert.equal(await fs.readFile(f.codex, 'utf8'), after)
   f.run('--harness', 'codex', '--uninstall')
   assert.equal(await fs.readFile(f.codex, 'utf8'), top + sibling + tail)
 })
@@ -121,13 +125,13 @@ test('Claude uninstall delegates the installed user-scoped plugin to the CLI und
   assert.deepEqual(output.trimEnd().split('\n'), [home, '', 'plugin', 'uninstall', id, '--scope', 'user', '--keep-data'])
 })
 
-test('Codex replaces legacy MCP tables with one RightMD entry', async (t) => {
+test('Codex renames a legacy MCP table to RightMD, keeping its env subtable', async (t) => {
   const f = await fixture(t)
   const before = 'model = "keep"\n\n[mcp_servers.other]\ncommand = "keep"\n'
   await f.write(f.codex, before + '[mcp_servers.edit-in-claude]\ncommand = "old"\n[mcp_servers.edit-in-claude.env]\nROOT = "old"\n')
   f.run('--harness', 'codex')
   const after = await fs.readFile(f.codex, 'utf8')
-  assert.equal(after, before + `[mcp_servers.rightmd]\ncommand = ${JSON.stringify(command.command)}\nargs = ${JSON.stringify(command.args)}\n`)
+  assert.equal(after, before + `[mcp_servers.rightmd]\ncommand = ${JSON.stringify(command.command)}\nargs = ${JSON.stringify(command.args)}\n[mcp_servers.rightmd.env]\nROOT = "old"\n`)
   f.run('--harness', 'codex', '--uninstall')
   assert.equal(await fs.readFile(f.codex, 'utf8'), before)
 })
@@ -145,7 +149,7 @@ test('Antigravity removes the legacy MCP entry even if RightMD is already instal
   assert.deepEqual(JSON.parse(await fs.readFile(f.antigravity, 'utf8')), { mcpServers: { existing } })
 })
 
-test('Codex replaces MarkItRight and EditInClaude tables, subtables included, with one RightMD table', async (t) => {
+test('Codex keeps one entry of MarkItRight and EditInClaude tables, the newest, as the RightMD table', async (t) => {
   const f = await fixture(t)
   const before = 'model = "keep"\n\n[mcp_servers.other]\ncommand = "keep"\n'
   const old = [
@@ -153,10 +157,11 @@ test('Codex replaces MarkItRight and EditInClaude tables, subtables included, wi
     '[mcp_servers.edit-in-claude]\ncommand = "older"\n[mcp_servers.edit-in-claude.env]\nROOT = "old"\n',
   ]
   const table = `[mcp_servers.rightmd]\ncommand = ${JSON.stringify(command.command)}\nargs = ${JSON.stringify(command.args)}\n`
-  for (const source of [before + old.join(''), before + old[0] + table + old[1]]) {
+  const carried = table + '[mcp_servers.rightmd.env]\nRIGHTMD_PORT = "4517"\n'
+  for (const [source, expected] of [[before + old.join(''), before + carried], [before + old[0] + table + old[1], before + table]]) {
     await f.write(f.codex, source)
     f.run('--harness', 'codex')
-    assert.equal(await fs.readFile(f.codex, 'utf8'), before + table)
+    assert.equal(await fs.readFile(f.codex, 'utf8'), expected)
     await f.write(f.codex, source)
     f.run('--harness', 'codex', '--uninstall')
     assert.equal(await fs.readFile(f.codex, 'utf8'), before)
@@ -208,11 +213,12 @@ test('Claude upgrade from MarkItRight leaves one RightMD install and nothing of 
   const env = { ...process.env, CLAUDE_BIN: bin, CLAUDE_CONFIG_DIR: path.join(home, 'unused') }
   const output = execFileSync(process.execPath, [installer, '--home', home, '--harness', 'claude'], { encoding: 'utf8', env })
   const ran = output.split('\n').filter((line) => line.startsWith('claude '))
-  assert.deepEqual(ran.filter((line) => !line.startsWith('claude plugin install ')), [
+  // the new plugin goes in first; the earlier names go after it
+  const installAt = ran.findIndex((line) => line.startsWith('claude plugin install rightmd --marketplace '))
+  assert.deepEqual(ran.slice(0, installAt), [`claude plugin uninstall ${current} --scope user --keep-data`])
+  assert.deepEqual(ran.slice(installAt + 1), [
     ...old.flatMap((id) => [`claude plugin uninstall ${id} --scope user --keep-data`, `claude plugin marketplace remove ${id.split('@')[1]} --scope user`]),
-    `claude plugin uninstall ${current} --scope user --keep-data`,
   ])
-  assert.equal(ran.filter((line) => line.startsWith('claude plugin install rightmd --marketplace ')).length, 1)
   assert.deepEqual(await fs.readdir(path.join(sessions, 'a')), ['unrelated'])
   assert.deepEqual(await fs.readdir(path.join(sessions, 'b')), [])
   await assert.rejects(fs.access(oldRuntime), { code: 'ENOENT' })
@@ -225,6 +231,30 @@ test('Claude upgrade from MarkItRight leaves one RightMD install and nothing of 
   for (const id of [current, ...old]) assert.ok(uninstall.includes(`claude plugin uninstall ${id} --scope user --keep-data\n`), id)
   for (const market of [name, 'markitright', 'edit-in-claude']) assert.ok(uninstall.includes(`claude plugin marketplace remove ${market} --scope user\n`), market)
   assert.ok(!uninstall.includes('elsewhere'))
+})
+
+test('a failed install of the new plugin leaves the earlier registration, copies and runtime folder in place', async (t) => {
+  const { home, write } = await fixture(t)
+  const plugins = path.join(home, '.claude', 'plugins')
+  const id = 'markitright@markitright'
+  await write(path.join(plugins, 'installed_plugins.json'), JSON.stringify({ plugins: { [id]: [{ scope: 'user' }] } }))
+  await write(path.join(plugins, 'known_marketplaces.json'), JSON.stringify({ markitright: {} }))
+  const copy = path.join(home, '.claude', 'dev-mods', 'a', 'markitright', 'placeholder')
+  await write(copy, '')
+  const oldRuntime = path.join(home, '.markitright')
+  await write(path.join(oldRuntime, 'config.json'), '{"server":"/old/server/index.mjs"}')
+
+  const bin = path.join(home, 'fake-claude')
+  await write(bin, '#!/bin/sh\nprintf "claude %s\\n" "$*"\ncase "$2" in install) exit 3;; esac\n')
+  await fs.chmod(bin, 0o700)
+  const env = { ...process.env, CLAUDE_BIN: bin, CLAUDE_CONFIG_DIR: path.join(home, 'unused') }
+  const result = spawnSync(process.execPath, [installer, '--home', home, '--harness', 'claude'], { encoding: 'utf8', env })
+  assert.notEqual(result.status, 0)
+  const ran = result.stdout.split('\n').filter((line) => line.startsWith('claude '))
+  assert.equal(ran.length, 1)
+  assert.match(ran[0], /^claude plugin install rightmd --marketplace /)
+  await fs.access(copy)
+  assert.equal(await fs.readFile(path.join(oldRuntime, 'config.json'), 'utf8'), '{"server":"/old/server/index.mjs"}')
 })
 
 test('Claude upgrade removes the old plugin, marketplace, session copies and its old runtime directory', async (t) => {

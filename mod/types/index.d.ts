@@ -31,6 +31,9 @@ export type Staged = {
 
 declare module 'claude-code' {
   interface PluginState {
-    'rightmd': { status: Shaped<BridgeStatus>; delivered: Shaped<Delivered[]>; staged: Shaped<Staged[]>; shown: Shaped<string[] | null> }
+    'rightmd': { status: Shaped<BridgeStatus>; delivered: Shaped<Delivered[]>; staged: Shaped<Staged[]>; shown: Shaped<string[] | null>; carried: Shaped<boolean> }
+    // read once at start, to take over chips staged under the earlier names
+    'markitright': { staged: Shaped<Staged[]> }
+    'edit-in-claude': { staged: Shaped<Staged[]> }
   }
 }

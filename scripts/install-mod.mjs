@@ -14,7 +14,8 @@
 // (~/.claude/plugins/cache/...), so an edit to mod/ reaches sessions only through a fresh
 // install: run this again, then /reload-plugins in an open session. Session copies (from
 // --session or an older release) would load a second time, so they are removed. So is an
-// install under an earlier name (MarkItRight, EditInClaude): plugin, marketplace and copies.
+// install under an earlier name (MarkItRight, EditInClaude): plugin, marketplace and copies,
+// once the new one is installed.
 //
 // One session: the copy is staged first, so a failed install leaves the previous one.
 import { spawnSync } from 'node:child_process'
@@ -221,9 +222,11 @@ async function main() {
     `${JSON.stringify({ server: path.join(REPO, 'server', 'index.mjs'), node: process.execPath, repo: REPO }, null, 2)}\n`,
   )
 
-  await removeLegacyRegistration(installed)
+  // The new install first: an earlier name's registration goes only once it is in,
+  // so a failed install (which exits here) leaves the earlier one working.
   if (target) await installInSession(target)
   else await installForEverySession(id, installed)
+  await removeLegacyRegistration(installed)
   await migrateLegacyRuntime(HOME)
 }
 

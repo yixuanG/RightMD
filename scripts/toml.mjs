@@ -1,4 +1,8 @@
-// Read TOML without reserializing it. The installer only needs table locations.
+// Read TOML without reserializing it. The installer needs table locations and, to
+// edit values in place, where each key and each top-level value stands:
+//   onKey(path, { line, col, end })      every key segment, `path` the full key so far
+//                                        (inside inline tables too), on a 1-based line
+//   onValue(path, startLine, endLine)    every key/value line of a table, its lines
 const bareKey = /[A-Za-z0-9_-]+/y
 const number = /^[+-]?(?:(?:0|[1-9](?:_?\d)*)(?:\.\d(?:_?\d)*)?(?:[eE][+-]?\d(?:_?\d)*)?|inf|nan)$/
 const based = /^(?:0x[\da-fA-F](?:_?[\da-fA-F])*|0o[0-7](?:_?[0-7])*|0b[01](?:_?[01])*)$/
@@ -15,7 +19,7 @@ function validDate(value) {
   return clock === undefined || time.test(clock.replace(/(?:[Zz]|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/, ''))
 }
 
-export function readToml(source, onAssignment = () => {}) {
+export function readToml(source, onAssignment = () => {}, { onKey = () => {}, onValue = () => {} } = {}) {
   source = source.replace(/^\uFEFF/, '').replaceAll('\r\n', '\n')
   const headers = []
   const root = new Map()
@@ -76,13 +80,16 @@ export function readToml(source, onAssignment = () => {}) {
     fail('unterminated string')
   }
 
-  function keys() {
+  const column = (at) => at - (source.lastIndexOf('\n', at - 1) + 1)
+  function keys(spans = []) {
     const names = []
     do {
       space()
+      const from = pos
       const name = /["']/.test(source[pos] ?? '') ? string(false) : take(bareKey)
       if (name === undefined) fail('expected key')
       names.push(name)
+      spans.push({ line, col: column(from), end: column(pos) })
       space()
     } while (eat('.'))
     return names
@@ -112,22 +119,27 @@ export function readToml(source, onAssignment = () => {}) {
     }
   }
 
-  function assignment(scope, topLevel) {
-    const names = keys()
+  function assignment(scope, topLevel, prefix) {
+    const startLine = line
+    const spans = []
+    const names = keys(spans)
     if (!eat('=')) fail('expected =')
     if (topLevel) onAssignment([...parent, ...names], line, parent.length)
     define(scope, names, 'value')
+    const path = [...prefix, ...names]
+    spans.forEach((span, i) => onKey(path.slice(0, prefix.length + i + 1), span))
     space()
-    value()
+    value(path)
+    if (topLevel) onValue(path, startLine, line)
   }
 
-  function value() {
+  function value(path) {
     if (/["']/.test(source[pos] ?? '')) return string(true)
     if (eat('[')) {
       trivia()
       while (!eat(']')) {
         if (pos === source.length) fail('unterminated array')
-        value()
+        value(path)
         trivia()
         if (eat(']')) return
         if (!eat(',')) fail('expected comma or closing bracket')
@@ -141,7 +153,7 @@ export function readToml(source, onAssignment = () => {}) {
       if (eat('}')) return
       do {
         space()
-        assignment(fields, false)
+        assignment(fields, false, path)
         space()
       } while (eat(','))
       if (!eat('}')) fail('unterminated inline table')
@@ -156,13 +168,15 @@ export function readToml(source, onAssignment = () => {}) {
   trivia()
   while (pos < source.length) {
     if (eat('[')) {
+      const open = column(pos - 1)
       const array = eat('[')
       parent = keys()
       if (!eat(array ? ']]' : ']')) fail('not a valid table header')
-      headers.push({ start: line - 1, keys: parent, array })
+      // open, close: columns of the header's first and past its last bracket
+      headers.push({ start: line - 1, keys: parent, array, open, close: column(pos) })
       current = define(root, parent, array ? 'array' : 'table')
     } else {
-      assignment(current, true)
+      assignment(current, true, parent)
     }
     space()
     take(/#[^\n\x00-\x08\x0b-\x1f\x7f]*/y)

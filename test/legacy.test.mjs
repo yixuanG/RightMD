@@ -11,6 +11,7 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import { migrateLegacyRuntime } from '../scripts/legacy-runtime.mjs'
+import { listeners, stopLegacyBridge } from '../server/legacy-bridge.mjs'
 
 const installer = fileURLToPath(new URL('../scripts/install.mjs', import.meta.url))
 const bridge = fileURLToPath(new URL('../server/index.mjs', import.meta.url))
@@ -57,6 +58,23 @@ async function fakeBridge(t, { header, token = 'old-token', home, dir }) {
   return { child, port }
 }
 
+// Stops every process of ours listening on the port and waits until they are gone.
+async function stopListeners(port) {
+  for (const pid of await listeners(port)) {
+    try {
+      process.kill(pid, 'SIGTERM')
+    } catch {}
+    for (let i = 0; i < 60; i++) {
+      try {
+        process.kill(pid, 0)
+      } catch {
+        break
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    }
+  }
+}
+
 async function exited(child, ms = 3000) {
   if (!running(child)) return true
   return Promise.race([once(child, 'exit').then(() => true), new Promise((resolve) => setTimeout(resolve, ms, false))])
@@ -76,18 +94,39 @@ test('the installer stops bridges still running under both earlier names and rem
   assert.deepEqual(JSON.parse(await fs.readFile(path.join(home, '.rightmd', 'config.json'), 'utf8')), { from: '.markitright' })
 })
 
-test('a holder that does not take the old token is left running; its stale token file goes', async (t) => {
+test('a holder that does not take the old token is left running; the old token stays while the port is held', async (t) => {
   const home = await tempHome(t)
   const [generation] = generations
   const other = await fakeBridge(t, { header: generation.header, token: 'someone-else' })
-  const stale = path.join(home, generation.dir, `token-${other.port}`)
-  await write(stale, 'old-token\n')
+  const kept = path.join(home, generation.dir, `token-${other.port}`)
+  await write(kept, 'old-token\n')
   // the current name's header is not proof either
   const current = await fakeBridge(t, { header: 'x-rightmd-token', home, dir: generation.dir })
-  execFileSync(process.execPath, [installer, '--home', home, '--harness', 'codex', '--uninstall'], { encoding: 'utf8' })
+  const out = execFileSync(process.execPath, [installer, '--home', home, '--harness', 'codex', '--uninstall'], { encoding: 'utf8' })
   assert.equal(await exited(other.child, 300), false)
   assert.equal(await exited(current.child, 300), false)
+  // the port is still held: the old token is the only key to a later takeover
+  assert.equal(await fs.readFile(kept, 'utf8'), 'old-token\n')
+  assert.ok(await exists(path.join(home, generation.dir, `token-${current.port}`)))
+  for (const port of [other.port, current.port]) assert.match(out, new RegExp(`earlier bridge on port ${port} could not be stopped`))
+  // once nothing listens there, the next run takes the token and the folder
+  for (const { child } of [other, current]) {
+    child.kill('SIGKILL')
+    await exited(child)
+  }
+  execFileSync(process.execPath, [installer, '--home', home, '--harness', 'codex', '--uninstall'], { encoding: 'utf8' })
   assert.equal(await exists(path.join(home, generation.dir)), false)
+})
+
+test('an old token goes when the current bridge is the one holding its port', async (t) => {
+  const home = await tempHome(t)
+  const current = await fakeBridge(t, { header: 'x-rightmd-token', token: 'new-token', home, dir: '.rightmd' })
+  await write(path.join(home, '.markitright', `token-${current.port}`), 'old-token\n')
+  const lines = []
+  await migrateLegacyRuntime(home, { log: (line) => lines.push(line) })
+  assert.equal(await exists(path.join(home, '.markitright')), false)
+  assert.deepEqual(lines, [])
+  assert.ok(running(current.child))
 })
 
 test('a new bridge takes the port from a bridge running under an earlier name', { timeout: 10_000 }, async (t) => {
@@ -121,6 +160,9 @@ test('a bridge holding the port under the current name is joined, not stopped', 
     env: { ...process.env, HOME: home, RIGHTMD_PORT: String(current.port), RIGHTMD_ROOT: home },
     stdio: ['ignore', 'pipe', 'inherit'],
   })
+  t.after(() => {
+    if (running(child)) child.kill('SIGKILL')
+  })
   const [line] = await once(createInterface({ input: child.stdout }), 'line')
   assert.match(line, /^RIGHTMD_ALREADY_RUNNING /)
   assert.equal(await exited(current.child, 300), false)
@@ -132,12 +174,11 @@ test('the MCP adapter replaces a bridge running under an earlier name', { timeou
   const env = { ...process.env, HOME: home, RIGHTMD_PORT: String(old.port), RIGHTMD_ROOT: home, RIGHTMD_TOKEN: '' }
   const mcp = spawn(process.execPath, [adapter], { cwd: home, env, stdio: ['pipe', 'pipe', 'inherit'] })
   const replies = createInterface({ input: mcp.stdout })
+  // The adapter starts the new bridge detached, under the temporary home that an
+  // earlier cleanup removes: stop whatever the system says listens on the port.
   t.after(async () => {
-    const token = await fs.readFile(path.join(home, '.rightmd', `token-${old.port}`), 'utf8').catch(() => '')
-    const health = token && await fetch(`http://127.0.0.1:${old.port}/api/health`, { headers: { 'x-rightmd-token': token.trim() } })
-      .then((res) => res.json(), () => null)
-    if (health?.pid) process.kill(health.pid)
     if (running(mcp)) mcp.kill()
+    await stopListeners(old.port)
   })
   const send = (message) => mcp.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n')
   send({ id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } })
@@ -207,7 +248,6 @@ async function rogue(t, home, dir, body) {
 }
 
 test('a server that answers any request is not taken for an earlier bridge', async (t) => {
-  const { stopLegacyBridge } = await import('../server/legacy-bridge.mjs')
   const home = await tempHome(t)
   const open = await rogue(t, home, '.markitright', ['open'])
   assert.equal(await stopLegacyBridge(open.port, home), false)
@@ -215,7 +255,6 @@ test('a server that answers any request is not taken for an earlier bridge', asy
 })
 
 test('a pid the listener does not own is never signaled', async (t) => {
-  const { stopLegacyBridge } = await import('../server/legacy-bridge.mjs')
   const home = await tempHome(t)
   const victim = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
   t.after(() => {
@@ -230,7 +269,6 @@ test('a pid the listener does not own is never signaled', async (t) => {
 })
 
 test('a token file that is a link is not read', async (t) => {
-  const { stopLegacyBridge } = await import('../server/legacy-bridge.mjs')
   const home = await tempHome(t)
   const old = await fakeBridge(t, { header: 'x-markitright-token', token: 'old-token' })
   const secret = path.join(home, 'secret')
@@ -247,4 +285,95 @@ test('an old config that cannot be read stays where it is', async (t) => {
   const { migrateLegacyRuntime } = await import('../scripts/legacy-runtime.mjs')
   await migrateLegacyRuntime(home)
   assert.equal(await fs.readFile(path.join(home, '.markitright', 'config.json'), 'utf8'), '{broken')
+})
+
+// What the system reports, as the tests tell it.
+const reports = (pid) => async () => [pid]
+
+test('a listener on the wildcard address or of another user is not the one the probe talked to', async (t) => {
+  const home = await tempHome(t)
+  const source = `
+    const http = require('node:http')
+    const server = http.createServer((req, res) => {
+      const ok = req.headers['x-markitright-token'] === 'old-token'
+      res.writeHead(ok ? 200 : 401, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(ok ? { ok: true, pid: process.pid } : {}))
+    })
+    server.listen(0, () => console.log(server.address().port))`
+  const wild = spawn(process.execPath, ['-e', source], { stdio: ['ignore', 'pipe', 'inherit'] })
+  t.after(() => {
+    if (running(wild)) wild.kill('SIGKILL')
+  })
+  const port = Number((await once(createInterface({ input: wild.stdout }), 'line'))[0])
+  await write(path.join(home, '.markitright', `token-${port}`), 'old-token\n')
+  assert.deepEqual(await listeners(port), [])
+  assert.equal(await stopLegacyBridge(port, home), false)
+  assert.ok(running(wild))
+
+  // the same check on a loopback listener: found for this user, not for another
+  const old = await fakeBridge(t, { ...generations[0] })
+  assert.deepEqual(await listeners(old.port), [old.child.pid])
+  assert.deepEqual(await listeners(old.port, process.getuid() + 1), [])
+})
+
+test('a pid whose start time changed before the signal is not signaled', async (t) => {
+  const home = await tempHome(t)
+  const old = await fakeBridge(t, { ...generations[0], home })
+  let reads = 0
+  const started = async () => `start ${++reads}`
+  assert.equal(await stopLegacyBridge(old.port, home, undefined, { find: reports(old.child.pid), started }), false)
+  assert.equal(reads, 2)
+  assert.ok(running(old.child))
+  // ps that cannot say is a refusal too
+  assert.equal(await stopLegacyBridge(old.port, home, undefined, { find: reports(old.child.pid), started: async () => '' }), false)
+  assert.ok(running(old.child))
+  // gone from the listeners just before the signal
+  let finds = 0
+  const fading = async () => (++finds === 1 ? [old.child.pid] : [])
+  assert.equal(await stopLegacyBridge(old.port, home, undefined, { find: fading }), false)
+  assert.ok(running(old.child))
+})
+
+test('when no tool can say who listens, nothing is signaled and the old token stays', async (t) => {
+  const home = await tempHome(t)
+  const old = await fakeBridge(t, { ...generations[0], home })
+  const lines = []
+  await migrateLegacyRuntime(home, { log: (line) => lines.push(line), find: async () => [] })
+  assert.ok(running(old.child))
+  assert.equal(await fs.readFile(path.join(home, '.markitright', `token-${old.port}`), 'utf8'), 'old-token\n')
+  assert.equal(lines.length, 1)
+  assert.match(lines[0], new RegExp(`port ${old.port} could not be stopped`))
+})
+
+test('a runtime folder that is the current one under another name keeps its config', async (t) => {
+  for (const linkCurrent of [true, false]) {
+    const home = await tempHome(t)
+    const real = path.join(home, linkCurrent ? '.markitright' : '.rightmd')
+    await write(path.join(real, 'config.json'), '{"server":"/kept"}')
+    // a token of a port nothing listens on goes; the folder and config stay
+    await write(path.join(real, 'token-9'), 'stale\n')
+    await fs.symlink(real, path.join(home, linkCurrent ? '.rightmd' : '.markitright'))
+    await migrateLegacyRuntime(home)
+    assert.equal(await fs.readFile(path.join(home, '.rightmd', 'config.json'), 'utf8'), '{"server":"/kept"}', `link current: ${linkCurrent}`)
+    assert.ok(await exists(path.join(home, '.markitright')))
+    assert.equal(await exists(path.join(real, 'token-9')), linkCurrent ? false : true)
+    await migrateLegacyRuntime(home, { uninstall: true })
+    assert.equal(await fs.readFile(path.join(home, '.rightmd', 'config.json'), 'utf8'), '{"server":"/kept"}')
+  }
+})
+
+test('a token file is read through one handle that refuses links and other owners’ files', async (t) => {
+  const { readToken } = await import('../server/legacy-bridge.mjs')
+  const home = await tempHome(t)
+  const file = path.join(home, 'token')
+  await write(file, 'abc\n')
+  assert.equal(await readToken(file), 'abc')
+  await fs.symlink(file, path.join(home, 'link'))
+  assert.equal(await readToken(path.join(home, 'link')), '')
+  await write(path.join(home, 'big'), 'x'.repeat(600))
+  assert.equal(await readToken(path.join(home, 'big')), '')
+  await fs.mkdir(path.join(home, 'dir'))
+  assert.equal(await readToken(path.join(home, 'dir')), '')
+  execFileSync('mkfifo', [path.join(home, 'fifo')])
+  assert.equal(await readToken(path.join(home, 'fifo')), '')
 })

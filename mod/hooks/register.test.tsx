@@ -400,6 +400,14 @@ test('a new chip starts its own line when text stands before the cursor', () => 
   expect(placeChip('fix this\nand that', 9, chip)).toEqual({ draft: `fix this\n${chip}and that`, cursor: 9 + chip.length })
 })
 
+test('a new chip in a CRLF draft gets a CRLF line break', () => {
+  const chip = 'Ⓣ 文字选区 2 '
+  const draft = 'first line\r\nsecond line'
+  expect(placeChip(draft, draft.length, chip)).toEqual({ draft: `${draft}\r\n${chip}`, cursor: draft.length + 2 + chip.length })
+  // a draft with no line break yet takes \n
+  expect(placeChip('one', 3, chip).draft).toBe(`one\n${chip}`)
+})
+
 test('removing a chip alone on its line leaves no empty line', () => {
   const refs = ['Ⓣ 文字选区 2', 'Ⓣ 文字选区 3']
   const drop = (text: string, ref: string) => dropChip(text, chipSpans(text, refs).find((c) => c.ref === ref)!)
@@ -645,4 +653,62 @@ test('no staged quote, no band row', async ($) => {
   const row = await $.ui.mount(band('desktop'))
   expect(await row.find({ type: 'Text' })).toBe(undefined)
   await row.unmount()
+})
+
+// Session state of one session, keyed by plugin and key, as the host holds it.
+function sessionState(on: On, seed: Record<string, { shape: string; value: unknown }>) {
+  const held = new Map<string, { version: number; value: unknown }>(Object.entries(seed).map(([k, v]) => [k, { version: 1, value: v }]))
+  on('state.get', (_, e, next) => {
+    const value = held.get(`${e.plugin}/${e.key}`)
+    return value ? { value } : next(e)
+  })
+  on('state.set', (_, e) => {
+    const name = `${e.plugin}/${e.key}`
+    const version = (held.get(name)?.version ?? 0) + 1
+    held.set(name, { version, value: e.value })
+    return { value: { isSet: true, version } }
+  })
+  return held
+}
+
+test('chips staged under the earlier plugin names are carried over once and attached when sent', async ($, on) => {
+  const clock = mock.clock(on)
+  const now = Date.now()
+  const old = { ref: 'Ⓣ 文字选区 2', quote: '<selection_quote source="a.md" ref="Ⓣ 文字选区 2">\nold passage\n</selection_quote>', at: now - 1000, source: 'a.md', text: 'old passage' }
+  const older = { ref: 'Ⓣ 文字选区 3', quote: '<selection_quote ref="Ⓣ 文字选区 3">\noldest\n</selection_quote>', at: now - 2000 }
+  const expired = { ref: 'Ⓣ 文字选区 4', quote: 'gone', at: now - 25 * 3600 * 1000 }
+  const held = sessionState(on, {
+    'markitright/staged': { shape: 'staged-2', value: [old, expired] },
+    'edit-in-claude/staged': { shape: 'staged-1', value: [older] },
+  })
+  const sent: (readonly string[])[] = []
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('tool.register', (_, e) => ({ value: { tool: e.name } }))
+  on('process.hookEnv', () => ({ value: { HOME: '/mock-home' } }))
+  on('process.run', () => ran('test-token'))
+  on('http.fetch', (_, e) => {
+    const pathname = new URL(e.url).pathname
+    let result: unknown = { ok: true }
+    if (pathname === '/api/quotes') result = { quotes: [] }
+    if (pathname === '/api/state') result = { root: '/', current: null, currentRel: null }
+    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify(result) } }
+  })
+  on('prompt.submit', (_, e) => {
+    sent.push(e.context ?? [])
+    return { text: e.text, context: e.context }
+  })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.settle()
+  await $.prompt.submit({ text: 'Ⓣ 文字选区 2 and Ⓣ 文字选区 3 and Ⓣ 文字选区 4', wait: false, origin: { kind: 'composer' } })
+  await clock.settle()
+  expect(sent[0]).toEqual([older.quote, old.quote])
+
+  // a second start (a reload) does not bring the sent chips back
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.settle()
+  await $.prompt.submit({ text: 'Ⓣ 文字选区 2', wait: false, origin: { kind: 'composer' } })
+  await clock.settle()
+  expect(sent[1]).toEqual([])
+  expect((held.get('rightmd/carried')?.value as { value: unknown }).value).toBe(true)
 })

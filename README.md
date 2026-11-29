@@ -76,7 +76,7 @@ npm run install-harness -- --uninstall       # remove the selected integrations
 
 The configs point at this checkout and this Node binary. If either moves, run the installer again.
 
-**Upgrading from 0.1 or 0.2** (released under earlier names): run the installer. It replaces the earlier plugin, marketplace and MCP registrations with one RightMD entry, carries `config.json` over to `~/.rightmd/`, stops an editor bridge still running under the old name, and removes the old runtime folders when they hold only product files. Environment variables under the earlier names still work as fallbacks; `RIGHTMD_*` wins.
+**Upgrading from 0.1 or 0.2** (released under earlier names): run the installer. It replaces the earlier plugin, marketplace and MCP registrations with one RightMD entry (keeping the settings you added to an earlier MCP entry, such as its `env`), carries `config.json` over to `~/.rightmd/`, stops an editor bridge still running under the old name, and removes the old runtime folders when they hold only product files. Environment variables under the earlier names still work as fallbacks; `RIGHTMD_*` wins.
 
 ### First use in Claude Code
 

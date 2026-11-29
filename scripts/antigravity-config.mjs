@@ -32,6 +32,30 @@ function remove(text, open, fields, field) {
   return text.slice(0, start) + text.slice(field.end)
 }
 
+const plain = value => !!value && typeof value === 'object' && !Array.isArray(value)
+const envPrefix = slug => `${slug.toUpperCase().replaceAll('-', '_')}_`
+const ENV_PREFIX = envPrefix(PRODUCT_SLUG)
+const LEGACY_ENV_PREFIXES = LEGACY_PRODUCT_SLUGS.map(envPrefix)
+
+// The kept entry with the installer's command and args, its other members as they
+// were. From an earlier name, its env variables take the current prefix; a name the
+// env already has under the current prefix keeps that value.
+function carried(prior, entry, earlier) {
+  if (!plain(prior)) return entry
+  const value = { ...prior, command: entry.command, args: entry.args }
+  if (earlier && plain(prior.env)) {
+    const env = {}
+    for (const [name, setting] of Object.entries(prior.env)) {
+      const old = LEGACY_ENV_PREFIXES.find(p => name.startsWith(p))
+      const next = old ? ENV_PREFIX + name.slice(old.length) : name
+      if (old && Object.hasOwn(prior.env, next)) continue
+      env[next] = setting
+    }
+    value.env = env
+  }
+  return value
+}
+
 export function editAntigravityConfig(prior, entry, uninstall) {
   const data = prior.trim() ? JSON.parse(prior) : {}
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Expected a JSON object in the Antigravity config')
@@ -47,17 +71,20 @@ export function editAntigravityConfig(prior, entry, uninstall) {
       throw new Error('The Antigravity config has duplicate keys. Remove the duplicates first')
     }
   }
-  const current = Object.hasOwn(servers, PRODUCT_SLUG)
   const isLegacy = key => LEGACY_PRODUCT_SLUGS.includes(key)
-  const legacy = Object.keys(servers).some(isLegacy)
-  const matches = current && JSON.stringify(servers[PRODUCT_SLUG]) === JSON.stringify(entry)
-  if (uninstall ? !current && !legacy : matches && !legacy) return prior
+  const managed = key => key === PRODUCT_SLUG || isLegacy(key)
+  // The entry kept on install: the current name, else the newest earlier name. The
+  // installer owns its command and args; every other member stays as the person set it.
+  const kept = uninstall ? null : [PRODUCT_SLUG, ...LEGACY_PRODUCT_SLUGS].find(key => Object.hasOwn(servers, key)) ?? null
+  const value = kept ? carried(servers[kept], entry, kept !== PRODUCT_SLUG) : entry
+  const others = Object.keys(servers).some(key => managed(key) && key !== kept)
+  const matches = kept === PRODUCT_SLUG && JSON.stringify(servers[PRODUCT_SLUG]) === JSON.stringify(value)
+  if (uninstall ? !Object.keys(servers).some(managed) : matches && !others) return prior
   if (!prior.trim()) return JSON.stringify({ mcpServers: { [PRODUCT_SLUG]: entry } }, null, 2) + '\n'
 
   const root = prior.indexOf('{')
   const top = members(prior, root)
   const table = top.findLast(field => field.key === 'mcpServers')
-  const managed = key => key === PRODUCT_SLUG || isLegacy(key)
   if (uninstall && Object.keys(servers).every(managed)) {
     if (top.length === 1) return '{}' + (prior.match(/\r?\n$/)?.[0] ?? '')
     return remove(prior, root, top, table)
@@ -68,7 +95,7 @@ export function editAntigravityConfig(prior, entry, uninstall) {
   let fields = members(text, open)
   // Re-scan after each removal since it also takes one neighboring comma.
   let obsolete
-  while ((obsolete = fields.find(field => isLegacy(field.key) || (uninstall && field.key === PRODUCT_SLUG)))) {
+  while ((obsolete = fields.find(field => managed(field.key) && field.key !== kept))) {
     text = remove(text, open, fields, obsolete)
     fields = members(text, open)
   }
@@ -80,14 +107,18 @@ export function editAntigravityConfig(prior, entry, uninstall) {
   const indentAt = pos => text.slice(text.lastIndexOf('\n', pos) + 1, pos).match(/^[ \t]*/)[0]
   const indent = last ? indentAt(last.start) : indentAt(open) + unit
   const format = value => JSON.stringify(value, null, unit).replaceAll('\n', newline + indent)
-  const existing = fields.findLast(field => field.key === PRODUCT_SLUG)
-  if (table && existing) return text.slice(0, existing.value) + format(entry) + text.slice(existing.end)
+  const existing = table && kept && fields.findLast(field => field.key === kept)
+  if (existing) {
+    // the key renamed where it stands (an earlier name), the entry's value rewritten
+    const keyEnd = existing.start + /"(?:\\.|[^"\\])*"/y.exec(text.slice(existing.start))[0].length
+    return text.slice(0, existing.start) + JSON.stringify(PRODUCT_SLUG) + text.slice(keyEnd, existing.value) + format(value) + text.slice(existing.end)
+  }
 
   const at = last?.end ?? open + 1
   const key = table ? PRODUCT_SLUG : 'mcpServers'
-  const value = table ? entry : { [PRODUCT_SLUG]: entry }
+  const added = table ? value : { [PRODUCT_SLUG]: value }
   const prefix = (last ? ',' : '') + (unit ? newline + indent : '')
   const rest = text.slice(at)
   const suffix = !last && unit && /^[ \t]*}/.test(rest) ? newline + indentAt(open) : ''
-  return text.slice(0, at) + prefix + JSON.stringify(key) + (unit ? ': ' : ':') + format(value) + suffix + rest
+  return text.slice(0, at) + prefix + JSON.stringify(key) + (unit ? ': ' : ':') + format(added) + suffix + rest
 }

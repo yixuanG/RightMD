@@ -14,17 +14,31 @@ variables `RIGHTMD_*`, and the HTTP headers `x-rightmd` and `x-rightmd-token`.
 Running the installer on a machine with MarkItRight or EditInClaude leaves one
 RightMD install:
 
-- The `markitright` and `edit-in-claude` Claude plugins and marketplaces are
-  uninstalled and their session copies removed.
-- Codex `[mcp_servers.markitright]` and `[mcp_servers.edit-in-claude]` tables,
-  with their subtables, become one `[mcp_servers.rightmd]`; the same goes for the
-  Antigravity entries. Uninstall removes all three names.
+- The RightMD Claude plugin is installed first; only once that succeeded are the
+  `markitright` and `edit-in-claude` plugins and marketplaces uninstalled and their
+  session copies removed. A failed install leaves the earlier one in place.
+- Codex: one MCP table is kept, `[mcp_servers.rightmd]` if there is one, else the
+  newest earlier name's, renamed to `rightmd`. The installer sets only its `command`
+  and `args`; everything else in it (comments, `env`, timeouts, subtables such as
+  `.env`) stays as written, and in an entry carried from an earlier name the env
+  variable names `MARKITRIGHT_*` and `EDIT_IN_CLAUDE_*` become `RIGHTMD_*`. The other
+  names' tables go. Antigravity entries are handled the same way. This also means
+  a re-install over a RightMD entry no longer drops its `env`. Uninstall removes all
+  three names.
 - `~/.markitright/config.json` (or, failing that, EditInClaude's) is carried over to
-  `~/.rightmd/` when that has none yet. Old token files are removed, and an old
-  runtime folder goes when nothing unrelated is left in it.
+  `~/.rightmd/` when that has none yet. A runtime folder that is `~/.rightmd` under
+  another name (a link either way) is left as it is. An old token file is removed
+  once its bridge is stopped or nothing listens on its port; while something else
+  still holds the port, the token stays and the installer says so. An old runtime
+  folder goes when nothing unrelated is left in it.
 - A bridge still running under an earlier name is stopped, by the installer or by
   the new bridge and MCP adapter when they find it holding the port. Only a bridge
-  that accepts the token from its own runtime folder is stopped.
+  that accepts the token from its own runtime folder is stopped, and only when the
+  system reports that process, owned by the same user, listening on 127.0.0.1 at that
+  port, and it has the same start time just before the signal.
+- Claude Code: quote chips waiting in the prompt box under MarkItRight or
+  EditInClaude are taken over by the new plugin, so a draft kept across the upgrade
+  still sends its selections.
 
 `MARKITRIGHT_*` and `EDIT_IN_CLAUDE_*` variables remain fallbacks, in that order,
 after `RIGHTMD_*`. Saved browser preferences keep their storage key.
@@ -35,7 +49,7 @@ after `RIGHTMD_*`. Saved browser preferences keep their storage key.
 
 ### Changed
 
-- Claude Code: a new quote chip starts a line of its own when the prompt box already holds text before the cursor, and the line above it keeps no trailing space. Removing a chip that stood alone on its line takes the line with it.
+- Claude Code: a new quote chip starts a line of its own when the prompt box already holds text before the cursor, and the line above it keeps no trailing space. The line break matches the draft's own (`\r\n` in a CRLF draft). Removing a chip that stood alone on its line takes the line with it.
 - Claude Desktop: the quote card no longer keeps four empty rows above the chips. It is drawn only while a chip or the card is under the pointer, with the file name, a two-line excerpt, and locate and remove at the bottom right.
 
 ### Fixed
