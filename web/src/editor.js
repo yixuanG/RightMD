@@ -183,7 +183,8 @@ export function createEditor(ctx) {
       if (!inCode($pos)) return undefined
       const top = $pos.node(1)
       let nth = 0
-      let seen = 0
+      // descendants() skips the node itself, which is the block when it is top-level
+      let seen = top === $pos.parent ? 1 : 0
       top.descendants((node) => {
         if (node.type.name !== 'code_block') return true
         if (node === $pos.parent) nth = seen

@@ -311,7 +311,7 @@ async function main() {
     })
 
     const bad = Object.entries(checks).filter(([, v]) => v !== true && !v || typeof v === 'string' && /gave/.test(v))
-    for (const [name, value] of Object.entries(checks)) console.log(`${value ? 'ok  ' : 'FAIL'} ${name} ${value === true ? '' : `(${value})`}`)
+    for (const [name, value] of Object.entries(checks)) console.log(`${value && !/ gave /.test(value) ? 'ok  ' : 'FAIL'} ${name} ${value === true ? '' : `(${value})`}`)
     if (consoleErrors.length) {
       console.log('\nconsole errors:')
       for (const e of consoleErrors) console.log(`  ${e}`)
