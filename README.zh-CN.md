@@ -61,6 +61,8 @@ Agent 侧边栏 `.md` 实时编辑器<br>
 npx rightmd install
 ```
 
+> **还没发布到 npm。** `rightmd` 这个包还没发布到 npm，所以 `npx rightmd install` 和 `npm install -g rightmd` 暂时用不了。发布之前请按[从源码安装](#从源码安装)来装。
+
 一条命令就装好：它会找出本机装了哪些应用，逐个配置。`npx` 是从 npm 的缓存里运行的，而缓存随时可能被清理，所以安装脚本会先把 RightMD 复制到 `~/.rightmd/app/<版本号>/`，再让各个应用指向那里。也可以装成全局命令：
 
 ```bash
@@ -76,7 +78,7 @@ rightmd install --dry-run         # 只打印会改什么，不真改
 rightmd uninstall                 # 移除接入（同样可以加 --harness）
 ```
 
-写进去的配置用的是运行安装命令的那个 Node。删掉那个 Node 版本后，重新运行一次安装即可。升级时运行新版本的安装命令，装好后 `~/.rightmd/app` 里的旧版本会被清掉。
+写进去的配置用的是运行安装命令的那个 Node（如果它本身在 npm 的缓存里，就改用 `PATH` 上第一个 Node.js 22.12 及以上的版本）。删掉那个 Node 版本后，重新运行一次安装即可。升级时运行新版本的安装命令，被替换的那个版本会作为上一版留在 `~/.rightmd/app` 里，更早的、已经没有应用在用的副本会被清掉。
 
 ### 从源码安装
 

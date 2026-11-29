@@ -61,6 +61,8 @@ The installer writes these integrations; not every harness has been verified end
 npx rightmd install
 ```
 
+> **Not on npm yet.** The `rightmd` package has not been published to npm, so `npx rightmd install` and `npm install -g rightmd` do not work yet. Until it is, use [Install from source](#install-from-source).
+
 That is the whole install. It finds the harnesses on this machine and sets up each one. Because `npx` runs from npm's cache, which npm cleans, the installer first copies RightMD to `~/.rightmd/app/<version>/` and points every harness there. Or keep it as a global command:
 
 ```bash
@@ -76,7 +78,7 @@ rightmd install --dry-run         # print what would change
 rightmd uninstall                 # remove the integrations (takes --harness too)
 ```
 
-The configs name the Node binary that ran the installer. If you remove that Node version, run the installer again. To upgrade, run the install command of a newer version: older copies under `~/.rightmd/app` go once it is in.
+The configs name the Node binary that ran the installer (if that one sits in npm's cache, the first Node.js 22.12 or later on your `PATH` instead). If you remove that Node version, run the installer again. To upgrade, run the install command of a newer version: the version it replaces stays in `~/.rightmd/app` as the previous one, and older copies that no harness uses any more go.
 
 ### Install from source
 

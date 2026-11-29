@@ -7,15 +7,21 @@ multi-user server and must never be exposed beyond `127.0.0.1`.
 
 - It binds `127.0.0.1` only, and rejects requests whose `Host` header is not
   `127.0.0.1:<port>` or `localhost:<port>` (DNS-rebinding guard).
-- Every `/api` call needs the bridge's token: 24 random bytes made at start, or
-  `RIGHTMD_TOKEN` when set. The token is written to `~/.rightmd/token-<port>`
-  (mode `0600`, in a `0700` folder). The Claude Code mod and the MCP adapter
-  read it from there and send it as the `x-rightmd-token` header.
+- Every `/api` call to the bridge needs the bridge's token, as the
+  `x-rightmd-token` header or as the session cookie below; the one exception is
+  `GET /api/preview-claim`, which hands out that cookie during the short Preview
+  window (see 3 below). The token is 24 random bytes made at start, or
+  `RIGHTMD_TOKEN` when set. It is written to `~/.rightmd/token-<port>` (mode
+  `0600`; the folder is created `0700` when the bridge makes it, and an existing
+  folder keeps its mode). The Claude Code mod and the MCP adapter read it from
+  there and send it as the header.
 - Mutating calls also require `x-rightmd: 1`, which forces a CORS preflight
   that the server never answers for other origins.
-- Only `.md`, `.markdown`, `.mdx` and `.txt` are readable or writable. Symlinks
-  are resolved first and the target's extension is checked; a Markdown symlink
-  pointing at another file type is refused.
+- Only `.md`, `.markdown`, `.mdx` and `.txt` files can be opened and saved as
+  documents. Images (`/api/asset`) have a list of their own (`.png`, `.jpg`,
+  `.jpeg`, `.gif`, `.webp`, `.svg`, `.avif`). For both, symlinks are resolved
+  first and the target's extension is checked too; a Markdown symlink pointing
+  at another file type is refused.
 - Image responses (`/api/asset`) carry
   `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox`
   and `nosniff`, and SVG is served `inline` only after the path checks.
@@ -24,9 +30,11 @@ multi-user server and must never be exposed beyond `127.0.0.1`.
 
 ## How a browser gets in
 
-A browser page cannot read the token file, so it is let in one of three ways.
-Each ends with the same session cookie, `mir_<port>=<token>`, `HttpOnly`,
-`SameSite=Strict`, `Path=/`. The cookie value is the token itself.
+A browser page cannot read the token file. The bridge serves the editor's own
+files to anyone on loopback, but its `/api` only to a page that holds its
+session cookie, `mir_<port>=<token>`, `HttpOnly`, `SameSite=Strict`, `Path=/`.
+The cookie value is the token itself. A page talking to the bridge directly gets
+it in one of three ways; the Preview relay (below) has a cookie of its own.
 
 1. **The editor link.** The agent integration opens
    `http://localhost:<port>/?t=<token>`. The bridge answers with a redirect to the
@@ -39,12 +47,15 @@ Each ends with the same session cookie, `mir_<port>=<token>`, `HttpOnly`,
    - The page asks the bridge for a ticket (`POST /api/open-link`, which needs the
      cookie and the write header) when it loads, every 2 minutes after that, and
      when it becomes visible or focused (at most once a minute), and puts it in
-     the address bar as `?t=<ticket>` with `history.replaceState`.
+     the address bar as `?t=<ticket>` with `history.replaceState`. A hidden page
+     asks for none.
    - A ticket is 24 random bytes, kept only in the bridge's memory. It expires
      5 minutes after it was issued, and a restart of the bridge drops all of
      them. At most 50 are held; issuing one more drops the oldest. A new ticket
-     does not cancel the earlier ones, so an open page has a few unexpired
-     tickets at any time (it asks for one a minute at most).
+     does not cancel the earlier ones, so a page left open and visible usually
+     has a few unexpired tickets out (it asks for one a minute at most); a page
+     that is hidden, asleep, just opened, or whose tickets other pages pushed out
+     of the 50 may have none.
    - It is single use: the first request that presents it removes it, whether or
      not it was still valid. It is accepted only as `GET /` (the page itself), not
      as an `/api` credential, and only from a browser that is not already signed
@@ -63,6 +74,27 @@ Each ends with the same session cookie, `mir_<port>=<token>`, `HttpOnly`,
    `Sec-Fetch-Site: none` or `same-origin`), or a same-origin
    `GET /api/preview-claim`, receives the cookie. The window closes on that first
    use.
+
+POST calls are accepted with the cookie or with the token header.
+
+### The Preview relay
+
+When Claude Desktop's Preview starts the editor's launch configuration
+(`--keep-alive`) and gives it a port of its own (`PORT` set to anything but
+4517) while the bridge holds 4517, that process serves the editor on its port
+as a relay (`server/relay.mjs`) and holds no files or token of its own:
+
+- Its cookie is `mir_<relay port>`, `HttpOnly`, `SameSite=Strict`, `Path=/`, and
+  its value is 24 random bytes the relay makes at start and keeps in memory. It
+  is not the bridge's token and is no credential for the bridge.
+- It gives that cookie out once: to the first cookieless document load of `/`
+  (`Sec-Fetch-Dest: document`, `Sec-Fetch-Site: none` or `same-origin`), or a
+  same-origin `GET /api/preview-claim`, within 15 seconds of its start. It takes
+  no `?t=` link token and no ticket.
+- It checks `Host` and the write header like the bridge, and forwards only
+  `/api` requests that carry its cookie, to the bridge on `127.0.0.1`, with the
+  bridge's token (read from its `~/.rightmd/token-<port>`) in place of the cookie. The bridge's
+  `Set-Cookie` headers are dropped on the way back.
 
 ## Upgrades: stopping a bridge of an earlier name
 
@@ -86,22 +118,49 @@ the MCP adapter and the installers ask such a process to exit
   time (so a reused pid is not hit).
 
 Then it gets `SIGTERM`, never `SIGKILL`, and the caller waits up to 4 seconds for
-the port to be free. When the system cannot answer any of these questions,
-nothing is signaled. This happens when the bridge finds its port taken at start,
-when the MCP adapter finds a bridge that refuses the current token, and when an
-installer runs (which also removes the earlier name's token files). A bridge of
-the current name is never stopped: after an upgrade within RightMD, the running
-bridge keeps serving until its session ends.
+the port to be free (then looks once more). When the system cannot answer any of
+these questions, nothing is signaled. This happens when the bridge finds its port
+taken at start, when the MCP adapter finds a bridge that refuses the current
+token, and when an installer runs. The installer then removes the earlier name's
+token files, except one for a port that something other than the current bridge
+still holds after the takeover failed: that file is the only key to the bridge
+still running there, so it is kept for the next try.
+
+A bridge of the current name is never signaled: after an upgrade within RightMD,
+the running bridge keeps serving until its session ends. The installer keeps the
+files of the version before the one it installs (see below), so a bridge started
+from that version keeps its editor files; one started from an older copy under
+`~/.rightmd/app` that no host names any more can lose them.
 
 ## What the installer writes
 
-`rightmd install` writes the hosts' own configuration (`~/.codex/config.toml`,
-`~/.gemini/config/mcp_config.json`, Claude Code's plugin registry through the
-`claude` CLI) and `~/.rightmd/config.json`. Each of them names absolute paths to
-`node`, `server/index.mjs` and `adapters/mcp/server.mjs`. Run through `npx`,
-the package is first copied to `~/.rightmd/app/<version>/` (in a `0700` folder) and the
-paths point there, never into npm's cache; `rightmd uninstall` removes the copy
-once no host names it.
+`rightmd install` writes the hosts' own configuration and names absolute paths in
+it. Codex (`~/.codex/config.toml`) and Antigravity
+(`~/.gemini/config/mcp_config.json`) get `node` and `adapters/mcp/server.mjs`.
+Claude Code gets the package folder as a plugin marketplace (through the `claude`
+CLI), and `~/.rightmd/config.json` names `node` and `server/index.mjs`, which the
+plugin starts the bridge with.
+
+None of these paths point into npm's cache:
+
+- Run through `npx`, the package is first copied to `~/.rightmd/app/<version>/`
+  and registered from there (`~/.rightmd/app` is created `0700` when missing; an
+  existing one keeps its mode). A version folder is complete once it holds
+  `.rightmd-complete`, written last; a complete one is reused and never written
+  again.
+- The `node` registered is the one running the install, unless that one is in
+  npm's cache: then it is the first Node.js 22.12 or newer on `PATH` outside it.
+  With none, the install stops before it changes anything.
+- The installer removes only its own complete version folders: not the one it
+  installed, not one a host's registration names, and not the most recently
+  installed of the others. `rightmd uninstall` removes them once no host names
+  any. Anything else in `~/.rightmd/app` is left alone.
+
+If the Claude plugin's upgrade fails after the earlier version's registration
+was taken out (the `claude` CLI does not take the same marketplace name from a
+second folder), the installer registers the earlier version again and puts
+`~/.rightmd/config.json` back as it was, or says what is left and the command
+that fixes it.
 
 ## Known limits
 
