@@ -15,13 +15,25 @@ import { httpError } from './errors.mjs'
 import { PRODUCT_SLUG } from './product.mjs'
 import { rememberSelfWrite, withPathLock } from './store.mjs'
 
+// ignoreBOM keeps a leading byte order mark in the text, so it is written back.
+const strict = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+
 export const hashOf = (text) => crypto.createHash('sha1').update(text, 'utf8').digest('hex').slice(0, 16)
 
 export async function readFile(abs) {
   const st = await fsp.stat(abs)
   if (st.size > MAX_BYTES) throw httpError(413, 'file too large')
-  const content = await fsp.readFile(abs, 'utf8')
-  return { content, hash: hashOf(content), mtimeMs: st.mtimeMs }
+  const bytes = await fsp.readFile(abs)
+  // Saving goes through text, so a file that is not valid UTF-8 would come back with
+  // its odd bytes replaced. It is shown, lossily, and marked as not editable here.
+  let content, readOnly
+  try {
+    content = strict.decode(bytes)
+  } catch {
+    content = bytes.toString('utf8')
+    readOnly = 'encoding'
+  }
+  return { content, hash: hashOf(content), mtimeMs: st.mtimeMs, ...(readOnly && { readOnly }) }
 }
 
 // Returns { status, body } instead of writing the response, so the route stays thin.
@@ -37,6 +49,7 @@ export function writeFile(abs, content, { baseHash, force = false } = {}) {
       return null
     }
     const disk = await readDisk()
+    if (disk?.readOnly) return { status: 415, body: { error: 'not utf-8', readOnly: disk.readOnly } }
     if (disk && disk.hash === newHash) return { status: 200, body: { hash: newHash, unchanged: true } }
     const c1 = conflict(disk)
     if (c1) return { status: 409, body: c1 }
@@ -47,7 +60,8 @@ export function writeFile(abs, content, { baseHash, force = false } = {}) {
       // writeFile's mode is filtered by the umask; set the exact bits explicitly.
       if (mode !== null) await fsp.chmod(tmp, mode)
       // Re-check right before the swap to shrink the window for an external write.
-      const c2 = conflict(await readDisk())
+      const again = await readDisk()
+      const c2 = again?.readOnly ? { error: 'conflict', diskContent: again.content, diskHash: again.hash } : conflict(again)
       if (c2) {
         await fsp.rm(tmp, { force: true })
         return { status: 409, body: c2 }

@@ -400,12 +400,18 @@ button.primary:focus-visible { outline: 2px solid var(--accent); outline-offset:
   #outline { position: absolute; inset: 0 auto 0 0; z-index: 15; width: min(232px, 78vw); box-shadow: var(--shadow); }
 }
 #scroller { flex: 1; overflow: auto; position: relative; min-width: 0; }
-#editor { max-width: 860px; margin: 0 auto; padding: 8px 0 30vh; }
+:root { --doc-size: 15px; --doc-width: 860px; }
+:root[data-size='small'] { --doc-size: 13.5px; }
+:root[data-size='large'] { --doc-size: 17px; }
+:root[data-width='wide'] { --doc-width: 1120px; }
+/* full keeps a left gutter wide enough for the block handle (add and drag, 66px and its gap) */
+:root[data-width='full'] { --doc-width: none; --doc-right: 40px; --doc-left: 96px; }
+#editor { max-width: var(--doc-width); margin: 0 auto; padding: 8px 0 30vh; }
 #editor.synced { animation: synced 1.2s ease-out; }
 @keyframes synced { from { box-shadow: inset 2px 0 0 var(--accent); } to { box-shadow: inset 2px 0 0 transparent; } }
 #source {
-  max-width: 860px; margin: 0 auto; padding: 24px 40px 30vh; white-space: pre-wrap; word-break: break-word;
-  font: 13px/1.65 var(--mono); color: var(--fg-2);
+  max-width: var(--doc-width); margin: 0 auto; padding: 24px var(--doc-right, 40px) 30vh var(--doc-left, 40px); white-space: pre-wrap; word-break: break-word;
+  font: calc(var(--doc-size) * 13 / 15)/1.65 var(--mono); color: var(--fg-2);
 }
 @media (max-width: 560px) {
   #source { padding-inline: 20px; }
@@ -413,17 +419,18 @@ button.primary:focus-visible { outline: 2px solid var(--accent); outline-offset:
 
 /* ------------------------------------------------------------ milkdown tuning */
 .milkdown { background: transparent !important; }
-.milkdown .ProseMirror { padding: 28px 60px 40px 80px !important; font-size: 15px; line-height: 1.75; }
-.milkdown .ProseMirror h1 { font-size: 26px; margin-top: 18px; }
-.milkdown .ProseMirror h2 { font-size: 21px; margin-top: 16px; }
-.milkdown .ProseMirror h3 { font-size: 18px; }
+.milkdown .ProseMirror { padding: 28px var(--doc-right, 60px) 40px var(--doc-left, 80px) !important; font-size: var(--doc-size); line-height: 1.75; }
+.milkdown .ProseMirror h1 { font-size: calc(var(--doc-size) * 26 / 15); margin-top: 18px; }
+.milkdown .ProseMirror h2 { font-size: calc(var(--doc-size) * 21 / 15); margin-top: 16px; }
+.milkdown .ProseMirror h3 { font-size: calc(var(--doc-size) * 18 / 15); }
 .milkdown .ProseMirror p { margin: 6px 0; }
-.milkdown .ProseMirror table { font-size: 14px; }
+.milkdown .ProseMirror table { font-size: calc(var(--doc-size) * 14 / 15); }
 @media (max-width: 560px) {
   .milkdown .ProseMirror { padding: 20px 20px 40px 44px !important; }
 }
 
-.mermaid-preview { padding: 10px 0; color: var(--fg-2); overflow: auto; font: 13px/1.5 var(--font); }
+.milkdown .milkdown-code-block .milkdown-code-block-placeholder { font-size: calc(var(--doc-size) * 14 / 15); }
+.mermaid-preview { padding: 10px 0; color: var(--fg-2); overflow: auto; font: calc(var(--doc-size) * 13 / 15)/1.5 var(--font); }
 .mermaid-preview img { display: block; max-width: 100%; height: auto; margin-inline: auto; }
 .mermaid-preview-error { color: var(--fg); }
 
@@ -564,7 +571,7 @@ button.empty-open { height: 34px; padding-inline: 12px 10px; }
 
 /* ------------------------------------------------------------ settings */
 .settings-pop {
-  position: fixed; z-index: 60; width: min(300px, calc(100vw - 16px)); padding: 12px;
+  position: fixed; z-index: 60; overflow: auto; width: min(300px, calc(100vw - 16px)); padding: 12px;
   background: var(--bg); border: 1px solid var(--line-strong); border-radius: var(--r-lg);
   box-shadow: var(--shadow); display: grid; gap: 12px; animation: pop 0.14s var(--ease);
 }

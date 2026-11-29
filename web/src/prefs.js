@@ -1,8 +1,9 @@
-// Viewer preferences: light/dark, colour scheme and interface language. They
-// live in this browser only (localStorage 'mir-prefs' = {theme, lang, scheme}),
-// and every read and write survives a blocked or empty storage. index.html
-// applies theme and scheme before first paint with the same rules, so the page
-// never flashes the wrong colours. Keep the two in step.
+// Viewer preferences: light/dark, colour scheme, text size, page width and
+// interface language. They live in this browser only (localStorage 'mir-prefs'
+// = {theme, lang, scheme, size, width}), and every read and write survives a
+// blocked or empty storage. index.html applies theme, scheme, size and width
+// before first paint with the same rules, so the page never flashes the wrong
+// look. Keep the two in step.
 const KEY = 'mir-prefs'
 const LEGACY_KEY = 'eic-prefs'
 const HARNESS_KEY = 'mir-harness'
@@ -25,6 +26,8 @@ function load() {
     p = JSON.parse(saved || '{}') || {}
   } catch {}
   return {
+    size: ['small', 'large'].includes(p.size) ? p.size : 'medium',
+    width: ['wide', 'full'].includes(p.width) ? p.width : 'standard',
     theme: THEMES.includes(p.theme) ? p.theme : 'system',
     lang: LANGS.includes(p.lang) ? p.lang : 'system',
     scheme: SCHEMES.includes(p.scheme) ? p.scheme : 'auto',
@@ -77,7 +80,13 @@ export function applyTheme() {
   return theme
 }
 
+export function applyReadingPrefs() {
+  document.documentElement.dataset.size = prefs.size
+  document.documentElement.dataset.width = prefs.width
+}
+
 export const isDark = () => document.documentElement.dataset.theme === 'dark'
 
 systemDark.addEventListener('change', () => prefs.theme === 'system' && applyTheme())
 applyTheme()
+applyReadingPrefs()

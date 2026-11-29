@@ -11,6 +11,7 @@ export const app = {
   dirty: false,
   saving: false,
   saveTimer: null,
+  readOnly: null, // why the open file cannot be edited here ('encoding'), or null
   pendingDisk: null, // {content, hash} from an external change while dirty, or a 409
   loading: false,
   tabs: [],
@@ -27,5 +28,7 @@ app.tabs = (() => {
 })()
 
 export function storeTabs() {
-  localStorage.setItem('mir-tabs', JSON.stringify(app.tabs))
+  try {
+    localStorage.setItem('mir-tabs', JSON.stringify(app.tabs))
+  } catch {}
 }

@@ -261,12 +261,29 @@ test('a reference is never handed to a second passage, even after its quote left
   assert.equal(store.quoteByRef(again.ref, store.getRoot()).text, 'new')
 })
 
-test('content equal to an earlier save of ours is an echo only until someone else writes', async () => {
+test('only our latest write is an echo, and only until someone else writes', async () => {
   const store = await import('./store.mjs')
   store.rememberSelfWrite('/tmp/self.md', 'hash-a')
-  assert.equal(store.isSelfWrite('/tmp/self.md', 'hash-a'), true)
+  store.rememberSelfWrite('/tmp/self.md', 'hash-b')
+  assert.equal(store.isSelfWrite('/tmp/self.md', 'hash-b'), true)
+  assert.equal(store.isSelfWrite('/tmp/self.md', 'hash-a'), false) // an older save put back is not ours
   store.forgetSelfWrites('/tmp/self.md') // what the watcher does on an outside change
-  assert.equal(store.isSelfWrite('/tmp/self.md', 'hash-a'), false)
+  assert.equal(store.isSelfWrite('/tmp/self.md', 'hash-b'), false)
+})
+
+test('a reference stays retired after thousands of other labels', async () => {
+  const store = await import('./store.mjs')
+  const first = store.enqueueQuote({ source: 'repeat.md', text: 'old', mode: 'clipboard' })
+  const seen = new Set([first.ref])
+  for (let n = 0; n < 5200; n++) {
+    const { ref } = store.enqueueQuote({ source: `label-${n}.md`, mode: 'clipboard' })
+    assert.equal(seen.has(ref), false)
+    seen.add(ref)
+  }
+  const again = store.enqueueQuote({ source: 'repeat.md', text: 'new', mode: 'clipboard' })
+  assert.equal(seen.has(again.ref), false)
+  assert.equal(store.quoteByRef(first.ref, store.getRoot()), undefined)
+  assert.equal(store.quoteByRef(again.ref, store.getRoot()).text, 'new')
 })
 
 test('an authenticated open link exchanges a single-use ticket for the editor cookie', async () => {
@@ -652,4 +669,84 @@ test('bridge configuration reads legacy environment variables only when the new 
   const read = (env) => JSON.parse(execFileSync(process.execPath, args, { env, encoding: 'utf8' }))
   assert.deepEqual(read(legacy), { PORT: 4581, ROOT: '/legacy', TOKEN: 'old' })
   assert.deepEqual(read({ ...legacy, ...current }), { PORT: 4582, ROOT: '/current', TOKEN: '' })
+})
+
+// Collects the events of one path until stop() is called.
+async function listen(file) {
+  const ctrl = new AbortController()
+  const res = await fetch(`${B}/api/events?path=${file}`, { signal: ctrl.signal, headers: T })
+  const events = []
+  const reader = (async () => {
+    const dec = new TextDecoder()
+    let buf = ''
+    try {
+      for await (const chunk of res.body) {
+        buf += dec.decode(chunk, { stream: true })
+        let i
+        while ((i = buf.indexOf('\n\n')) >= 0) {
+          const line = buf.slice(0, i)
+          buf = buf.slice(i + 2)
+          if (line.startsWith('data: ')) events.push(JSON.parse(line.slice(6)))
+        }
+      }
+    } catch {}
+  })()
+  return { events, stop: () => (ctrl.abort(), reader) }
+}
+
+test('an older save put back by someone else reaches the editor', async () => {
+  await fs.writeFile(path.join(dir, 'restore.md'), 'start\n')
+  const { body: f } = await j('/api/file?path=restore.md')
+  const sse = await listen('restore.md')
+  await sleep(200)
+  const a = await put({ path: 'restore.md', content: 'save A\n', baseHash: f.hash })
+  const b = await put({ path: 'restore.md', content: 'save B\n', baseHash: a.body.hash })
+  assert.equal(b.status, 200)
+  await fs.writeFile(path.join(dir, 'restore.md'), 'save A\n')
+  await sleep(700)
+  const changed = sse.events.filter((e) => e.type === 'file-changed')
+  assert.deepEqual(changed.map((e) => e.content), ['save A\n'])
+  await sse.stop()
+})
+
+test('a file that is not UTF-8 is shown read-only and saving leaves its bytes alone', async () => {
+  const bytes = Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a])
+  await fs.writeFile(path.join(dir, 'legacy.md'), bytes)
+  const { status, body } = await j('/api/file?path=legacy.md')
+  assert.equal(status, 200)
+  assert.equal(body.readOnly, 'encoding')
+  for (const force of [false, true]) {
+    const w = await put({ path: 'legacy.md', content: body.content + 'tail', baseHash: body.hash, force })
+    assert.equal(w.status, 415)
+  }
+  assert.deepEqual(await fs.readFile(path.join(dir, 'legacy.md')), bytes)
+  // a byte order mark is text, and goes back as it came
+  await fs.writeFile(path.join(dir, 'bom.md'), '\uFEFF# Title\n')
+  const bom = (await j('/api/file?path=bom.md')).body
+  assert.equal(bom.readOnly, undefined)
+  assert.equal((await put({ path: 'bom.md', content: bom.content + 'more\n', baseHash: bom.hash })).status, 200)
+  assert.deepEqual([...(await fs.readFile(path.join(dir, 'bom.md'))).subarray(0, 3)], [0xef, 0xbb, 0xbf])
+})
+
+test('a file at the size limit can be saved, and one past it cannot', async () => {
+  const limit = 8 * 1024 * 1024
+  await fs.writeFile(path.join(dir, 'big.md'), 'a'.repeat(limit))
+  const { body: big } = await j('/api/file?path=big.md')
+  const edited = await put({ path: 'big.md', content: 'b' + '\n'.repeat(limit - 1), baseHash: big.hash })
+  assert.equal(edited.status, 200)
+  const over = await put({ path: 'big.md', content: 'c'.repeat(limit + 1), baseHash: edited.body.hash })
+  assert.equal(over.status, 413)
+})
+
+test('the 51st selection waiting for the chat is refused, and none is dropped', async () => {
+  const before = (await j('/api/state')).body
+  const waiting = async () => (await post('/api/quote', { text: 'probe', mode: 'clipboard' })).body.queued
+  const room = 50 - (await waiting())
+  for (let n = 0; n < room; n++) assert.equal((await post('/api/quote', { text: `q${n}`, source: 'a.md' })).status, 200)
+  const full = await post('/api/quote', { text: 'one too many', source: 'a.md' })
+  assert.equal(full.status, 429)
+  assert.equal(await waiting(), 50)
+  // clipboard quotes do not use the queue
+  assert.equal((await post('/api/quote', { text: 'copy', mode: 'clipboard' })).status, 200)
+  assert.ok(before)
 })

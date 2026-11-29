@@ -122,17 +122,38 @@ function editAntigravityConfig(prior, uninstall) {
   }
   delete servers[LEGACY_PRODUCT_SLUG]
   data.mcpServers = servers
-  return JSON.stringify(data, null, 2) + '\n'
+  // An uninstall takes the table it emptied with it.
+  if (uninstall && !Object.keys(servers).length) delete data.mcpServers
+  // Written the way the file was: its indentation, or one line, and its last newline.
+  const indent = /\n/.test(prior.trim()) ? (prior.match(/^([ \t]+)"/m)?.[1] ?? '  ') : prior.trim() ? '' : '  '
+  return JSON.stringify(data, null, indent) + (prior && !prior.endsWith('\n') ? '' : '\n')
 }
 
-async function updateMcp(name, file, options) {
+// What an install or uninstall would write, worked out before anything is changed.
+async function planMcp(name, file, options) {
   const prior = await readText(file)
-  let next
   try {
-    next = name === 'codex' ? editCodexConfig(prior, entry, options.uninstall) : editAntigravityConfig(prior, options.uninstall)
+    const next = name === 'codex' ? editCodexConfig(prior, entry, options.uninstall) : editAntigravityConfig(prior, options.uninstall)
+    return { prior, next }
   } catch (error) {
     throw new Error(`${file}: ${error.message}`)
   }
+}
+
+// The Claude installer hands the work to the claude CLI, which stops on settings it
+// cannot read; found here, that is known before any other harness is touched.
+async function checkClaude(home) {
+  const file = path.join(home, 'settings.json')
+  const text = await readText(file)
+  if (!text.trim()) return
+  try {
+    JSON.parse(text)
+  } catch (error) {
+    throw new Error(`${file}: not valid JSON (${error.message})`)
+  }
+}
+
+async function updateMcp(name, file, options, { prior, next }) {
   if (next === prior) {
     console.log(`${name}: already up to date (${file})`)
     return
@@ -166,9 +187,22 @@ async function main() {
   const targets = options.harness === 'all' ? harnesses :
     options.harness ? [options.harness] : await detect(options, config)
   if (!targets.length) console.log('No supported harnesses detected. ' + usage)
+  // Every selected harness is checked first: one unreadable config stops the run
+  // before any is changed, so nothing is left half installed.
+  const plans = {}
+  const bad = []
+  for (const name of targets) {
+    try {
+      if (name === 'claude') await checkClaude(config.claude)
+      else plans[name] = await planMcp(name, config[name], options)
+    } catch (error) {
+      bad.push(error.message)
+    }
+  }
+  if (bad.length) throw new Error(`Nothing was changed. Fix these first:\n${bad.map((line) => `  ${line}`).join('\n')}`)
   for (const name of targets) {
     if (name === 'claude') updateClaude(options)
-    else await updateMcp(name, config[name], options)
+    else await updateMcp(name, config[name], options, plans[name])
   }
   if (!options.dryRun && !process.exitCode && targets.some((name) => name !== 'claude')) {
     await removeLegacyRuntime(options.home)

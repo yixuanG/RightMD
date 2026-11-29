@@ -129,7 +129,7 @@ Open the printed URL once; the token is exchanged for a session cookie.
 | `⌘P` / `Ctrl+P` | Quick open or create a file |
 | `⌘S` / `Ctrl+S` | Save now |
 
-**Send now** appears only when a Claude Code prompt box is connected. Appearance (System, Light, Dark), colour scheme and language are in the gear menu at the top right and are stored in this browser only.
+**Send now** appears only when a Claude Code prompt box is connected. Appearance (System, Light, Dark), colour scheme, text size (Small, Medium, Large), page width (Standard, Wide, Full) and language are in the gear menu at the top right and are stored in this browser only.
 
 ## Configuration
 

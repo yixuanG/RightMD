@@ -208,3 +208,26 @@ test('md_status reports down if the bridge port belongs to another service', { t
   assert.match(error, /Another service answered/)
   assert.deepEqual(await fs.readdir(home), [])
 })
+
+test('batches are answered for the revisions that have them, and refused by 2025-06-18', { timeout: 5000 }, async (t) => {
+  const ping = (id) => ({ jsonrpc: '2.0', id, method: 'ping' })
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 150))
+  for (const revision of ['2025-03-26', '2024-11-05']) {
+    const mcp = connect(t, path.dirname(adapter), process.env)
+    assert.equal((await mcp.initialize(revision)).result.protocolVersion, revision)
+    mcp.write(JSON.stringify([ping(101), { jsonrpc: '2.0', method: 'notifications/initialized' }, ping(102), { jsonrpc: '2.0', id: 103, method: 'nope' }]))
+    mcp.write(JSON.stringify([{ jsonrpc: '2.0', method: 'notifications/initialized' }])) // notifications alone: no reply
+    mcp.write('[]')
+    await mcp.request('ping')
+    await settle()
+    assert.equal(mcp.unsolicited.length, 2)
+    assert.deepEqual(mcp.unsolicited[0].map(({ id, result, error }) => [id, result ? 'ok' : error.code]), [[101, 'ok'], [102, 'ok'], [103, -32601]])
+    assert.equal(mcp.unsolicited[1].error.code, -32600)
+  }
+  const latest = connect(t, path.dirname(adapter), process.env)
+  await latest.initialize('2025-06-18')
+  latest.write(JSON.stringify([ping(201), ping(202)]))
+  await latest.request('ping')
+  await settle()
+  assert.deepEqual(latest.unsolicited.map(({ id, error }) => [id, error.code]), [[null, -32600]])
+})

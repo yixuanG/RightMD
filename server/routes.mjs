@@ -9,7 +9,7 @@ import fsp from 'node:fs/promises'
 import path from 'node:path'
 
 import { issueOpenTicket } from './auth.mjs'
-import { PREVIEW_ARM_MS } from './config.mjs'
+import { MAX_BYTES, PREVIEW_ARM_MS } from './config.mjs'
 import { httpError } from './errors.mjs'
 import { readBody, send } from './http.mjs'
 import { readFile, writeFile } from './files.mjs'
@@ -17,6 +17,7 @@ import { listMarkdown, resolveFilePath, resolvePath } from './paths.mjs'
 import {
   ackQuotes,
   composerActive,
+  composerQueueFull,
   enqueueQuote,
   getRoot,
   pendingQuotes,
@@ -165,6 +166,7 @@ export const routes = [
       const b = await body()
       const requested = resolvePath(b.path)
       if (typeof b.content !== 'string') throw httpError(400, 'content required')
+      if (Buffer.byteLength(b.content) > MAX_BYTES) throw httpError(413, 'file too large')
       const abs = await resolveFilePath(requested, true)
       const out = await writeFile(abs, b.content, { baseHash: b.baseHash, force: !!b.force })
       // Only a real write updates the watcher's view. An "unchanged" PUT must not
@@ -202,13 +204,15 @@ export const routes = [
     handler: async ({ res, body }) => {
       const b = await body()
       if (typeof b.text !== 'string' || !b.text.trim()) throw httpError(400, 'text required')
+      const mode = ['send', 'clipboard'].includes(b.mode) ? b.mode : 'insert'
+      if (mode !== 'clipboard' && composerQueueFull()) throw httpError(429, 'too many selections are waiting for the chat; send or clear them first')
       const q = enqueueQuote({
         source: b.source ? rel(resolvePath(b.source)) : 'untitled.md',
         text: b.text,
         prompt: typeof b.prompt === 'string' ? b.prompt : '',
         lines: typeof b.lines === 'string' ? b.lines : undefined,
         heading: typeof b.heading === 'string' ? b.heading : undefined,
-        mode: ['send', 'clipboard'].includes(b.mode) ? b.mode : 'insert',
+        mode,
       })
       if (q.mode !== 'clipboard') broadcast({ type: 'quote-queued', id: q.id })
       return send(res, 200, { id: q.id, queued: state.quotes.length, ref: q.ref })

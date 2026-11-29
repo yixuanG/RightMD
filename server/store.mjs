@@ -11,7 +11,7 @@ export const state = {
   recent: [], // absolute paths, newest first
   quotes: [], // pending selection quotes for the mod
   quoteSeq: 0,
-  selfWrites: new Map(), // absPath -> [{hash, at}]
+  selfWrites: new Map(), // absPath -> {hash, at}: the bridge's latest write
   lastHash: new Map(), // absPath -> hash last seen by any client
   previewArmUntil: 0, // one-time window for the Desktop Preview pane to receive the cookie
   modReports: [],
@@ -38,11 +38,10 @@ export function touchRecent(abs) {
   state.recent = [abs, ...state.recent.filter((p) => p !== abs)].slice(0, 20)
 }
 
+// Only the latest write of ours is an echo. Disk content equal to an older save (the
+// agent restoring it, an undo) is someone else's change and must reach the editor.
 export function rememberSelfWrite(abs, hash) {
-  const now = Date.now()
-  const list = (state.selfWrites.get(abs) || []).filter((w) => now - w.at < SELF_WRITE_TTL)
-  list.push({ hash, at: now })
-  state.selfWrites.set(abs, list.slice(-10))
+  state.selfWrites.set(abs, { hash, at: Date.now() })
 }
 
 export function forgetSelfWrites(abs) {
@@ -50,8 +49,8 @@ export function forgetSelfWrites(abs) {
 }
 
 export function isSelfWrite(abs, hash) {
-  const now = Date.now()
-  return (state.selfWrites.get(abs) || []).some((w) => w.hash === hash && now - w.at < SELF_WRITE_TTL)
+  const w = state.selfWrites.get(abs)
+  return !!w && w.hash === hash && Date.now() - w.at < SELF_WRITE_TTL
 }
 
 // Serialize bridge writes per path so two PUTs cannot interleave check and swap.
@@ -66,11 +65,29 @@ export function withPathLock(abs, fn) {
 }
 
 const quoteHistory = new Map() // ref -> { quote, pending }
-// Every reference handed out by this bridge. A reference is never given to a second
-// passage, even after its quote left the history: a pasted old reference must come back
-// as "not found", not as some other text at the same lines.
-const usedRefs = new Set()
-const USED_REFS_LIMIT = 5000
+// A reference is never given to a second passage, even after its quote left the
+// history: a pasted old reference must come back as "not found", not as some other
+// text at the same lines. Per label, the count handed out so far; when the table is
+// full it is dropped and every later reference is numbered above all earlier ones.
+const refCounts = new Map() // label -> highest number issued
+const REF_LABELS_LIMIT = 5000
+let refFloor = 0
+let refHighest = 0
+
+function nextRef(base) {
+  if (!refCounts.has(base) && refCounts.size >= REF_LABELS_LIMIT) {
+    refCounts.clear()
+    refFloor = refHighest
+  }
+  const n = Math.max(refCounts.get(base) ?? 0, refFloor) + 1
+  refCounts.set(base, n)
+  refHighest = Math.max(refHighest, n)
+  return n === 1 ? `‹${base}›` : `‹${base} #${n}›`
+}
+
+// The mod has not picked up this many insert-mode quotes: a further one is refused,
+// so none that was accepted is dropped unseen.
+export const composerQueueFull = () => state.quotes.length >= QUOTE_LIMIT
 
 function pruneQuoteHistory(now = Date.now()) {
   for (const [ref, { quote }] of quoteHistory) {
@@ -82,14 +99,11 @@ export function enqueueQuote(quote) {
   const now = Date.now()
   pruneQuoteHistory(now)
   const base = quote.lines ? `${quote.source}:${quote.lines}` : quote.source
-  let ref = `‹${base}›`
-  for (let n = 2; usedRefs.has(ref); n++) ref = `‹${base} #${n}›`
-  usedRefs.add(ref)
-  if (usedRefs.size > USED_REFS_LIMIT) usedRefs.delete(usedRefs.values().next().value)
+  const ref = nextRef(base)
   const q = { id: ++state.quoteSeq, at: now, ...quote, root: getRoot(), ref }
   quoteHistory.set(ref, { quote: q, pending: true })
   if (quoteHistory.size > QUOTE_LIMIT) quoteHistory.delete(quoteHistory.keys().next().value)
-  if (q.mode !== 'clipboard') state.quotes = [...state.quotes, q].slice(-QUOTE_LIMIT)
+  if (q.mode !== 'clipboard') state.quotes = [...state.quotes, q]
   return q
 }
 

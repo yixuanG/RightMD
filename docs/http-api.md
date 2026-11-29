@@ -27,6 +27,11 @@ Errors are JSON: `{ "error": "message" }`, with `409` responses also carrying
 A `PUT` whose `content` already matches the disk returns
 `{ hash, unchanged: true }`. `force: true` skips the conflict check.
 
+Files are read up to 8 MiB. A file that is not valid UTF-8 comes back with
+`readOnly: "encoding"` and a lossy `content`; a `PUT` to it answers `415`
+(with or without `force`), since saving would replace its bytes. A `PUT`
+whose `content` is over 8 MiB answers `413`.
+
 `editors` counts SSE connections. `pending` counts selections available to MCP
 for the requested root, which defaults to the bridge workspace. `composer`
 is true for 3 seconds after a successful `GET /api/quotes?mod=<build>` poll.
@@ -56,7 +61,9 @@ numbered reference while the previous one is retained.
 The most recent 50 selections are kept in memory for up to 24 hours, and a
 reference is never reused for another passage while the bridge runs. The
 composer queue (`GET /api/quotes`) has no time limit of its own: a quote
-stays there until the Claude mod acknowledges it.
+stays there until the Claude mod acknowledges it. It holds 50: while that
+many wait, a further insert or send `POST /api/quote` answers `429` and
+queues nothing (clipboard quotes do not use the queue).
 Reference lookup works after either type of delivery. Supply an absolute
 `root` to look up or take quotes created in that folder or below it. The
 default scope is the active workspace. The Claude mod acknowledges delivery

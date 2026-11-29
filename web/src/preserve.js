@@ -321,7 +321,24 @@ export function quoteLines(out, fromIdx, toIdx, quoteMd) {
       off += line.length + 1
     }
     if (a >= 0) s = s + a
-    if (z >= 0 && z >= a) e = b[fromIdx][0] + z
+    if (z >= 0 && z >= a) {
+      e = b[fromIdx][0] + z
+      // Lines of marks alone (a closing code fence) match no words, so the quote's own
+      // trailing ones are counted and the range taken that many such lines further.
+      const marks = (line) => line.trim() && !normLine(line)
+      const raw = quoteMd.split('\n').filter((line) => line.trim())
+      let owed = 0
+      while (owed < raw.length && marks(raw[raw.length - 1 - owed])) owed++
+      const rest = region.slice(z).split('\n')
+      let at = z
+      for (let i = 1; i < rest.length && owed > 0; i++) {
+        at += rest[i - 1].length + 1
+        if (!rest[i].trim()) continue
+        if (!marks(rest[i])) break
+        e = b[fromIdx][0] + at
+        owed--
+      }
+    }
   }
   const l1 = lineAt(out.text, s)
   const l2 = lineAt(out.text, e)

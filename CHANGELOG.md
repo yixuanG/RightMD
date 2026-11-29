@@ -4,6 +4,31 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Text size and page width settings for both the editor and the Markdown source view.
+
+### Changed
+
+- Claude Desktop: the quote card no longer keeps four empty rows above the chips. It is drawn only while a chip or the card is under the pointer, with the file name, a two-line excerpt, and locate and remove at the bottom right.
+
+### Fixed
+
+- Codex installation and removal preserve the config when TOML strings, arrays, inline tables or headers are incomplete.
+- A file that is not UTF-8 opens read-only. Saving one used to replace its non-UTF-8 bytes.
+- A selection reference is never issued twice, however many others come between.
+- A file put back to an earlier saved state by another program now refreshes the open editor.
+- After the connection to the bridge drops and returns, the editor picks up changes made on disk meanwhile.
+- The 51st selection waiting for the chat is refused with a message, in place of silently dropping the oldest.
+- The MCP server answers JSON-RPC batches under the 2025-03-26 and 2024-11-05 revisions.
+- A selection ending with a code block reports its closing fence line.
+- A file at the 8 MiB limit can be saved.
+- An install over several harnesses checks every config first and changes nothing if one cannot be read; `--dry-run` reports the same problems.
+- The Antigravity config keeps its own indentation, and uninstalling removes the table the install added.
+- In full page width the block handle stays on screen; the editor starts when browser storage is blocked.
+
 ## [0.2.0] - 2026-11-29
 
 Renamed EditInClaude to **MarkItRight**. The installers replace legacy harness

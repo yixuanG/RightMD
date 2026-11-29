@@ -6,7 +6,7 @@
 //   refused rather than silently dropping edits.
 // - Saves carry the last known hash; a 409 means someone else wrote the file and
 //   the conflict bar decides what happens next.
-import { $, MOD, toast } from './dom.js'
+import { $, MOD, h, toast } from './dom.js'
 import { api } from './api.js'
 import { splitFrontmatter } from './preserve.js'
 import { app } from './state.js'
@@ -78,12 +78,16 @@ export function createFiles(ctx) {
         baseHash: file.hash,
         savedText: file.content,
         pendingDisk: null,
+        readOnly: file.readOnly || null,
       })
+      app.crepe.setReadonly(!!file.readOnly)
     } finally {
       app.loading = false
     }
     setDirty(false)
     ctx.banner.hide()
+    // Saving goes through text: a file in another encoding would come back damaged.
+    if (file.readOnly) ctx.banner.show([h('span', {}, t('file.notUtf8'))], 'warn')
     $('#fname').textContent = file.name
     $('#btn-files').title = `${file.rel} · ${t('file.open')} (${MOD}P)`
     setStatus(app.preserver.isMapped ? '' : t('status.wholeFile'), app.preserver.isMapped ? '' : 'warn')
@@ -136,7 +140,7 @@ export function createFiles(ctx) {
   }
 
   async function doSave({ quiet = false, force = false } = {}) {
-    if (!app.path || !app.preserver || app.loading) return
+    if (!app.path || !app.preserver || app.loading || app.readOnly) return
     clearTimeout(app.saveTimer)
     const out = ctx.editor.output()
     if (out.text === app.savedText && !force) {

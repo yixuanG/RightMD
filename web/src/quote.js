@@ -177,7 +177,7 @@ export function createQuote(ctx) {
         }
         if (ui?.box === box) close(true)
       } catch (e) {
-        showError(t('quote.failed', { msg: e.message }))
+        showError(e.status === 429 ? t('quote.full') : t('quote.failed', { msg: e.message }))
       } finally {
         addBtn.disabled = sendBtn.disabled = false
         box.removeAttribute('aria-busy')
