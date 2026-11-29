@@ -19,5 +19,25 @@ export function createSource(ctx) {
     $('#source').textContent = text ?? (app.preserver ? ctx.editor.output().text : '')
   }
 
-  return { toggle, render }
+  // The pre has one text node. Find its first visible character even on a wrapped line.
+  function firstVisible(top) {
+    const text = $('#source').firstChild
+    if (!text?.length) return null
+    const range = document.createRange()
+    let lo = 0
+    let hi = text.length
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi) / 2)
+      range.setStart(text, mid)
+      range.setEnd(text, mid + 1)
+      if (range.getBoundingClientRect().bottom > top) hi = mid
+      else lo = mid + 1
+    }
+    if (lo === text.length) return null
+    range.setStart(text, lo)
+    range.setEnd(text, lo + 1)
+    return range
+  }
+
+  return { toggle, render, firstVisible }
 }
