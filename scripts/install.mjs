@@ -6,7 +6,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { CLAUDE_HOME_DIR, LEGACY_PRODUCT_SLUG, PRODUCT_SLUG } from '../server/product.mjs'
+import { CLAUDE_HOME_DIR, PRODUCT_SLUG } from '../server/product.mjs'
+import { editAntigravityConfig } from './antigravity-config.mjs'
 import { editCodexConfig } from './codex-config.mjs'
 import { removeLegacyRuntime } from './legacy-runtime.mjs'
 
@@ -82,12 +83,6 @@ async function readText(file) {
   })
 }
 
-function jsonObject(raw, file) {
-  const data = raw.trim() ? JSON.parse(raw) : {}
-  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error(`Expected a JSON object in ${file}`)
-  return data
-}
-
 async function atomicWrite(file, contents) {
   const target = await fs.realpath(file).catch((error) => {
     if (error.code === 'ENOENT') return file
@@ -108,32 +103,11 @@ async function atomicWrite(file, contents) {
   }
 }
 
-function editAntigravityConfig(prior, uninstall) {
-  const data = jsonObject(prior, 'the Antigravity config')
-  const servers = Object.hasOwn(data, 'mcpServers') ? data.mcpServers : {}
-  if (!servers || typeof servers !== 'object' || Array.isArray(servers)) throw new Error('mcpServers must be a JSON object')
-  const hasLegacy = Object.hasOwn(servers, LEGACY_PRODUCT_SLUG)
-  if (uninstall) {
-    if (!hasLegacy && !Object.hasOwn(servers, PRODUCT_SLUG)) return prior
-    delete servers[PRODUCT_SLUG]
-  } else {
-    if (!hasLegacy && JSON.stringify(servers[PRODUCT_SLUG]) === JSON.stringify(entry)) return prior
-    servers[PRODUCT_SLUG] = entry
-  }
-  delete servers[LEGACY_PRODUCT_SLUG]
-  data.mcpServers = servers
-  // An uninstall takes the table it emptied with it.
-  if (uninstall && !Object.keys(servers).length) delete data.mcpServers
-  // Written the way the file was: its indentation, or one line, and its last newline.
-  const indent = /\n/.test(prior.trim()) ? (prior.match(/^([ \t]+)"/m)?.[1] ?? '  ') : prior.trim() ? '' : '  '
-  return JSON.stringify(data, null, indent) + (prior && !prior.endsWith('\n') ? '' : '\n')
-}
-
 // What an install or uninstall would write, worked out before anything is changed.
 async function planMcp(name, file, options) {
   const prior = await readText(file)
   try {
-    const next = name === 'codex' ? editCodexConfig(prior, entry, options.uninstall) : editAntigravityConfig(prior, options.uninstall)
+    const next = name === 'codex' ? editCodexConfig(prior, entry, options.uninstall) : editAntigravityConfig(prior, entry, options.uninstall)
     return { prior, next }
   } catch (error) {
     throw new Error(`${file}: ${error.message}`)

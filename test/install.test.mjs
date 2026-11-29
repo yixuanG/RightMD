@@ -263,15 +263,50 @@ test('one unreadable config stops an all-harness run before anything is changed'
   }
 })
 
+test('Antigravity bare uninstall keeps a pre-existing empty server table', async (t) => {
+  const f = await fixture(t)
+  const before = '{"mcpServers":{}}\n'
+  await f.write(f.antigravity, before)
+  const { ino } = await fs.stat(f.antigravity)
+  f.run('--harness', 'antigravity', '--uninstall')
+  assert.equal(await fs.readFile(f.antigravity, 'utf8'), before)
+  assert.equal((await fs.stat(f.antigravity)).ino, ino)
+})
+
 test('Antigravity keeps the file’s own layout and takes back the table it added', async (t) => {
   const f = await fixture(t)
-  for (const before of ['{"env":{"QA":"keep"}}\n', '{\n    "env": {\n        "QA": "keep"\n    }\n}', '{\n\t"env": {\n\t\t"QA": "keep"\n\t}\n}\n']) {
+  for (const before of ['{\r\n    "env": { "QA": "keep" }\r\n}\r\n', '{ "env": { "QA": "keep" } }\n',
+    '{ "mcpServers": { "other": {"args": ["}", "\\\""]} } }',
+    '{"env":{"QA":"keep"}}\n', '{\n    "env": {\n        "QA": "keep"\n    }\n}', '{\n\t"env": {\n\t\t"QA": "keep"\n\t}\n}\n']) {
     await f.write(f.antigravity, before)
     f.run('--harness', 'antigravity')
     const installed = await fs.readFile(f.antigravity, 'utf8')
     assert.deepEqual(JSON.parse(installed).mcpServers.markitright, command)
     assert.equal(installed.endsWith('\n'), before.endsWith('\n'))
+    if (before.includes('\r\n')) assert.doesNotMatch(installed, /(?<!\r)\n/)
     f.run('--harness', 'antigravity', '--uninstall')
     assert.equal(await fs.readFile(f.antigravity, 'utf8'), before)
+  }
+})
+
+test('Antigravity indents closing braces when installing into empty objects', async (t) => {
+  const f = await fixture(t)
+  const expected = JSON.stringify({ mcpServers: { markitright: command } }, null, 2) + '\n'
+  for (const before of ['{\n  "mcpServers": {}\n}\n', '{\n}\n', '{\n  "mcpServers": {\n  }\n}\n']) {
+    await f.write(f.antigravity, before)
+    f.run('--harness', 'antigravity')
+    assert.equal(await fs.readFile(f.antigravity, 'utf8'), expected)
+  }
+})
+
+test('Antigravity uninstalls a newly created config to an empty object', async (t) => {
+  const f = await fixture(t)
+  f.run('--harness', 'antigravity')
+  const installed = await fs.readFile(f.antigravity, 'utf8')
+  for (const ending of ['\n', '\r\n', '']) {
+    const source = installed.trimEnd().replaceAll('\n', ending || '\n') + ending
+    await f.write(f.antigravity, source)
+    f.run('--harness', 'antigravity', '--uninstall')
+    assert.equal(await fs.readFile(f.antigravity, 'utf8'), '{}' + ending)
   }
 })
