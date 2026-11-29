@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine, TestBody } from 'claude-code/testing'
-import { chipRuns, chipSpans, deleteWhole, fileHref, fromFileHref, leadingJson, linkTarget, nodeOk, parseLocate, quoteRef, rewriteLinks } from './register'
+import { chipRuns, chipSpans, deleteWhole, dropChip, fileHref, fromFileHref, leadingJson, linkTarget, nodeOk, parseLocate, placeChip, quoteRef, rewriteLinks } from './register'
 
 type On = Parameters<TestBody>[1]
 type McpCall = { server: string; tool: string; args: Record<string, unknown> }
@@ -379,6 +379,82 @@ test('a deletion that cuts into a chip takes the whole chip', () => {
   expect(deleteWhole(text, 0, 1, refs)).toBe(null) // outside
   expect(deleteWhole(text, 2, 8, refs)).toBe(null) // already the whole chip
   expect(deleteWhole(text, 4, 4, refs)).toBe(null) // an insertion
+})
+
+test('a new chip starts its own line when text stands before the cursor', () => {
+  const chip = 'Ⓣ 文字选区 3 '
+  // empty or blank box: where the cursor is
+  expect(placeChip('', 0, chip)).toEqual({ draft: chip, cursor: chip.length })
+  expect(placeChip('  ', 2, chip)).toEqual({ draft: `  ${chip}`, cursor: 2 + chip.length })
+  // after text: a line break, and no trailing space left on the line above
+  const one = 'Ⓣ 文字选区 2 some instruction'
+  for (const before of [one, `${one} `, `${one} \t `]) {
+    expect(placeChip(before, before.length, chip)).toEqual({ draft: `${one}\n${chip}`, cursor: one.length + 1 + chip.length })
+  }
+  // already at the start of a line, indented or not
+  for (const before of [`${one}\n`, `${one}\n  `]) {
+    expect(placeChip(before, before.length, chip)).toEqual({ draft: before + chip, cursor: before.length + chip.length })
+  }
+  // in the middle of text: the text after the cursor stays as it is
+  expect(placeChip('fix this and that', 9, chip)).toEqual({ draft: `fix this\n${chip}and that`, cursor: 9 + chip.length })
+  expect(placeChip('fix this\nand that', 9, chip)).toEqual({ draft: `fix this\n${chip}and that`, cursor: 9 + chip.length })
+})
+
+test('removing a chip alone on its line leaves no empty line', () => {
+  const refs = ['Ⓣ 文字选区 2', 'Ⓣ 文字选区 3']
+  const drop = (text: string, ref: string) => dropChip(text, chipSpans(text, refs).find((c) => c.ref === ref)!)
+  const two = 'Ⓣ 文字选区 2 some instruction'
+  expect(drop(`${two}\nⓉ 文字选区 3 `, 'Ⓣ 文字选区 3')).toEqual({ text: two, cursor: two.length })
+  expect(drop(`${two}\nⓉ 文字选区 3\nmore`, 'Ⓣ 文字选区 3')).toEqual({ text: `${two}\nmore`, cursor: two.length })
+  expect(drop('Ⓣ 文字选区 2 \nⓉ 文字选区 3 next', 'Ⓣ 文字选区 2')).toEqual({ text: 'Ⓣ 文字选区 3 next', cursor: 0 })
+  expect(drop('Ⓣ 文字选区 2 ', 'Ⓣ 文字选区 2')).toEqual({ text: '', cursor: 0 })
+  // with an instruction after it, the line stays and keeps the instruction
+  expect(drop(`x\nⓉ 文字选区 3 fix it`, 'Ⓣ 文字选区 3')).toEqual({ text: 'x\nfix it', cursor: 2 })
+  expect(drop('改 Ⓣ 文字选区 3 这里', 'Ⓣ 文字选区 3')).toEqual({ text: '改 这里', cursor: 2 })
+})
+
+test('a second quote lands on a new line with its chip painted and the cursor after it', async ($, on) => {
+  const clock = mock.clock(on)
+  const quotes = [
+    { id: 1, source: 'a.md', text: 'one', prompt: 'some instruction', lines: '1', mode: 'insert' },
+    { id: 2, source: 'a.md', text: 'two', prompt: '', lines: '2', mode: 'insert' },
+  ]
+  let waiting = [quotes[0]]
+  let box = ''
+  let cursor = 0
+  const fills: { text: string; cursor?: number; decorations?: readonly { start: number; end: number }[] }[] = []
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('tool.register', (_, e) => ({ value: { tool: e.name } }))
+  on('process.hookEnv', () => ({ value: { HOME: '/mock-home' } }))
+  on('process.run', () => ({ value: { stdout: 'test-session', stderr: '', exitCode: 0, isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('http.fetch', (_, e) => {
+    const pathname = new URL(e.url).pathname
+    let result: unknown = { ok: true }
+    if (pathname === '/api/quotes') result = { quotes: waiting }
+    if (pathname === '/api/state') result = { root: '/', current: '/a.md', currentRel: 'a.md' }
+    if (pathname === '/api/quotes/ack') waiting = []
+    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify(result) } }
+  })
+  on('prompt.read', () => ({ value: { text: box, cursor } }))
+  on('prompt.fill', (_, e) => {
+    box = e.text
+    cursor = e.cursor ?? box.length
+    fills.push(e)
+    return { isFilled: true }
+  })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.advance(600)
+  expect(box).toBe('Ⓣ 文字选区 some instruction')
+  box += ' '
+  cursor = box.length
+  waiting = [quotes[1]]
+  await clock.advance(600)
+  expect(box).toBe('Ⓣ 文字选区 some instruction\nⓉ 文字选区 2 ')
+  const last = fills.at(-1)!
+  expect(last.cursor).toBe(box.length)
+  expect(last.decorations).toEqual(chipRuns(box, ['Ⓣ 文字选区', 'Ⓣ 文字选区 2']))
+  expect(chipSpans(box, ['Ⓣ 文字选区', 'Ⓣ 文字选区 2']).map((c) => box.slice(c.start, c.end))).toEqual(['Ⓣ 文字选区', 'Ⓣ 文字选区 2'])
 })
 
 test('an inserted quote shows a reference and is attached when that prompt is sent', async ($, on) => {

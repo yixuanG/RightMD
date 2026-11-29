@@ -32,7 +32,7 @@ const PORT = 4517
 const BASE = `http://127.0.0.1:${PORT}`
 const H = { 'content-type': 'application/json', [WRITE_HEADER]: '1' }
 const POLL_MS = 600
-const BUILD = 'v12'
+const BUILD = 'v13'
 const TOOL = 'md_status'
 const EDITABLE_FILE = /\.(md|markdown|mdx|txt)$/i
 // Files this editor opens in place of the desktop app's own file pane. Plain text stays there.
@@ -146,6 +146,30 @@ export function deleteWhole(text: string, start: number, end: number, refs: read
   const cut = chipSpans(text, refs).filter((c) => start < c.end && end > c.start && !(start <= c.start && end >= c.end))
   if (!cut.length) return null
   return { start: Math.min(start, ...cut.map((c) => c.start)), end: Math.max(end, ...cut.map((c) => c.end)) }
+}
+
+// A new chip starts a line of its own when text stands before the cursor; that line
+// loses its trailing spaces. An empty or blank box, or a cursor already at the start
+// of a line, takes the chip where it is. Text after the cursor is left as it is.
+export function placeChip(text: string, cursor: number, insert: string): { draft: string; cursor: number } {
+  let before = text.slice(0, cursor)
+  if (/\S/.test(before) && !/\n[ \t]*$/.test(before)) before = `${before.replace(/[ \t]+$/, '')}\n`
+  return { draft: before + insert + text.slice(cursor), cursor: before.length + insert.length }
+}
+
+// Takes a chip out of the draft with the space after it. A chip alone on its line
+// takes the line break with it, so no empty line is left behind.
+export function dropChip(text: string, at: Span): { text: string; cursor: number } {
+  let start = at.start
+  let end = text[at.end] === ' ' ? at.end + 1 : at.end
+  const lineStart = start === 0 || text[start - 1] === '\n'
+  const lineEnd = end === text.length || text[end] === '\n'
+  if (lineStart && lineEnd) {
+    if (start > 0) start -= 1
+    else if (end < text.length) end += 1
+  }
+  const next = text.slice(0, start) + text.slice(end)
+  return { text: next, cursor: Math.min(start, next.length) }
 }
 
 // The staged labels, kept beside the atom so the hook on every keystroke reads no state.
@@ -391,15 +415,13 @@ async function poll($: EngineInterface, cwd: string) {
         const ref = quoteRef(taken)
         const text = q.prompt ? `${ref} ${q.prompt}` : `${ref} `
         const box = await $.prompt.read()
-        const before = box.text.slice(0, box.cursor)
-        const lead = before && !/\s$/.test(before) ? ' ' : ''
         // The whole draft goes back in one write, so one list of runs paints every chip:
         // an insert would paint the new chip alone and leave the others bare.
-        const draft = before + lead + text + box.text.slice(box.cursor)
+        const { draft, cursor } = placeChip(box.text, box.cursor, text)
         const filled = await $.prompt.fill({
           text: draft,
           mode: 'replace',
-          cursor: (before + lead + text).length,
+          cursor,
           decorations: chipRuns(draft, [...taken, ref]),
         })
         if (filled.isFilled) {
@@ -851,9 +873,8 @@ export const register: Register = (on) => {
       const box = await $.prompt.read()
       const at = chipSpans(box.text, [c.ref])[0]
       if (!at) return see($, box.text)
-      const end = box.text[at.end] === ' ' ? at.end + 1 : at.end
-      const text = box.text.slice(0, at.start) + box.text.slice(end)
-      await $.prompt.fill({ text, mode: 'replace', cursor: Math.min(at.start, text.length), decorations: chipRuns(text, chipRefs) })
+      const { text, cursor } = dropChip(box.text, at)
+      await $.prompt.fill({ text, mode: 'replace', cursor, decorations: chipRuns(text, chipRefs) })
       await see($, text)
     }
     const name = (c: Staged) => (c.source ?? '').split('/').pop() || c.source || ''

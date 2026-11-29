@@ -35,6 +35,7 @@ after `RIGHTMD_*`. Saved browser preferences keep their storage key.
 
 ### Changed
 
+- Claude Code: a new quote chip starts a line of its own when the prompt box already holds text before the cursor, and the line above it keeps no trailing space. Removing a chip that stood alone on its line takes the line with it.
 - Claude Desktop: the quote card no longer keeps four empty rows above the chips. It is drawn only while a chip or the card is under the pointer, with the file name, a two-line excerpt, and locate and remove at the bottom right.
 
 ### Fixed
