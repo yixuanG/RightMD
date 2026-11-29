@@ -17,7 +17,7 @@ A local-first WYSIWYG Markdown editor that sits beside the chat in your AI agent
 
 ![RightMD demo](docs/demo.gif)
 
-*Quote a passage into the chat, then jump back to the agent's edit. Recorded before the rename.*
+*Edit by hand, select a passage and press `⌘L` with one instruction, watch the agent's edit arrive, and jump back to it. The recording shows the editor alone; in Claude Code the passage lands in the prompt box beside it as a chip.*
 
 ## What it solves
 
@@ -39,7 +39,7 @@ Files: `.md`, `.markdown`, `.mdx`, `.txt`.
 
 | Harness | Integration | How a quote reaches the agent |
 | --- | --- | --- |
-| Claude Code (CLI and Desktop) | Mod: `/md`, `/md-locate`, `md_locate`, `md_status` | A chip `Ⓣ 文字选区` in the prompt box; the passage is attached when you send |
+| Claude Code (CLI and Desktop) | Mod: `/md`, `/md-locate`, `md_locate`, `md_status` | A chip `Ⓣ Selection` in the prompt box; the passage is attached when you send |
 | Codex (CLI and desktop) | MCP server: `md_open`, `md_locate`, `md_status`, `md_selection` | `⌘L` copies a reference; you paste it; the agent calls `md_selection` |
 | Antigravity | MCP server, same four tools | Same as Codex |
 | T3 Code | Through the provider running the thread (see [docs/harnesses.md](docs/harnesses.md)) | Same as the provider |
@@ -51,38 +51,52 @@ The installer writes these integrations; not every harness has been verified end
 
 ### Prerequisites
 
-- Node.js 22.12 or later (`.nvmrc` pins 24)
-- At least one harness from the table above
-
-RightMD is not on npm yet. Install from source.
+- Node.js 22.12 or later, with npm
+- At least one harness from the table above. For the Claude Code plugin, Claude Code itself with the `claude` command on your `PATH` (the installer registers the plugin through it)
+- Developed and tested on macOS
 
 ### Install
+
+```bash
+npx rightmd install
+```
+
+That is the whole install. It finds the harnesses on this machine and sets up each one. Because `npx` runs from npm's cache, which npm cleans, the installer first copies RightMD to `~/.rightmd/app/<version>/` and points every harness there. Or keep it as a global command:
+
+```bash
+npm install -g rightmd
+rightmd install
+```
+
+Useful flags (the same for `npx rightmd …` and `rightmd …`):
+
+```bash
+rightmd install --harness codex   # claude | codex | antigravity | all
+rightmd install --dry-run         # print what would change
+rightmd uninstall                 # remove the integrations (takes --harness too)
+```
+
+The configs name the Node binary that ran the installer. If you remove that Node version, run the installer again. To upgrade, run the install command of a newer version: older copies under `~/.rightmd/app` go once it is in.
+
+### Install from source
 
 ```bash
 git clone https://github.com/yixuanG/rightmd.git
 cd rightmd
 npm ci
 npm run build
-npm run install-harness
+npm run install-harness            # takes the same flags, after --
 ```
 
-`install-harness` detects the harnesses on this machine and configures each one. Useful flags:
+The configs point at this checkout. If it moves, run the installer again.
 
-```bash
-npm run install-harness -- --harness codex   # claude | codex | antigravity | all
-npm run install-harness -- --dry-run         # print what would change
-npm run install-harness -- --uninstall       # remove the selected integrations
-```
-
-The configs point at this checkout and this Node binary. If either moves, run the installer again.
-
-**Upgrading from 0.1 or 0.2** (released under earlier names): run the installer. It replaces the earlier plugin, marketplace and MCP registrations with one RightMD entry (keeping the settings you added to an earlier MCP entry, such as its `env`), carries `config.json` over to `~/.rightmd/`, stops an editor bridge still running under the old name, and removes the old runtime folders when they hold only product files. Environment variables under the earlier names still work as fallbacks; `RIGHTMD_*` wins.
+**Upgrading from 0.1 or 0.2** (released under earlier names): run the install command. It replaces the earlier plugin, marketplace and MCP registrations with one RightMD entry (keeping the settings you added to an earlier MCP entry, such as its `env`), carries `config.json` over to `~/.rightmd/`, stops an editor bridge still running under the old name, and removes the old runtime folders when they hold only product files. Environment variables under the earlier names still work as fallbacks; `RIGHTMD_*` wins.
 
 ### First use in Claude Code
 
 1. Start a new session, or run `/reload-plugins` in an open one.
 2. Run `/md path/to/file.md`. On Desktop the file opens in the right-hand pane; in the terminal you get a status pane with a link to the editor.
-3. Select text and press `⌘L`, type an instruction, press `Enter`. A chip `Ⓣ 文字选区` appears in the prompt box. The row above the prompt lists your chips. On Desktop, hovering a chip opens a card with the file name, the passage, a **⌖ 定位** (locate) button and a remove button.
+3. Select text and press `⌘L`, type an instruction, press `Enter`. A chip `Ⓣ Selection` appears in the prompt box. The row above the prompt lists your chips. On Desktop, hovering a chip opens a card with the file name, the passage, a **⌖ Locate** button and a **✕ Remove** button. The plugin speaks the language set in the editor (English or Chinese), else your system's.
 4. Send. The passage goes with the message as context. Delete the chip first and it stays out.
 
 ### First use in Codex, Antigravity and other MCP harnesses
@@ -100,7 +114,7 @@ The configs point at this checkout and this Node binary. If either moves, run th
 ### Standalone
 
 ```bash
-RIGHTMD_ROOT=~/notes npm start
+RIGHTMD_ROOT=~/notes rightmd start    # or npm start in a checkout
 echo "http://127.0.0.1:4517/?t=$(cat ~/.rightmd/token-4517)"
 ```
 
@@ -121,8 +135,8 @@ Open the printed URL once; the token is exchanged for a session cookie.
 | MCP and Claude Code | `md_locate` | Show and flash an excerpt or line range |
 | MCP and Claude Code | `md_status` | Bridge state, workspace, editors, pending quotes |
 | MCP | `md_selection` | Resolve a `‹file:lines›` reference to the exact passage |
-| CLI | `npm run install-harness` | Configure harnesses (flags above) |
-| CLI | `npm start` · `npm run mcp` | Run the bridge · run the MCP server over stdio |
+| CLI | `rightmd install` · `rightmd uninstall` | Configure or remove harnesses (flags above) |
+| CLI | `rightmd start` · `rightmd mcp` | Run the bridge · run the MCP server over stdio |
 
 ### Editor shortcuts
 
@@ -146,7 +160,7 @@ Open the printed URL once; the token is exchanged for a session cookie.
 | `RIGHTMD_SERVER` | from `config.json` | Path to `server/index.mjs` for the Claude Code mod |
 | `RIGHTMD_NODE` | from `config.json`, else `node` | Node binary for the Claude Code mod |
 
-Runtime files live in `~/.rightmd/`: `config.json` (written by the installer) and `token-<port>` (mode `0600`).
+Runtime files live in `~/.rightmd/`: `config.json` (written by the installer), `token-<port>` (mode `0600`) and, after an `npx` install, `app/<version>/`.
 
 ## How it works
 

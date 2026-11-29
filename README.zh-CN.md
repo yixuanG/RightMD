@@ -17,7 +17,7 @@ Agent 侧边栏 `.md` 实时编辑器<br>
 
 ![RightMD 演示](docs/demo.gif)
 
-*把一段文字引用进对话，再跳回 Agent 改过的位置。录制于改名之前。*
+*手动改一句，选中一段按 `⌘L` 写一句要求，看 Agent 的改动实时出现，再跳回它改的地方。录屏只拍了编辑器本身；在 Claude Code 里，这段原文会以标签的形式出现在旁边的输入框里。*
 
 ## 解决什么问题
 
@@ -39,7 +39,7 @@ Agent 侧边栏 `.md` 实时编辑器<br>
 
 | 应用 | 接入方式 | 引用怎么交给 Agent |
 | --- | --- | --- |
-| Claude Code（CLI 与 Desktop） | mod：`/md`、`/md-locate`、`md_locate`、`md_status` | 输入框里出现一个「Ⓣ 文字选区」标签，发送时原文作为上下文附上 |
+| Claude Code（CLI 与 Desktop） | mod：`/md`、`/md-locate`、`md_locate`、`md_status` | 输入框里出现一个「Ⓣ 文字选区」（英文界面是「Ⓣ Selection」）标签，发送时原文作为上下文附上 |
 | Codex（CLI 与桌面版） | MCP 服务：`md_open`、`md_locate`、`md_status`、`md_selection` | `⌘L` 复制一行引用，你粘贴进对话，Agent 调 `md_selection` 取原文 |
 | Antigravity | MCP 服务，同样四个工具 | 同 Codex |
 | T3 Code | 跟着运行该对话的 provider 走（见 [docs/harnesses.md](docs/harnesses.md)） | 同对应的 provider |
@@ -51,38 +51,52 @@ Agent 侧边栏 `.md` 实时编辑器<br>
 
 ### 环境要求
 
-- Node.js 22.12 及以上（`.nvmrc` 指定 24）
-- 上表里至少装了一个应用
-
-RightMD 还没有发布到 npm，目前只能从源码安装。
+- Node.js 22.12 及以上，带 npm
+- 上表里至少装了一个应用。要用 Claude Code 插件，需要装好 Claude Code，并且 `claude` 命令在 `PATH` 里（安装脚本通过它注册插件）
+- 在 macOS 上开发和测试
 
 ### 安装
+
+```bash
+npx rightmd install
+```
+
+一条命令就装好：它会找出本机装了哪些应用，逐个配置。`npx` 是从 npm 的缓存里运行的，而缓存随时可能被清理，所以安装脚本会先把 RightMD 复制到 `~/.rightmd/app/<版本号>/`，再让各个应用指向那里。也可以装成全局命令：
+
+```bash
+npm install -g rightmd
+rightmd install
+```
+
+常用参数（`npx rightmd …` 和 `rightmd …` 一样）：
+
+```bash
+rightmd install --harness codex   # claude | codex | antigravity | all
+rightmd install --dry-run         # 只打印会改什么，不真改
+rightmd uninstall                 # 移除接入（同样可以加 --harness）
+```
+
+写进去的配置用的是运行安装命令的那个 Node。删掉那个 Node 版本后，重新运行一次安装即可。升级时运行新版本的安装命令，装好后 `~/.rightmd/app` 里的旧版本会被清掉。
+
+### 从源码安装
 
 ```bash
 git clone https://github.com/yixuanG/rightmd.git
 cd rightmd
 npm ci
 npm run build
-npm run install-harness
+npm run install-harness            # 参数同上，写在 -- 后面
 ```
 
-`install-harness` 会检测本机装了哪些应用，逐个配置好。常用参数：
+写进去的配置指向这份代码。代码挪了位置，重新运行一次安装脚本即可。
 
-```bash
-npm run install-harness -- --harness codex   # claude | codex | antigravity | all
-npm run install-harness -- --dry-run         # 只打印会改什么，不真改
-npm run install-harness -- --uninstall       # 移除所选应用的接入
-```
-
-写进去的配置指向当前这份代码和当前的 Node。两者任何一个挪了位置，重新运行一次安装脚本即可。
-
-**从 0.1 或 0.2 升级**（这两版用的是旧名字）：直接运行安装脚本。它会把旧的插件、marketplace 和 MCP 注册项换成一条 RightMD（你在旧 MCP 条目里加的设置，比如 `env`，会保留下来）；`config.json` 搬到 `~/.rightmd/`；还在用旧名字运行的编辑器桥接服务会被停掉；旧的运行时目录里如果只有本项目的文件，也会一并删掉。旧名字的环境变量仍然有效，作为兜底，`RIGHTMD_*` 优先。
+**从 0.1 或 0.2 升级**（这两版用的是旧名字）：直接运行安装命令。它会把旧的插件、marketplace 和 MCP 注册项换成一条 RightMD（你在旧 MCP 条目里加的设置，比如 `env`，会保留下来）；`config.json` 搬到 `~/.rightmd/`；还在用旧名字运行的编辑器桥接服务会被停掉；旧的运行时目录里如果只有本项目的文件，也会一并删掉。旧名字的环境变量仍然有效，作为兜底，`RIGHTMD_*` 优先。
 
 ### 在 Claude Code 里第一次用
 
 1. 新开一个会话，或在已开的会话里运行 `/reload-plugins`。
 2. 运行 `/md path/to/file.md`。Desktop 上文件会在右侧面板打开；终端里会打开一个状态面板，里面有编辑器链接。
-3. 选中文字按 `⌘L`，写一句要求，按 `Enter`。输入框里会出现一个「Ⓣ 文字选区」标签，输入框上方一行列出所有标签。Desktop 上鼠标移到标签上会弹出卡片，显示文件名、原文、「⌖ 定位」按钮和删除按钮。
+3. 选中文字按 `⌘L`，写一句要求，按 `Enter`。输入框里会出现一个「Ⓣ 文字选区」标签，输入框上方一行列出所有标签。Desktop 上鼠标移到标签上会弹出卡片，显示文件名、原文、「⌖ 定位」和「✕ 移除」按钮。插件的界面语言跟随编辑器里选的语言（中文或英文），没选就跟随系统。
 4. 发送。原文会作为上下文随消息一起发出；发送前删掉标签，原文就不会附上。
 
 ### 在 Codex、Antigravity 等 MCP 应用里第一次用
@@ -100,7 +114,7 @@ npm run install-harness -- --uninstall       # 移除所选应用的接入
 ### 单独运行
 
 ```bash
-RIGHTMD_ROOT=~/notes npm start
+RIGHTMD_ROOT=~/notes rightmd start    # 在源码目录里也可以用 npm start
 echo "http://127.0.0.1:4517/?t=$(cat ~/.rightmd/token-4517)"
 ```
 
@@ -121,8 +135,8 @@ echo "http://127.0.0.1:4517/?t=$(cat ~/.rightmd/token-4517)"
 | MCP 与 Claude Code | `md_locate` | 显示并闪烁高亮一段原文或行号范围 |
 | MCP 与 Claude Code | `md_status` | 桥接状态、工作区、已连接的编辑器、待取的引用 |
 | MCP | `md_selection` | 把 `‹file:lines›` 引用还原成原文 |
-| 命令行 | `npm run install-harness` | 配置应用接入（参数见上） |
-| 命令行 | `npm start` · `npm run mcp` | 启动桥接服务 · 以 stdio 方式运行 MCP 服务 |
+| 命令行 | `rightmd install` · `rightmd uninstall` | 配置或移除应用接入（参数见上） |
+| 命令行 | `rightmd start` · `rightmd mcp` | 启动桥接服务 · 以 stdio 方式运行 MCP 服务 |
 
 ### 编辑器快捷键
 
@@ -146,7 +160,7 @@ echo "http://127.0.0.1:4517/?t=$(cat ~/.rightmd/token-4517)"
 | `RIGHTMD_SERVER` | 读 `config.json` | Claude Code mod 用的 `server/index.mjs` 路径 |
 | `RIGHTMD_NODE` | 读 `config.json`，没有就用 `node` | Claude Code mod 用的 Node |
 
-运行时文件放在 `~/.rightmd/`：`config.json`（安装脚本写入）和 `token-<port>`（权限 `0600`）。
+运行时文件放在 `~/.rightmd/`：`config.json`（安装脚本写入）、`token-<port>`（权限 `0600`），用 `npx` 安装时还有 `app/<版本号>/`。
 
 ## 工作原理
 
