@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { lcsMatch, pairEdited, mergeLines, lineDiff, quoteLines, splitFrontmatter } from '../web/src/preserve.js'
+import { lcsMatch, pairEdited, mergeLines, lineDiff, quoteLines, codeBlockLines, tableRowLines, splitFrontmatter } from '../web/src/preserve.js'
 
 test('pairEdited pairs edited blocks between LCS anchors', () => {
   const base = ['a', 'b', 'c', 'd']
@@ -120,7 +120,63 @@ test('quoteLines counts the closing fence of a code block the selection ends wit
       const quote = lines.slice(2).join('\n')
       assert.equal(quoteLines(out, 0, 0, quote), '3-12', JSON.stringify([eol, tail]))
       // a selection that stops inside the diagram does not reach the fence
-      assert.equal(quoteLines(out, 0, 0, lines.slice(2, 11).join('\n')), '3-11')
+      const partial = quote.replace('A-->B', 'A-') // The serializer still closes its fence.
+      assert.equal(quoteLines(out, 0, 0, partial, false), '3-11')
     }
   }
+})
+
+test('codeBlockLines finds the fences and the first code line of a block', () => {
+  const text = '# T\n\n```js\nconst a = 1\nconst b = 2\n```\n\ntail\n'
+  const out = { text, blocks: [[0, 3], [5, 38], [40, 44]] }
+  assert.equal(text.slice(5, 38), '```js\nconst a = 1\nconst b = 2\n```')
+  assert.deepEqual(codeBlockLines(out, 1, 'const a = 1\nconst b = 2'), { open: 3, first: 4, close: 6 })
+  assert.equal(codeBlockLines(out, 1, 'something else'), undefined)
+  assert.equal(codeBlockLines(out, 2, 'tail'), undefined)
+  const open = { text: '```\nx\n', blocks: [[0, 6]] }
+  assert.deepEqual(codeBlockLines(open, 0, 'x'), { open: 1, first: 2, close: 0 })
+})
+
+test('quoteLines takes exact lines over the ones it would guess', () => {
+  const text = '```js\nconst a = 1\nconst b = 2\nconst c = 3\n```\n'
+  const out = { text, blocks: [[0, text.length - 1]] }
+  // The serializer wraps a partial selection in fences of its own.
+  assert.equal(quoteLines(out, 0, 0, '```js\nconst b = 2\n```', false, { start: 3, end: 3 }), '3')
+  assert.equal(quoteLines(out, 0, 0, '```js\nconst c = 3\n```', true, { start: 4, end: 4 }), '4')
+})
+
+test('quoteLines keeps a selection inside a table to its own rows', () => {
+  const text = 'intro\n\n| Color | Fruit |\n| ----- | ----- |\n| Red | Apple |\n| Blue | Plum |\n'
+  const out = { text, blocks: [[0, 5], [7, text.length - 1]] }
+  assert.equal(quoteLines(out, 1, 1, '| Color |\n| ----- |'), '3')
+  assert.equal(quoteLines(out, 1, 1, '| Apple |\n| ----- |'), '5')
+  assert.equal(quoteLines(out, 1, 1, text.slice(7).trim()), '3-6')
+})
+
+test('codeBlockLines reads fences behind list and quote markers and stripped indentation', () => {
+  const block = (text) => ({ text, blocks: [[0, text.length]] })
+  assert.deepEqual(codeBlockLines(block('- item\n\n  ```js\n  a\n  b\n  ```\n'), 0, 'a\nb'), { open: 3, first: 4, close: 6 })
+  assert.deepEqual(codeBlockLines(block('> ```js\n> a\n> b\n> ```\n'), 0, 'a\nb'), { open: 1, first: 2, close: 4 })
+  assert.deepEqual(codeBlockLines(block('  ~~~\n  a\n\n  b\n  ~~~\n'), 0, 'a\n\nb'), { open: 1, first: 2, close: 5 })
+  assert.deepEqual(codeBlockLines(block('````\n```\nx\n```\n````\n'), 0, '```\nx\n```'), { open: 1, first: 2, close: 5 })
+  assert.deepEqual(codeBlockLines(block('```js\r\na\r\nb\r\n```\r\n'), 0, 'a\nb'), { open: 1, first: 2, close: 4 })
+  const two = block('- one\n  ```\n  a\n  ```\n- two\n  ```\n  b\n  ```\n')
+  assert.deepEqual(codeBlockLines(two, 0, 'b', 1), { open: 6, first: 7, close: 8 })
+  assert.equal(codeBlockLines(two, 0, 'b', 0), undefined)
+  assert.deepEqual(codeBlockLines(block('```\n```\n'), 0, ''), { open: 1, first: 2, close: 2 })
+})
+
+test('tableRowLines gives each row its line and skips the delimiter row', () => {
+  const text = 'intro\n\n| N | S |\n|:--|--:|\n| A | Active |\n| B | Active |\n'
+  const out = { text, blocks: [[0, 5], [7, text.length - 1]] }
+  assert.deepEqual(tableRowLines(out, 1, 3), [3, 5, 6])
+  assert.equal(tableRowLines(out, 1, 4), undefined)
+  assert.equal(tableRowLines(out, 0, 1), undefined)
+})
+
+test('codeBlockLines gives no answer when the block count and the fences disagree', () => {
+  const text = '- a\n\n      ind = 1\n\n- b\n  ```js\n  same = 1\n  ```\n- c\n  ```js\n  same = 1\n  ```\n'
+  const out = { text, blocks: [[0, text.length]] }
+  assert.equal(codeBlockLines(out, 0, 'same = 1', 1, 3), undefined)
+  assert.deepEqual(codeBlockLines(out, 0, 'same = 1', 1, 2), { open: 10, first: 11, close: 12 })
 })

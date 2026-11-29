@@ -9,6 +9,7 @@ import { createEvents } from './events.js'
 import { createFiles } from './files.js'
 import { bindKeys } from './keys.js'
 import { createLocate } from './locate.js'
+import { keepOpenLink } from './openlink.js'
 import { createOutline } from './outline.js'
 import { createPicker } from './picker.js'
 import { createQuote } from './quote.js'
@@ -50,6 +51,7 @@ export function createApp() {
       history.replaceState(null, '', u)
       if (want && /^\d+(-\d+)?$/.test(lines)) requestAnimationFrame(() => ctx.locate.locate('', lines))
     }
+    keepOpenLink()
   }
 
   // Handy in devtools and used by the smoke test.

@@ -52,6 +52,19 @@ async function main() {
   await fs.writeFile(`${ROOT}/other.md`, '# Other\n\nAnother file.\n')
   await fs.writeFile(`${ROOT}/legacy.md`, Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a])) // Latin-1, not UTF-8
 
+  await fs.writeFile(`${ROOT}/code.md`, [
+    '# H', '', '```js', 'l1', 'l2', 'l3', 'l4', '```', '',
+    '| Color | Fruit |', '| ----- | ----- |', '| Red | Apple |', '', '```', 'p1', 'p2', '```', '',
+  ].join('\n'))
+  const nested = [
+    '# H', '', '- item', '', '  ```js', '  n1', '  n2', '  n3', '  ```', '',
+    '> ```js', '> q1', '> q2', '> q3', '> ```', '', '  ```js', '  i1', '  i2', '  i3', '  ```', '',
+    '| Name | State |', '| ---- | ----- |', '| Al | Active |', '| Bo | Pending |', '| Cy | Active |', '',
+  ]
+  await fs.writeFile(`${ROOT}/nested.md`, nested.join('\n'))
+  await fs.writeFile(`${ROOT}/crlf.md`, ['---', 'a: 1', '---', '# H', '', '```python', 'c1 = "a"', 'c2 = "b"', 'c3 = "c"', '```', ''].join('\r\n'))
+  await fs.writeFile(`${ROOT}/fence.md`, ['# Heading', '', 'Intro', '', '```js', 'A-->B', '```', ''].join('\n'))
+
   const server = spawn(process.execPath, [path.join(REPO, 'server/index.mjs')], {
     cwd: REPO,
     env: {
@@ -173,33 +186,132 @@ async function main() {
     await pick('width', 2)
     await sleep(150)
     const full = await measure()
-    // the block handle shows beside the paragraph under the pointer: it must stay on screen
-    const para = await evaluate(
-      `(() => { const r = document.querySelector('.milkdown .ProseMirror p').getBoundingClientRect(); return { x: r.left + 20, y: r.top + r.height / 2 } })()`,
-    )
-    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: para.x, y: para.y })
-    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: para.x + 4, y: para.y + 1 })
-    await sleep(500)
-    const handle = await evaluate(
-      `(() => { const h = document.querySelector('.milkdown-block-handle'); if (!h) return null; const r = h.getBoundingClientRect(); return { show: h.dataset.show, left: Math.round(r.left), width: Math.round(r.width) } })()`,
-    )
+    const handles = []
+    for (const [width, setting] of [[1500, 2], [400, 0], [400, 2], [320, 0], [320, 2]]) {
+      await send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false })
+      await pick('width', setting)
+      await evaluate(`document.querySelector('#btn-settings').click()`)
+      const heading = await evaluate(`(() => {
+        const r = document.querySelector('.milkdown .ProseMirror h1').getBoundingClientRect()
+        return { x: r.left + 20, y: r.top + r.height / 2 }
+      })()`)
+      await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...heading })
+      await sleep(100)
+      const para = await evaluate(`(() => {
+        const r = document.querySelector('.milkdown .ProseMirror p').getBoundingClientRect()
+        return { x: r.left + 20, y: r.top + r.height / 2 }
+      })()`)
+      await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...para })
+      await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: para.x + 4, y: para.y + 1 })
+      await sleep(500)
+      const bounds = await evaluate(`(() => {
+        const handle = document.querySelector('.milkdown-block-handle')
+        const hits = [...handle.querySelectorAll('.operation-item')].map(button => {
+          const r = button.getBoundingClientRect()
+          return button.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
+        })
+        const { left, right, bottom } = handle.getBoundingClientRect()
+        const editor = document.querySelector('.milkdown .ProseMirror')
+        const textLeft = editor.getBoundingClientRect().left + parseFloat(getComputedStyle(editor).paddingLeft)
+        return { left, right, bottom, textLeft, viewportHeight: innerHeight, hits, visible: handle.dataset.show !== 'false' }
+      })()`)
+      handles.push({ width, setting, ...bounds })
+    }
+    await send('Emulation.clearDeviceMetricsOverride')
     await pick('size', 1)
     await pick('width', 0)
     await evaluate(`document.querySelector('#btn-settings').click()`)
     checks.readingDefault = standard.font === '15px' && standard.column === 860
     checks.readingLarge = full.font === '17px' && Math.abs(parseFloat(full.h1) - (17 * 26) / 15) < 0.1
     checks.readingFull = full.column === full.room && !full.overflow
-    checks.readingHandle = !!handle && handle.show !== 'false' && handle.left >= 0 && handle.width > 0
+    checks.readingHandle = handles.every(h =>
+      h.visible && h.left >= 0 && h.right <= h.textLeft && h.bottom <= h.viewportHeight &&
+      h.hits.length === 2 && h.hits.every(Boolean)
+    )
     if (!checks.readingDefault || !checks.readingLarge || !checks.readingFull || !checks.readingHandle)
-      console.log('reading:', JSON.stringify({ standard, full, handle }))
+      console.log('reading:', JSON.stringify({ standard, full, handles }))
 
     // A file in another encoding opens read-only with a banner; a UTF-8 one is editable again.
     checks.notUtf8ReadOnly = await evaluate(
       `(async () => { await window.__mir.openFile(${JSON.stringify(`${ROOT}/legacy.md`)}); const pm = document.querySelector('.milkdown .ProseMirror'); const locked = pm.getAttribute('contenteditable') === 'false' && !document.querySelector('#banner').hidden; await window.__mir.openFile(${JSON.stringify(`${ROOT}/notes.md`)}); return locked && document.querySelector('.milkdown .ProseMirror').getAttribute('contenteditable') === 'true' && document.querySelector('#banner').hidden })()`,
     )
 
-    const bad = Object.entries(checks).filter(([, v]) => !v)
-    for (const [name, value] of Object.entries(checks)) console.log(`${value ? 'ok  ' : 'FAIL'} ${name} ${value === true ? '' : `(${value})`}`)
+    checks.partialFenceQuote = await evaluate(`
+      (async () => {
+        await __mir.openFile(${JSON.stringify(`${ROOT}/fence.md`)})
+        const view = __mir.app.crepe.editor.action(ctx => ctx.get('editorView'))
+        let from, to
+        view.state.doc.forEach((node, offset) => {
+          if (node.textContent === 'Intro') from = offset + 1
+          if (node.type.name === 'code_block') to = offset + 1 + 'A-'.length
+        })
+        view.focus()
+        view.dispatch(view.state.tr.setSelection(view.state.selection.constructor.create(view.state.doc, from, to)))
+        dispatchEvent(new KeyboardEvent('keydown', { key: 'l', metaKey: true, ctrlKey: true }))
+        return document.querySelector('.qp-location')?.textContent === 'fence.md:3-6'
+      })()`)
+
+    // Selections inside a code block or a table report their own source lines.
+    const quoteCases = (file, cases) => evaluate(`
+      (async () => {
+        await __mir.openFile(${JSON.stringify(`${ROOT}/${file}`)})
+        const view = __mir.app.crepe.editor.action(ctx => ctx.get('editorView'))
+        const at = {}
+        view.state.doc.descendants((node, pos) => {
+          if (node.type.name === 'code_block') at[node.textContent.slice(0, 2)] = pos + 1
+          if (node.isText && !node.text.includes('\\n')) at[node.text] ??= pos
+          if (node.isText && node.text === 'Active') at.lastActive = pos
+        })
+        const wrong = []
+        for (const [block, from, to, want, text] of ${JSON.stringify(cases)}) {
+          view.focus()
+          view.dispatch(view.state.tr.setSelection(view.state.selection.constructor.create(view.state.doc, at[block] + from, at[block] + to)))
+          dispatchEvent(new KeyboardEvent('keydown', { key: 'l', metaKey: true, ctrlKey: true }))
+          const got = document.querySelector('.qp-location')?.textContent
+          if (got !== ${JSON.stringify(file)} + ':' + want) wrong.push(block + ' ' + from + '-' + to + ' gave ' + got + ', want ' + want)
+          const quoted = document.querySelector('.qp-text')?.textContent
+          if (text && !quoted?.includes(text)) wrong.push(block + ' gave text ' + JSON.stringify(quoted))
+          document.querySelector('.qp-location').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+        }
+        return wrong.length ? wrong.join('; ') : true
+      })()`)
+    checks.blockQuoteLines = await quoteCases('code.md', [
+      ['l1', 0, 5, '4-5'], ['l1', 3, 8, '5-6'], ['l1', 9, 11, '7'], ['l1', 9, 10, '7'],
+      ['l1', 0, 8, '4-6'], ['l1', 0, 11, '3-8'], ['p1', 0, 5, '14-17'], ['p1', 3, 5, '16'],
+      ['Apple', 0, 5, '12'],
+    ])
+    checks.nestedQuoteLines = await quoteCases('nested.md', [
+      ['n1', 3, 5, '7'], ['n1', 6, 8, '8'], ['n1', 0, 8, '5-9'],
+      ['q1', 3, 5, '13'], ['q1', 6, 8, '14'], ['i1', 3, 5, '19'], ['i1', 6, 8, '20'],
+      ['Active', 0, 6, '25'], ['Pending', 0, 7, '26'], ['lastActive', 0, 6, '27'], ['Name', 0, 4, '23'],
+    ])
+    checks.crlfQuoteLines = await quoteCases('crlf.md', [
+      ['c1', 18, 26, '9', 'c3 = "c"'], ['c1', 9, 17, '8', 'c2 = "b"'], ['c1', 0, 26, '6-10'],
+    ])
+
+    // Opening a CRLF file leaves its text as it is on disk.
+    checks.crlfUntouched = await evaluate(`
+      (() => {
+        const { app } = __mir
+        const view = app.crepe.editor.action(ctx => ctx.get('editorView'))
+        return app.savedText.includes('\\r\\n') && app.preserver.output(view.state.doc).text === app.savedText
+      })()`)
+
+    // The address carries a ticket that lets another browser in ("Open in Chrome").
+    checks.openLink = await evaluate(`
+      (async () => {
+        for (let i = 0; i < 40 && !new URL(location.href).searchParams.get('t'); i++) await new Promise(r => setTimeout(r, 50))
+        return location.href
+      })()`).then(async (href) => {
+      if (!new URL(href).searchParams.get('t')) return false
+      const res = await fetch(href, { redirect: 'manual' })
+      const cookie = res.headers.getSetCookie()[0]?.split(';')[0]
+      if (res.status !== 302 || !cookie) return false
+      return (await fetch(`http://localhost:${PORT}/api/state`, { headers: { cookie } })).status === 200
+    })
+
+    const bad = Object.entries(checks).filter(([, v]) => v !== true && !v || typeof v === 'string' && /gave/.test(v))
+    for (const [name, value] of Object.entries(checks)) console.log(`${value && !/ gave /.test(value) ? 'ok  ' : 'FAIL'} ${name} ${value === true ? '' : `(${value})`}`)
     if (consoleErrors.length) {
       console.log('\nconsole errors:')
       for (const e of consoleErrors) console.log(`  ${e}`)

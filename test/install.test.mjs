@@ -6,6 +6,8 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
+import { editCodexConfig } from '../scripts/codex-config.mjs'
+
 const installer = fileURLToPath(new URL('../scripts/install.mjs', import.meta.url))
 const modInstaller = fileURLToPath(new URL('../scripts/install-mod.mjs', import.meta.url))
 const adapter = fileURLToPath(new URL('../adapters/mcp/server.mjs', import.meta.url))
@@ -198,7 +200,6 @@ test('uninstall preserves the entire old runtime directory when it contains unre
 })
 
 test('a Codex config with a malformed table header is left untouched', async () => {
-  const { editCodexConfig } = await import('../scripts/codex-config.mjs')
   const entry = { command: '/usr/bin/node', args: ['/x/server.mjs'] }
   const broken = '[mcp_servers.edit-in-claude]\ncommand = "node"\n\n[unrelated\nimportant = "keep me"\n'
   assert.throws(() => editCodexConfig(broken, entry, false), /not a valid table header/)
@@ -216,18 +217,32 @@ test('Codex refuses malformed TOML anywhere before install or uninstall', async 
     'a = "unfinished\nb = "also unfinished\n', 'a = """unfinished', "a = '''unfinished",
     'a = [1,\n', 'a = { x = 1\n', '[a\n', '[[x]\n',
   ]
+  for (const invalid of ['command =', 'command = node', 'command = 1\ncommand = 2', '[other]']) {
+    malformed.push(`[mcp_servers.markitright]\n${invalid}\n[other]\nkeep = 42\n`)
+  }
+  malformed.push('a.b = 1\na."b" = 2', 'a = { b = 1, b = 2 }', 'a = [1 node]')
   for (const fragment of malformed) {
     for (const prefix of ['', '[unrelated]\nkeep = 1\n']) {
-      for (const flags of [[], ['--uninstall']]) {
+      for (const flags of [['codex'], ['codex', '--uninstall'], ['all', '--dry-run']]) {
         const before = Buffer.from(prefix + fragment)
         await f.write(f.codex, before)
-        const result = f.runFailure('--harness', 'codex', ...flags)
+        const result = f.runFailure('--harness', ...flags)
         assert.equal(result.status, 1, fragment)
         assert.ok(result.stderr.includes(f.codex))
+        assert.match(result.stderr, /line \d+/)
         assert.deepEqual(await fs.readFile(f.codex), before)
       }
     }
   }
+})
+
+test('Codex accepts repeated arrays of tables and TOML value types', () => {
+  const source = [
+    '[[job]]', 'id = [0xF_F, 0o77, 0b10, -3_000, +1.2e-4, inf, -nan]',
+    '[[job]]', 'id = { active = true, dates = [1979-05-27, 07:32:00, 1979-05-27 07:32:00Z] }',
+    "note = '''literal", "text'''", 'other = """basic', 'text"""', '',
+  ].join('\n')
+  assert.equal(editCodexConfig(source, command, true), source)
 })
 
 test('one unreadable config stops an all-harness run before anything is changed', async (t) => {
@@ -248,15 +263,97 @@ test('one unreadable config stops an all-harness run before anything is changed'
   }
 })
 
+test('Antigravity bare uninstall keeps a pre-existing empty server table', async (t) => {
+  const f = await fixture(t)
+  const before = '{"mcpServers":{}}\n'
+  await f.write(f.antigravity, before)
+  const { ino } = await fs.stat(f.antigravity)
+  f.run('--harness', 'antigravity', '--uninstall')
+  assert.equal(await fs.readFile(f.antigravity, 'utf8'), before)
+  assert.equal((await fs.stat(f.antigravity)).ino, ino)
+})
+
 test('Antigravity keeps the file’s own layout and takes back the table it added', async (t) => {
   const f = await fixture(t)
-  for (const before of ['{"env":{"QA":"keep"}}\n', '{\n    "env": {\n        "QA": "keep"\n    }\n}', '{\n\t"env": {\n\t\t"QA": "keep"\n\t}\n}\n']) {
+  for (const before of ['{\r\n    "env": { "QA": "keep" }\r\n}\r\n', '{ "env": { "QA": "keep" } }\n',
+    '{ "mcpServers": { "other": {"args": ["}", "\\\""]} } }',
+    '{"env":{"QA":"keep"}}\n', '{\n    "env": {\n        "QA": "keep"\n    }\n}', '{\n\t"env": {\n\t\t"QA": "keep"\n\t}\n}\n']) {
     await f.write(f.antigravity, before)
     f.run('--harness', 'antigravity')
     const installed = await fs.readFile(f.antigravity, 'utf8')
     assert.deepEqual(JSON.parse(installed).mcpServers.markitright, command)
     assert.equal(installed.endsWith('\n'), before.endsWith('\n'))
+    if (before.includes('\r\n')) assert.doesNotMatch(installed, /(?<!\r)\n/)
     f.run('--harness', 'antigravity', '--uninstall')
     assert.equal(await fs.readFile(f.antigravity, 'utf8'), before)
   }
+})
+
+test('Antigravity indents closing braces when installing into empty objects', async (t) => {
+  const f = await fixture(t)
+  const expected = JSON.stringify({ mcpServers: { markitright: command } }, null, 2) + '\n'
+  for (const before of ['{\n  "mcpServers": {}\n}\n', '{\n}\n', '{\n  "mcpServers": {\n  }\n}\n']) {
+    await f.write(f.antigravity, before)
+    f.run('--harness', 'antigravity')
+    assert.equal(await fs.readFile(f.antigravity, 'utf8'), expected)
+  }
+})
+
+test('Antigravity uninstalls a newly created config to an empty object', async (t) => {
+  const f = await fixture(t)
+  f.run('--harness', 'antigravity')
+  const installed = await fs.readFile(f.antigravity, 'utf8')
+  for (const ending of ['\n', '\r\n', '']) {
+    const source = installed.trimEnd().replaceAll('\n', ending || '\n') + ending
+    await f.write(f.antigravity, source)
+    f.run('--harness', 'antigravity', '--uninstall')
+    assert.equal(await fs.readFile(f.antigravity, 'utf8'), '{}' + ending)
+  }
+})
+
+test('Codex accepts a dotted key that adds to the parent of a deeper table', () => {
+  const entry = { command: 'node', args: ['x'] }
+  for (const source of [
+    '[a.b.c]\nx = 1\n[a]\nb.d = 2\n',
+    '[[a.b.c]]\nx = 1\n[a]\nb.d = 2\n',
+    '[projects."/r".mcp_servers.other]\nenabled = true\n\n[projects."/r"]\ntrust_level = "trusted"\nmcp_servers.another.enabled = false\n',
+  ]) {
+    assert.ok(editCodexConfig(source, entry, false).startsWith(source), source)
+  }
+  // a declared table still cannot be reopened with a dotted key
+  assert.throws(() => editCodexConfig('[a.b]\nx = 1\n[a]\nb.d = 2\n', entry, false), /conflicting key/)
+})
+
+test('Codex refuses control characters in comments and an array of MCP servers', () => {
+  const entry = { command: 'node', args: ['x'] }
+  for (const bad of ['# a \u0000 b\na = 1\n', 'a = 1 # \u007f\n', '# a \r b\na = 1\n', '[[mcp_servers]]\nname = "x"\n']) {
+    assert.throws(() => editCodexConfig(bad, entry, false), /line \d+/, JSON.stringify(bad))
+  }
+  assert.ok(editCodexConfig('# tab\there\na = 1\n', entry, false))
+})
+
+test('Codex uninstall takes the comments that end its own table at the end of the file', () => {
+  const source = '[other]\nx = 1\n\n[mcp_servers.markitright]\ncommand = "old"\n# trailing comment\n'
+  assert.equal(editCodexConfig(source, { command: 'node', args: [] }, true), '[other]\nx = 1\n\n')
+})
+
+test('Antigravity refuses a config with duplicate keys', async () => {
+  const { editAntigravityConfig } = await import('../scripts/antigravity-config.mjs')
+  const entry = { command: 'node', args: [] }
+  for (const source of [
+    '{"mcpServers":{"markitright":{"command":"old"}},"mcpServers":{}}',
+    '{"mcpServers":{"markitright":{"command":"a"},"markitright":{"command":"b"}}}',
+  ]) {
+    for (const uninstall of [false, true]) assert.throws(() => editAntigravityConfig(source, entry, uninstall), /duplicate keys/)
+  }
+})
+
+test('Codex closes a parent table once a dotted key has added to it', () => {
+  const entry = { command: 'node', args: [] }
+  assert.throws(() => editCodexConfig('[a.b.c]\nx = 1\n[a]\nb.d = 2\n[a.b]\ny = 3\n', entry, false), /conflicting key b/)
+})
+
+test('Codex uninstall takes the comment above a subtable it removes', () => {
+  const source = '[other]\nx = 1\n\n[mcp_servers.markitright]\ncommand = "old"\n# about env\n[mcp_servers.markitright.env]\nFOO = "1"\n\n# keep\n[z]\n'
+  assert.equal(editCodexConfig(source, { command: 'node', args: [] }, true), '[other]\nx = 1\n\n\n# keep\n[z]\n')
 })

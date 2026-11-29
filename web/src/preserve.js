@@ -300,13 +300,63 @@ export const normLine = (l) =>
     .replace(/\s+/g, ' ')
     .trim()
 
-// Narrow a block range to the lines that actually contain the quote.
-export function quoteLines(out, fromIdx, toIdx, quoteMd) {
+// Source lines of the `nth` fenced code block inside block `idx`, when its body
+// is `code`: { open, first, close } (close is 0 for an unclosed fence). List and
+// quote markers in front of a line, and indentation the parser strips, are allowed.
+export function codeBlockLines(out, idx, code, nth = 0, total = undefined) {
+  const range = out.blocks[idx]
+  if (!range) return undefined
+  const rows = out.text.slice(range[0], range[1]).replace(/\r\n/g, '\n').split('\n')
+  const top = lineAt(out.text, range[0])
+  const OPEN = /^[\s>]*(?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?)*[\s>]*(`{3,}|~{3,})/
+  const fences = []
+  for (let i = 0; i < rows.length; i++) {
+    const fence = OPEN.exec(rows[i])
+    if (!fence) continue
+    const closing = new RegExp('^[\\s>]*' + fence[1][0] + '{' + fence[1].length + ',}\\s*$')
+    let j = i + 1
+    while (j < rows.length && !closing.test(rows[j])) j++
+    fences.push([i, j])
+    i = j
+  }
+  // The caller counts every code block. One written without fences, or a line
+  // that only looks like a fence, would shift the count: no exact answer then.
+  if ((total !== undefined && fences.length !== total) || !fences[nth]) return undefined
+  const [i, j] = fences[nth]
+  const closed = j < rows.length
+  const body = rows.slice(i + 1, j)
+  if (!closed) while (body.length && !body[body.length - 1].trim()) body.pop()
+  const want = code.replace(/\r\n/g, '\n').split('\n')
+  const empty = code === '' && !body.length
+  if (!empty && (body.length !== want.length || !body.every((row, n) => row.trimEnd().endsWith(want[n].trimEnd())))) return undefined
+  return { open: top + i, first: top + i + 1, close: closed ? top + j : 0 }
+}
+
+// Source line of each row of the table that is block `idx`, or undefined when
+// the block is not a table of `rows` rows.
+export function tableRowLines(out, idx, rows) {
+  const range = out.blocks[idx]
+  if (!range) return undefined
+  const top = lineAt(out.text, range[0])
+  const lines = out.text.slice(range[0], range[1]).replace(/\r\n/g, '\n').replace(/\n+$/, '').split('\n')
+  if (lines.length !== rows + 1 || !/^\s*\|?[\s:|-]*-[\s:|-]*$/.test(lines[1] ?? '') || lines.some((line) => !line.includes('|'))) return undefined
+  return lines.map((_, i) => top + i).filter((_, i) => i !== 1)
+}
+
+const TABLE_RULE = /^\s*\|[\s:|-]*-[\s:|-]*$/
+
+// Narrow a block range to the lines that actually contain the quote. `exact`
+// carries line numbers the caller already knows (an end inside a code block).
+export function quoteLines(out, fromIdx, toIdx, quoteMd, includesClosingFence = true, exact = {}) {
   const b = out.blocks
   if (!b[fromIdx] || !b[toIdx]) return undefined
   let s = b[fromIdx][0]
   let e = Math.max(s, b[toIdx][1] - 1)
-  const qs = quoteMd.split('\n').map(normLine).filter(Boolean)
+  const selected = quoteMd.split('\n')
+  // Milkdown closes an open code block when serializing a partial selection.
+  if (!includesClosingFence && /^\s*(?:`{3,}|~{3,})\s*$/.test(selected.at(-1))) selected.pop()
+  // A selection inside a table is serialized with a delimiter row of its own.
+  const qs = selected.filter((line) => !TABLE_RULE.test(line)).map(normLine).filter(Boolean)
   if (qs.length) {
     const first = qs[0].slice(0, 24)
     const last = qs[qs.length - 1].slice(-24)
@@ -326,7 +376,7 @@ export function quoteLines(out, fromIdx, toIdx, quoteMd) {
       // Lines of marks alone (a closing code fence) match no words, so the quote's own
       // trailing ones are counted and the range taken that many such lines further.
       const marks = (line) => line.trim() && !normLine(line)
-      const raw = quoteMd.split('\n').filter((line) => line.trim())
+      const raw = selected.filter((line) => line.trim())
       let owed = 0
       while (owed < raw.length && marks(raw[raw.length - 1 - owed])) owed++
       const rest = region.slice(z).split('\n')
@@ -340,8 +390,8 @@ export function quoteLines(out, fromIdx, toIdx, quoteMd) {
       }
     }
   }
-  const l1 = lineAt(out.text, s)
-  const l2 = lineAt(out.text, e)
+  const l1 = exact.start ?? lineAt(out.text, s)
+  const l2 = Math.max(l1, exact.end ?? lineAt(out.text, e))
   return l1 === l2 ? `${l1}` : `${l1}-${l2}`
 }
 

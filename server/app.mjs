@@ -22,7 +22,9 @@ export async function handle(req, res) {
     // /?t=<token>: trade the link's token for a cookie, then drop it from the address bar
     const t = url.searchParams.get('t')
     if (t !== null) {
-      if (!tokenOk(t) && !(p === '/' && req.method === 'GET' && consumeOpenTicket(t))) {
+      // A page that is already in keeps its cookie: its address bar carries a
+      // ticket for other browsers (see web/src/openlink.js), spent or not.
+      if (!authed(req) && !tokenOk(t) && !(p === '/' && req.method === 'GET' && consumeOpenTicket(t))) {
         return send(res, 401, 'Editor link expired. Open the editor again from your agent.')
       }
       url.searchParams.delete('t')
