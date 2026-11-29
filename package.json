@@ -22,7 +22,6 @@
     "bin",
     "scripts",
     "!scripts/smoke.mjs",
-    "!scripts/record-demo.mjs",
     "web/dist",
     "mod",
     "README.md",
@@ -58,6 +57,7 @@
     "test": "node --test server/*.test.mjs test/*.test.mjs",
     "smoke": "node scripts/smoke.mjs",
     "check": "npm run build && npm test",
+    "demo": "node demo/build.mjs",
     "prepack": "npm run build"
   },
   "devDependencies": {
