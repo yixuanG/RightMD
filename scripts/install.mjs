@@ -185,15 +185,17 @@ async function registeredVersions(options, config) {
   const json = async (file, pick) => {
     const text = await readText(file)
     if (!text.trim()) return
+    // The whole text is searched as well: a path the reader below does not look at
+    // (another spelling of the entry, a field it does not know) still keeps its folder.
+    scan(text)
     try {
       for (const value of pick(JSON.parse(text)) ?? []) add(value)
-    } catch {
-      scan(text)
-    }
+    } catch {}
   }
 
   const codex = await readText(config.codex)
   if (codex.trim()) {
+    scan(codex)
     try {
       const lines = codex.replace(/^﻿/, '').replaceAll('\r\n', '\n').split('\n')
       readToml(codex, () => {}, {

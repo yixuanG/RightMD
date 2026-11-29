@@ -1107,3 +1107,10 @@ test('the slash commands are described in the editor\'s language from the start,
   await clock.advance(600)
   expect(registered.slice(2)).toEqual([`md: ${STRINGS.en.mdCommand}`, `md-locate: ${STRINGS.en.locateCommand}`])
 })
+
+test('removing a chip never lets its neighbors run together into another chip', () => {
+  const text = 'Ⓣ Selection 1Ⓣ Selection 2 0'
+  const two = chipTokens(text).find((token) => token.n === 2)!
+  const out = dropChip(text, two)
+  expect(chipTokens(out.text).map((token) => token.n)).toEqual([1])
+})

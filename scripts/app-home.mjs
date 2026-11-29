@@ -47,7 +47,7 @@ export const appRoot = (home) => path.join(home, BRIDGE_CONFIG_DIR, APP_DIR)
 
 // A version as a folder name: 1.2.3, 1.2.3-beta.1, 1.2.3+build
 export const VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/
-const STAGING = /^\.staging-(.+)-(\d+)-([0-9a-f]{8})(-old)?$/
+const STAGING = /^\.staging-\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?-\d+-[0-9a-f]{8}$/
 const STALE_MS = 60 * 60 * 1000
 
 // What the copy leaves out: nothing in a published package, but a checkout run
@@ -159,7 +159,11 @@ export async function removeStaleStages(root, now = Date.now()) {
     if (!STAGING.test(name)) continue
     const dir = path.join(root, name)
     const st = await fs.lstat(dir).catch(() => null)
-    if (st?.isDirectory() && now - st.mtimeMs > STALE_MS) await fs.rm(dir, { recursive: true, force: true })
+    if (!st?.isDirectory() || now - st.mtimeMs <= STALE_MS) continue
+    // the name alone is not proof: it has to hold our package, or nothing yet
+    const inside = await fs.readdir(dir).catch(() => null)
+    const pkg = await fs.readFile(path.join(dir, 'package.json'), 'utf8').then(JSON.parse, () => null)
+    if (inside && (inside.length === 0 || pkg?.name === PRODUCT_SLUG)) await fs.rm(dir, { recursive: true, force: true })
   }
 }
 
@@ -203,16 +207,12 @@ async function place(staged, target, version) {
   if (state === 'complete') return false
   if (state === 'foreign') throw occupied(target)
   if (state === 'interrupted') {
-    // an earlier build's copy with no marker: set aside under a stage name, then replaced
-    const aside = `${staged}-old`
-    await fs.rename(target, aside).catch((error) => {
-      if (error.code !== 'ENOENT') throw error
-    })
-    try {
-      return await renameIn(staged, target, version)
-    } finally {
-      await fs.rm(aside, { recursive: true, force: true })
-    }
+    // A copy with no marker may still be registered, or running. It is never moved
+    // away: the stage's files are laid over it where it stands, the marker last, so
+    // every path into it exists the whole time.
+    await fs.cp(staged, target, { recursive: true, force: true, filter: (from) => path.basename(from) !== MARKER })
+    await fs.copyFile(path.join(staged, MARKER), path.join(target, MARKER))
+    return true
   }
   return renameIn(staged, target, version)
 }

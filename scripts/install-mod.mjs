@@ -218,7 +218,10 @@ async function installForEverySession(id, restoreConfig) {
   }
   run(`install ${id} from ${REPO}`, ['plugin', 'install', PRODUCT_SLUG, '--marketplace', REPO, '--scope', 'user'])
   if (!status) {
-    await removeSessionCopies(await sessions(), [PRODUCT_SLUG, ...LEGACY_MODS])
+    // The plugin is in. Tidying up after it must not fail the install.
+    await removeSessionCopies(await sessions(), [PRODUCT_SLUG, ...LEGACY_MODS]).catch((error) => {
+      console.error(`Could not remove an older session copy (${error.code || error.message}); it may load a second time.`)
+    })
     console.log(`cfg    -> ${CONFIG}`)
     console.log(`plugin -> ${id} (user scope, a copy of ${MOD_SRC})`)
     console.log('New sessions load it. In a session that is already open, run /reload-plugins.')
@@ -309,7 +312,10 @@ async function main() {
   const before = await fsp.readFile(CONFIG, 'utf8').catch((error) => (error.code === 'ENOENT' ? null : Promise.reject(error)))
   const restoreConfig = () => (before === null ? fsp.rm(CONFIG, { force: true }) : fsp.writeFile(CONFIG, before))
   await fsp.mkdir(CONFIG_DIR, { recursive: true, mode: 0o700 })
-  await fsp.writeFile(CONFIG, `${JSON.stringify({ server: path.join(REPO, 'server', 'index.mjs'), node, repo: REPO }, null, 2)}\n`)
+  // other keys in the file are not the installer's: they stay
+  const kept = await readJson(CONFIG)
+  const settings = { ...(kept && typeof kept === 'object' && !Array.isArray(kept) ? kept : {}), server: path.join(REPO, 'server', 'index.mjs'), node, repo: REPO }
+  await fsp.writeFile(CONFIG, `${JSON.stringify(settings, null, 2)}\n`)
 
   // The new install first: an earlier name's registration goes only once it is in,
   // so a failed install leaves the earlier one working.
