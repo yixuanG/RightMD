@@ -1,4 +1,4 @@
-import { LEGACY_PRODUCT_SLUG, PRODUCT_SLUG } from '../server/product.mjs'
+import { LEGACY_PRODUCT_SLUGS, PRODUCT_SLUG } from '../server/product.mjs'
 
 // JSON.parse validates the document first. Scan whole tokens so punctuation in
 // quoted keys, command arguments and nested values cannot delimit a member.
@@ -48,7 +48,8 @@ export function editAntigravityConfig(prior, entry, uninstall) {
     }
   }
   const current = Object.hasOwn(servers, PRODUCT_SLUG)
-  const legacy = Object.hasOwn(servers, LEGACY_PRODUCT_SLUG)
+  const isLegacy = key => LEGACY_PRODUCT_SLUGS.includes(key)
+  const legacy = Object.keys(servers).some(isLegacy)
   const matches = current && JSON.stringify(servers[PRODUCT_SLUG]) === JSON.stringify(entry)
   if (uninstall ? !current && !legacy : matches && !legacy) return prior
   if (!prior.trim()) return JSON.stringify({ mcpServers: { [PRODUCT_SLUG]: entry } }, null, 2) + '\n'
@@ -56,7 +57,7 @@ export function editAntigravityConfig(prior, entry, uninstall) {
   const root = prior.indexOf('{')
   const top = members(prior, root)
   const table = top.findLast(field => field.key === 'mcpServers')
-  const managed = key => key === PRODUCT_SLUG || key === LEGACY_PRODUCT_SLUG
+  const managed = key => key === PRODUCT_SLUG || isLegacy(key)
   if (uninstall && Object.keys(servers).every(managed)) {
     if (top.length === 1) return '{}' + (prior.match(/\r?\n$/)?.[0] ?? '')
     return remove(prior, root, top, table)
@@ -67,7 +68,7 @@ export function editAntigravityConfig(prior, entry, uninstall) {
   let fields = members(text, open)
   // Re-scan after each removal since it also takes one neighboring comma.
   let obsolete
-  while ((obsolete = fields.find(field => field.key === LEGACY_PRODUCT_SLUG || (uninstall && field.key === PRODUCT_SLUG)))) {
+  while ((obsolete = fields.find(field => isLegacy(field.key) || (uninstall && field.key === PRODUCT_SLUG)))) {
     text = remove(text, open, fields, obsolete)
     fields = members(text, open)
   }

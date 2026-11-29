@@ -1,22 +1,27 @@
-# MarkItRight
+# 直改 · RightMD
+
+Agent 侧边栏 `.md` 实时编辑器<br>
+~~切窗口~~   ~~复制粘贴~~   ~~拖拽文件~~<br>
+`⌘L` 哪里不对点哪里<br>
+用户直给  AI 直改
 
 [English](README.md) | 简体中文
 
-[![CI](https://github.com/yixuanG/markitright/actions/workflows/ci.yml/badge.svg)](https://github.com/yixuanG/markitright/actions/workflows/ci.yml)
+[![CI](https://github.com/yixuanG/rightmd/actions/workflows/ci.yml/badge.svg)](https://github.com/yixuanG/rightmd/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D22.12-brightgreen.svg)](package.json)
 
 一个跑在本机的所见即所得 Markdown 编辑器，就放在 AI Agent 应用的对话旁边。选中一段文字、写一句要求交给 Agent，改完再一键跳到它改的地方。
 
-> 项目原名 **EditInClaude**。0.2.0 起改名，并且不再只支持 Claude Code；旧版装好的配置由安装脚本自动迁移。
+> 0.3.0 起项目改名为 RightMD（直改），以前用过的名字见 [更新日志](CHANGELOG.md)。旧版装好的配置由安装脚本自动迁移。
 
-![MarkItRight 演示](docs/demo.gif)
+![RightMD 演示](docs/demo.gif)
 
 *把一段文字引用进对话，再跳回 Agent 改过的位置。录制于改名之前。*
 
 ## 解决什么问题
 
-跟 coding agent 一起写方案、写设计文档，文件在一个应用里，对话在另一个应用里。你得把段落复制过去，再说明它在哪；Agent 改完，你还得自己去文件里找改了哪儿。MarkItRight 把编辑器挪到对话旁边：你直接指给 Agent 看，Agent 改完也直接指回给你看。
+跟 coding agent 一起写方案、写设计文档，文件在一个应用里，对话在另一个应用里。你得把段落复制过去，再说明它在哪；Agent 改完，你还得自己去文件里找改了哪儿。RightMD 把编辑器挪到对话旁边：你直接指给 Agent 看，Agent 改完也直接指回给你看。
 
 ## 功能
 
@@ -49,13 +54,13 @@
 - Node.js 22.12 及以上（`.nvmrc` 指定 24）
 - 上表里至少装了一个应用
 
-MarkItRight 还没有发布到 npm，目前只能从源码安装。
+RightMD 还没有发布到 npm，目前只能从源码安装。
 
 ### 安装
 
 ```bash
-git clone https://github.com/yixuanG/markitright.git
-cd markitright
+git clone https://github.com/yixuanG/rightmd.git
+cd rightmd
 npm ci
 npm run build
 npm run install-harness
@@ -71,7 +76,7 @@ npm run install-harness -- --uninstall       # 移除所选应用的接入
 
 写进去的配置指向当前这份代码和当前的 Node。两者任何一个挪了位置，重新运行一次安装脚本即可。
 
-**从 EditInClaude 升级**：直接运行安装脚本。它会替换旧的 `edit-in-claude` 注册项；旧的运行时目录里如果只有本项目的文件，也会一并删掉。0.2 版本里 `EDIT_IN_CLAUDE_*` 环境变量仍然有效，作为兜底。
+**从 0.1 或 0.2 升级**（这两版用的是旧名字）：直接运行安装脚本。它会把旧的插件、marketplace 和 MCP 注册项换成一条 RightMD；`config.json` 搬到 `~/.rightmd/`；还在用旧名字运行的编辑器桥接服务会被停掉；旧的运行时目录里如果只有本项目的文件，也会一并删掉。旧名字的环境变量仍然有效，作为兜底，`RIGHTMD_*` 优先。
 
 ### 在 Claude Code 里第一次用
 
@@ -95,8 +100,8 @@ npm run install-harness -- --uninstall       # 移除所选应用的接入
 ### 单独运行
 
 ```bash
-MARKITRIGHT_ROOT=~/notes npm start
-echo "http://127.0.0.1:4517/?t=$(cat ~/.markitright/token-4517)"
+RIGHTMD_ROOT=~/notes npm start
+echo "http://127.0.0.1:4517/?t=$(cat ~/.rightmd/token-4517)"
 ```
 
 打开打印出来的链接一次，token 会换成会话 cookie。
@@ -135,13 +140,13 @@ echo "http://127.0.0.1:4517/?t=$(cat ~/.markitright/token-4517)"
 
 | 环境变量 | 默认值 | 作用 |
 | --- | --- | --- |
-| `MARKITRIGHT_ROOT` | 当前工作目录 | 工作区根目录，用来解析相对路径和列出文件 |
-| `MARKITRIGHT_PORT` | `4517` | 桥接服务在 `127.0.0.1` 上的端口（Claude Code mod 固定用 4517） |
-| `MARKITRIGHT_TOKEN` | 每次启动随机生成 | 固定的会话 token |
-| `MARKITRIGHT_SERVER` | 读 `config.json` | Claude Code mod 用的 `server/index.mjs` 路径 |
-| `MARKITRIGHT_NODE` | 读 `config.json`，没有就用 `node` | Claude Code mod 用的 Node |
+| `RIGHTMD_ROOT` | 当前工作目录 | 工作区根目录，用来解析相对路径和列出文件 |
+| `RIGHTMD_PORT` | `4517` | 桥接服务在 `127.0.0.1` 上的端口（Claude Code mod 固定用 4517） |
+| `RIGHTMD_TOKEN` | 每次启动随机生成 | 固定的会话 token |
+| `RIGHTMD_SERVER` | 读 `config.json` | Claude Code mod 用的 `server/index.mjs` 路径 |
+| `RIGHTMD_NODE` | 读 `config.json`，没有就用 `node` | Claude Code mod 用的 Node |
 
-运行时文件放在 `~/.markitright/`：`config.json`（安装脚本写入）和 `token-<port>`（权限 `0600`）。
+运行时文件放在 `~/.rightmd/`：`config.json`（安装脚本写入）和 `token-<port>`（权限 `0600`）。
 
 ## 工作原理
 
@@ -164,4 +169,4 @@ echo "http://127.0.0.1:4517/?t=$(cat ~/.markitright/token-4517)"
 
 [MIT](LICENSE)
 
-> MarkItRight 是独立的开源项目，与 Anthropic、OpenAI 没有隶属关系，也未获其背书。
+> RightMD 是独立的开源项目，与 Anthropic、OpenAI 没有隶属关系，也未获其背书。

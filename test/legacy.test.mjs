@@ -1,0 +1,187 @@
+// Upgrading from an earlier product name (MarkItRight 0.2, EditInClaude 0.1):
+// runtime folders, settings carry-over, and a bridge still running under an old name.
+import assert from 'node:assert/strict'
+import { execFileSync, spawn } from 'node:child_process'
+import { once } from 'node:events'
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { createInterface } from 'node:readline'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+import { migrateLegacyRuntime } from '../scripts/legacy-runtime.mjs'
+
+const installer = fileURLToPath(new URL('../scripts/install.mjs', import.meta.url))
+const bridge = fileURLToPath(new URL('../server/index.mjs', import.meta.url))
+const adapter = fileURLToPath(new URL('../adapters/mcp/server.mjs', import.meta.url))
+const generations = [
+  { dir: '.markitright', header: 'x-markitright-token' },
+  { dir: path.join('.claude', 'edit-in-claude'), header: 'x-edit-in-claude-token' },
+]
+
+async function tempHome(t) {
+  const home = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'legacy-home-')))
+  t.after(() => fs.rm(home, { recursive: true, force: true }))
+  return home
+}
+
+async function write(file, content) {
+  await fs.mkdir(path.dirname(file), { recursive: true })
+  await fs.writeFile(file, content)
+}
+
+const exists = (file) => fs.access(file).then(() => true, () => false)
+const running = (child) => child.exitCode === null && child.signalCode === null
+
+// A stand-in for a bridge of an earlier name: it answers /api/health with its pid
+// only to its own token header, as both earlier generations did, and holds a port
+// picked by the system. With `home`, it writes its token file as they did.
+async function fakeBridge(t, { header, token = 'old-token', home, dir }) {
+  const source = `
+    const http = require('node:http')
+    const [header, token] = process.argv.slice(1)
+    const server = http.createServer((req, res) => {
+      const ok = req.headers[header] === token
+      res.writeHead(ok ? 200 : 401, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(ok ? { ok: true, root: '/', pid: process.pid, quotes: 0 } : { error: 'session token required' }))
+    })
+    server.listen(0, '127.0.0.1', () => console.log(server.address().port))`
+  const child = spawn(process.execPath, ['-e', source, header, token], { stdio: ['ignore', 'pipe', 'inherit'] })
+  t.after(() => {
+    if (running(child)) child.kill('SIGKILL')
+  })
+  const [line] = await once(createInterface({ input: child.stdout }), 'line')
+  const port = Number(line)
+  if (home) await write(path.join(home, dir, `token-${port}`), `${token}\n`)
+  return { child, port }
+}
+
+async function exited(child, ms = 3000) {
+  if (!running(child)) return true
+  return Promise.race([once(child, 'exit').then(() => true), new Promise((resolve) => setTimeout(resolve, ms, false))])
+}
+
+test('the installer stops bridges still running under both earlier names and removes their runtime folders', async (t) => {
+  const home = await tempHome(t)
+  const bridges = []
+  for (const generation of generations) {
+    await write(path.join(home, generation.dir, 'config.json'), JSON.stringify({ from: generation.dir }))
+    bridges.push(await fakeBridge(t, { ...generation, home }))
+  }
+  execFileSync(process.execPath, [installer, '--home', home, '--harness', 'codex'], { encoding: 'utf8' })
+  for (const { child } of bridges) assert.ok(await exited(child), 'old bridge stopped')
+  for (const { dir } of generations) assert.equal(await exists(path.join(home, dir)), false, dir)
+  // the newest earlier generation's settings win
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(home, '.rightmd', 'config.json'), 'utf8')), { from: '.markitright' })
+})
+
+test('a holder that does not take the old token is left running; its stale token file goes', async (t) => {
+  const home = await tempHome(t)
+  const [generation] = generations
+  const other = await fakeBridge(t, { header: generation.header, token: 'someone-else' })
+  const stale = path.join(home, generation.dir, `token-${other.port}`)
+  await write(stale, 'old-token\n')
+  // the current name's header is not proof either
+  const current = await fakeBridge(t, { header: 'x-rightmd-token', home, dir: generation.dir })
+  execFileSync(process.execPath, [installer, '--home', home, '--harness', 'codex', '--uninstall'], { encoding: 'utf8' })
+  assert.equal(await exited(other.child, 300), false)
+  assert.equal(await exited(current.child, 300), false)
+  assert.equal(await exists(path.join(home, generation.dir)), false)
+})
+
+test('a new bridge takes the port from a bridge running under an earlier name', { timeout: 10_000 }, async (t) => {
+  const home = await tempHome(t)
+  for (const generation of generations) {
+    const old = await fakeBridge(t, { ...generation, home })
+    const child = spawn(process.execPath, [bridge], {
+      env: { ...process.env, HOME: home, RIGHTMD_PORT: String(old.port), RIGHTMD_ROOT: home, RIGHTMD_TOKEN: '' },
+      stdio: ['ignore', 'pipe', 'inherit'],
+    })
+    t.after(() => {
+      if (running(child)) child.kill()
+    })
+    const [line] = await once(createInterface({ input: child.stdout }), 'line')
+    assert.match(line, /^RIGHTMD_READY /, generation.dir)
+    assert.ok(await exited(old.child))
+    const token = (await fs.readFile(path.join(home, '.rightmd', `token-${old.port}`), 'utf8')).trim()
+    const health = await (await fetch(`http://127.0.0.1:${old.port}/api/health`, { headers: { 'x-rightmd-token': token } })).json()
+    assert.equal(health.pid, child.pid)
+    child.kill()
+    await once(child, 'exit')
+  }
+})
+
+test('a bridge holding the port under the current name is joined, not stopped', { timeout: 10_000 }, async (t) => {
+  const home = await tempHome(t)
+  const current = await fakeBridge(t, { header: 'x-rightmd-token' })
+  // an old token file for the same port that the holder does not take
+  await write(path.join(home, '.markitright', `token-${current.port}`), 'old-token\n')
+  const child = spawn(process.execPath, [bridge], {
+    env: { ...process.env, HOME: home, RIGHTMD_PORT: String(current.port), RIGHTMD_ROOT: home },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  })
+  const [line] = await once(createInterface({ input: child.stdout }), 'line')
+  assert.match(line, /^RIGHTMD_ALREADY_RUNNING /)
+  assert.equal(await exited(current.child, 300), false)
+})
+
+test('the MCP adapter replaces a bridge running under an earlier name', { timeout: 15_000 }, async (t) => {
+  const home = await tempHome(t)
+  const old = await fakeBridge(t, { ...generations[0], home })
+  const env = { ...process.env, HOME: home, RIGHTMD_PORT: String(old.port), RIGHTMD_ROOT: home, RIGHTMD_TOKEN: '' }
+  const mcp = spawn(process.execPath, [adapter], { cwd: home, env, stdio: ['pipe', 'pipe', 'inherit'] })
+  const replies = createInterface({ input: mcp.stdout })
+  t.after(async () => {
+    const token = await fs.readFile(path.join(home, '.rightmd', `token-${old.port}`), 'utf8').catch(() => '')
+    const health = token && await fetch(`http://127.0.0.1:${old.port}/api/health`, { headers: { 'x-rightmd-token': token.trim() } })
+      .then((res) => res.json(), () => null)
+    if (health?.pid) process.kill(health.pid)
+    if (running(mcp)) mcp.kill()
+  })
+  const send = (message) => mcp.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n')
+  send({ id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } })
+  send({ method: 'notifications/initialized' })
+  send({ id: 2, method: 'tools/call', params: { name: 'md_status', arguments: {} } })
+  for await (const line of replies) {
+    const reply = JSON.parse(line)
+    if (reply.id !== 2) continue
+    assert.equal(reply.result.isError, undefined, line)
+    assert.equal(JSON.parse(reply.result.content[0].text).up, true)
+    break
+  }
+  assert.ok(await exited(old.child))
+  mcp.stdin.end()
+})
+
+test('settings carry over from the newest earlier runtime folder, never over current settings', async (t) => {
+  const home = await tempHome(t)
+  const target = path.join(home, '.rightmd', 'config.json')
+  const [markitright, editInClaude] = generations.map(({ dir }) => path.join(home, dir))
+
+  await write(path.join(editInClaude, 'config.json'), '{"from":"edit-in-claude"}')
+  await migrateLegacyRuntime(home)
+  assert.deepEqual(JSON.parse(await fs.readFile(target, 'utf8')), { from: 'edit-in-claude' })
+  assert.equal(await exists(editInClaude), false)
+
+  await write(path.join(markitright, 'config.json'), '{"from":"markitright"}')
+  await migrateLegacyRuntime(home)
+  assert.deepEqual(JSON.parse(await fs.readFile(target, 'utf8')), { from: 'edit-in-claude' })
+  assert.equal(await exists(markitright), false)
+
+  // uninstall carries nothing over; a folder with something unrelated in it stays,
+  // keeping its config, but loses its token files
+  await fs.rm(path.join(home, '.rightmd'), { recursive: true })
+  await write(path.join(markitright, 'config.json'), '{"from":"markitright"}')
+  await write(path.join(markitright, 'notes.md'), 'keep')
+  await write(path.join(markitright, 'token-9'), 'stale')
+  await migrateLegacyRuntime(home, { uninstall: true })
+  assert.equal(await exists(target), false)
+  assert.deepEqual((await fs.readdir(markitright)).sort(), ['config.json', 'notes.md'])
+
+  // a config that is not a JSON object is not carried over
+  await fs.rm(markitright, { recursive: true })
+  await write(path.join(markitright, 'config.json'), '[1]')
+  await migrateLegacyRuntime(home)
+  assert.equal(await exists(target), false)
+})

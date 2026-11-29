@@ -6,6 +6,29 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-29
+
+Renamed MarkItRight to **RightMD** (直改). The package, command, Claude plugin and
+marketplace, MCP server key and runtime folder are now `rightmd`, environment
+variables `RIGHTMD_*`, and the HTTP headers `x-rightmd` and `x-rightmd-token`.
+Running the installer on a machine with MarkItRight or EditInClaude leaves one
+RightMD install:
+
+- The `markitright` and `edit-in-claude` Claude plugins and marketplaces are
+  uninstalled and their session copies removed.
+- Codex `[mcp_servers.markitright]` and `[mcp_servers.edit-in-claude]` tables,
+  with their subtables, become one `[mcp_servers.rightmd]`; the same goes for the
+  Antigravity entries. Uninstall removes all three names.
+- `~/.markitright/config.json` (or, failing that, EditInClaude's) is carried over to
+  `~/.rightmd/` when that has none yet. Old token files are removed, and an old
+  runtime folder goes when nothing unrelated is left in it.
+- A bridge still running under an earlier name is stopped, by the installer or by
+  the new bridge and MCP adapter when they find it holding the port. Only a bridge
+  that accepts the token from its own runtime folder is stopped.
+
+`MARKITRIGHT_*` and `EDIT_IN_CLAUDE_*` variables remain fallbacks, in that order,
+after `RIGHTMD_*`. Saved browser preferences keep their storage key.
+
 ### Added
 
 - Text size and page width settings for both the editor and the Markdown source view.
@@ -124,5 +147,7 @@ First public snapshot, published as **EditInClaude** (`edit-in-claude`).
 `md-bridge` server still holds port 4517, stop it (`lsof -ti tcp:4517 | xargs kill`)
 and reload the session. The old `~/.claude/md-bridge/` directory can be deleted.
 
-[0.2.0]: https://github.com/yixuanG/markitright/compare/v0.1.0...v0.2.0
-[0.1.0]: https://github.com/yixuanG/markitright/releases/tag/v0.1.0
+[Unreleased]: https://github.com/yixuanG/rightmd/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/yixuanG/rightmd/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/yixuanG/rightmd/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/yixuanG/rightmd/releases/tag/v0.1.0

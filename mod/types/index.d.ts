@@ -31,6 +31,6 @@ export type Staged = {
 
 declare module 'claude-code' {
   interface PluginState {
-    'markitright': { status: Shaped<BridgeStatus>; delivered: Shaped<Delivered[]>; staged: Shaped<Staged[]>; shown: Shaped<string[] | null> }
+    'rightmd': { status: Shaped<BridgeStatus>; delivered: Shaped<Delivered[]>; staged: Shaped<Staged[]>; shown: Shaped<string[] | null> }
   }
 }

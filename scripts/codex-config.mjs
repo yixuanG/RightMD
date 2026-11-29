@@ -1,9 +1,10 @@
-import { LEGACY_PRODUCT_SLUG, PRODUCT_SLUG } from '../server/product.mjs'
+import { LEGACY_PRODUCT_SLUGS, PRODUCT_SLUG } from '../server/product.mjs'
 
 import { readToml } from './toml.mjs'
 
 const trivia = /^\s*(?:#.*)?$/
-const managed = new Set([PRODUCT_SLUG, LEGACY_PRODUCT_SLUG])
+// This name and every earlier one: an install leaves one table, an uninstall none.
+const managed = new Set([PRODUCT_SLUG, ...LEGACY_PRODUCT_SLUGS])
 
 export function editCodexConfig(input, entry, uninstall) {
   const bom = input.startsWith('\uFEFF') ? '\uFEFF' : ''

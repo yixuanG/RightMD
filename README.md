@@ -1,22 +1,27 @@
-# MarkItRight
+# RightMD
+
+Live `.md` side editor inside your coding agent<br>
+~~Window switching~~   ~~Copy-paste~~   ~~Drag & drop~~<br>
+`⌘L` Point right at what needs fixing<br>
+Point straight. Edit straight.
 
 English | [简体中文](README.zh-CN.md)
 
-[![CI](https://github.com/yixuanG/markitright/actions/workflows/ci.yml/badge.svg)](https://github.com/yixuanG/markitright/actions/workflows/ci.yml)
+[![CI](https://github.com/yixuanG/rightmd/actions/workflows/ci.yml/badge.svg)](https://github.com/yixuanG/rightmd/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D22.12-brightgreen.svg)](package.json)
 
 A local-first WYSIWYG Markdown editor that sits beside the chat in your AI agent app. Select a passage, add an instruction, hand it to the agent, and jump to whatever it changed.
 
-> Formerly **EditInClaude**. 0.2.0 renames the project and opens it to harnesses beyond Claude Code; the installer migrates an existing setup.
+> 0.3.0 gives the project its new name, RightMD; the [changelog](CHANGELOG.md) lists the earlier ones. The installer migrates an existing setup.
 
-![MarkItRight demo](docs/demo.gif)
+![RightMD demo](docs/demo.gif)
 
 *Quote a passage into the chat, then jump back to the agent's edit. Recorded before the rename.*
 
 ## What it solves
 
-When you write a spec or design doc with a coding agent, the file lives in one app and the conversation in another. You copy passages back and forth, describe where they are, and then search the file for what the agent changed. MarkItRight puts the editor next to the chat: you point at text instead of describing it, and the agent points back at its edits.
+When you write a spec or design doc with a coding agent, the file lives in one app and the conversation in another. You copy passages back and forth, describe where they are, and then search the file for what the agent changed. RightMD puts the editor next to the chat: you point at text instead of describing it, and the agent points back at its edits.
 
 ## Features
 
@@ -49,13 +54,13 @@ The installer writes these integrations; not every harness has been verified end
 - Node.js 22.12 or later (`.nvmrc` pins 24)
 - At least one harness from the table above
 
-MarkItRight is not on npm yet. Install from source.
+RightMD is not on npm yet. Install from source.
 
 ### Install
 
 ```bash
-git clone https://github.com/yixuanG/markitright.git
-cd markitright
+git clone https://github.com/yixuanG/rightmd.git
+cd rightmd
 npm ci
 npm run build
 npm run install-harness
@@ -71,7 +76,7 @@ npm run install-harness -- --uninstall       # remove the selected integrations
 
 The configs point at this checkout and this Node binary. If either moves, run the installer again.
 
-**Upgrading from EditInClaude**: run the installer. It replaces the old `edit-in-claude` registrations and removes the old runtime folder when it holds only product files. `EDIT_IN_CLAUDE_*` variables still work as fallbacks in 0.2.
+**Upgrading from 0.1 or 0.2** (released under earlier names): run the installer. It replaces the earlier plugin, marketplace and MCP registrations with one RightMD entry, carries `config.json` over to `~/.rightmd/`, stops an editor bridge still running under the old name, and removes the old runtime folders when they hold only product files. Environment variables under the earlier names still work as fallbacks; `RIGHTMD_*` wins.
 
 ### First use in Claude Code
 
@@ -95,8 +100,8 @@ The configs point at this checkout and this Node binary. If either moves, run th
 ### Standalone
 
 ```bash
-MARKITRIGHT_ROOT=~/notes npm start
-echo "http://127.0.0.1:4517/?t=$(cat ~/.markitright/token-4517)"
+RIGHTMD_ROOT=~/notes npm start
+echo "http://127.0.0.1:4517/?t=$(cat ~/.rightmd/token-4517)"
 ```
 
 Open the printed URL once; the token is exchanged for a session cookie.
@@ -135,13 +140,13 @@ Open the printed URL once; the token is exchanged for a session cookie.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `MARKITRIGHT_ROOT` | working directory | Workspace root for relative paths and the file list |
-| `MARKITRIGHT_PORT` | `4517` | Bridge port on `127.0.0.1` (the Claude Code mod always uses 4517) |
-| `MARKITRIGHT_TOKEN` | random per run | Fixed session token |
-| `MARKITRIGHT_SERVER` | from `config.json` | Path to `server/index.mjs` for the Claude Code mod |
-| `MARKITRIGHT_NODE` | from `config.json`, else `node` | Node binary for the Claude Code mod |
+| `RIGHTMD_ROOT` | working directory | Workspace root for relative paths and the file list |
+| `RIGHTMD_PORT` | `4517` | Bridge port on `127.0.0.1` (the Claude Code mod always uses 4517) |
+| `RIGHTMD_TOKEN` | random per run | Fixed session token |
+| `RIGHTMD_SERVER` | from `config.json` | Path to `server/index.mjs` for the Claude Code mod |
+| `RIGHTMD_NODE` | from `config.json`, else `node` | Node binary for the Claude Code mod |
 
-Runtime files live in `~/.markitright/`: `config.json` (written by the installer) and `token-<port>` (mode `0600`).
+Runtime files live in `~/.rightmd/`: `config.json` (written by the installer) and `token-<port>` (mode `0600`).
 
 ## How it works
 
@@ -164,4 +169,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for local development and tests (`npm tes
 
 [MIT](LICENSE)
 
-> MarkItRight is an independent open-source project. It is not affiliated with or endorsed by Anthropic or OpenAI.
+> RightMD is an independent open-source project. It is not affiliated with or endorsed by Anthropic or OpenAI.

@@ -5,15 +5,16 @@
 //   npm run install-mod -- --session ID  one session only: copies mod/ into its dev-mods folder
 //   npm run install-mod -- --list        prints the dev-mods folders it can see
 //
-// Both first write ~/.markitright/config.json, so the mod can find this
+// Both first write ~/.rightmd/config.json, so the mod can find this
 // checkout's server and the node that runs it.
 //
 // Every session: this checkout is a local plugin marketplace
-// (.claude-plugin/marketplace.json), and `claude plugin install` installs MarkItRight
+// (.claude-plugin/marketplace.json), and `claude plugin install` installs RightMD
 // from it at user scope. Claude Code runs the plugin from a copy it makes at install time
 // (~/.claude/plugins/cache/...), so an edit to mod/ reaches sessions only through a fresh
 // install: run this again, then /reload-plugins in an open session. Session copies (from
-// --session or an older release) would load a second time, so they are removed.
+// --session or an older release) would load a second time, so they are removed. So is an
+// install under an earlier name (RightMD, EditInClaude): plugin, marketplace and copies.
 //
 // One session: the copy is staged first, so a failed install leaves the previous one.
 import { spawnSync } from 'node:child_process'
@@ -22,8 +23,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { BRIDGE_CONFIG_DIR, BRIDGE_CONFIG_FILE, CLAUDE_HOME_DIR, LEGACY_PRODUCT_SLUG, PRODUCT_SLUG } from '../server/product.mjs'
-import { removeLegacyRuntime } from './legacy-runtime.mjs'
+import { BRIDGE_CONFIG_DIR, BRIDGE_CONFIG_FILE, CLAUDE_HOME_DIR, LEGACY_PRODUCT_SLUGS, PRODUCT_SLUG } from '../server/product.mjs'
+import { migrateLegacyRuntime } from './legacy-runtime.mjs'
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const MOD_SRC = path.join(REPO, 'mod')
@@ -34,7 +35,7 @@ const DEV_MODS = path.join(CLAUDE_CONFIG, 'dev-mods')
 const CONFIG_DIR = path.join(HOME, BRIDGE_CONFIG_DIR)
 const CONFIG = path.join(CONFIG_DIR, BRIDGE_CONFIG_FILE)
 const PLUGINS = path.join(CLAUDE_CONFIG, 'plugins')
-const LEGACY_MODS = [LEGACY_PRODUCT_SLUG, 'md-bridge']
+const LEGACY_MODS = [...LEGACY_PRODUCT_SLUGS, 'md-bridge']
 
 const USAGE = `Usage: npm run install-mod [-- --session <id> | --list | --uninstall]
 
@@ -137,10 +138,12 @@ function runClaude(args) {
 const uninstallPlugin = (id) => runClaude(['plugin', 'uninstall', id, '--scope', 'user', '--keep-data'])
 
 async function removeLegacyRegistration(installed) {
-  for (const id of installed) {
-    if (id.startsWith(`${LEGACY_PRODUCT_SLUG}@`)) uninstallPlugin(id)
+  for (const slug of LEGACY_PRODUCT_SLUGS) {
+    for (const id of installed) {
+      if (id.startsWith(`${slug}@`)) uninstallPlugin(id)
+    }
+    await removeMarketplace(slug)
   }
-  await removeMarketplace(LEGACY_PRODUCT_SLUG)
 }
 
 async function removeMarketplace(name) {
@@ -196,7 +199,7 @@ async function main() {
     await removeMarketplace(id.split('@')[1])
     await removeLegacyRegistration(installed)
     await removeSessionCopies(await sessions(), [PRODUCT_SLUG, ...LEGACY_MODS])
-    await removeLegacyRuntime(HOME)
+    await migrateLegacyRuntime(HOME, { uninstall: true })
     return
   }
 
@@ -221,7 +224,7 @@ async function main() {
   await removeLegacyRegistration(installed)
   if (target) await installInSession(target)
   else await installForEverySession(id, installed)
-  await removeLegacyRuntime(HOME)
+  await migrateLegacyRuntime(HOME)
 }
 
 main().catch((e) => {

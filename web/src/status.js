@@ -11,6 +11,6 @@ export function setStatus(text, kind = '') {
 export function setDirty(d) {
   app.dirty = d
   $('#dirty').hidden = !d
-  document.title = `${d ? '● ' : ''}${app.name || 'MarkItRight'}`
+  document.title = `${d ? '● ' : ''}${app.name || 'RightMD'}`
   document.querySelector('#tabs .tab.on')?.classList.toggle('dirty', d)
 }

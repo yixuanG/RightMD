@@ -7,7 +7,7 @@ Run `npm run install-harness -- --harness <name>` from the checkout, then start 
 new agent session. `<name>` is `claude`, `codex`, `antigravity` or `all`; omit
 `--harness` to configure every harness detected on this machine. Use `--dry-run`
 to see the changes or `--uninstall` to remove the selected integration. (Once the
-package is installed globally, `markitright install` takes the same flags. It is
+package is installed globally, `rightmd install` takes the same flags. It is
 not published to npm yet.)
 If an older bridge is already running when you upgrade, restart it so the
 MCP tools can use the new routes.
@@ -26,13 +26,13 @@ tools, register the adapter in the provider's CLI using the absolute paths
 to Node and the script.
 
 ```sh
-claude mcp add --scope user markitright -- /absolute/path/to/node /absolute/path/to/adapters/mcp/server.mjs
+claude mcp add --scope user rightmd -- /absolute/path/to/node /absolute/path/to/adapters/mcp/server.mjs
 ```
 
 For other MCP clients, use local stdio transport with the same Node command
 and the absolute path to `adapters/mcp/server.mjs` as its first argument.
 The adapter uses the process working directory as the workspace. If a client
-starts servers from a fixed directory, set `MARKITRIGHT_ROOT` in that MCP
+starts servers from a fixed directory, set `RIGHTMD_ROOT` in that MCP
 server's environment.
 
 ## Use the MCP tools
