@@ -1,4 +1,4 @@
-// Viewer preferences: light/dark, colour scheme, text size, page width and
+// Viewer preferences: light/dark, color scheme, text size, page width and
 // interface language. They live in this browser only (localStorage 'mir-prefs'
 // = {theme, lang, scheme, size, width}), and every read and write survives a
 // blocked or empty storage. index.html applies theme, scheme, size and width
@@ -68,7 +68,7 @@ const systemDark = matchMedia('(prefers-color-scheme: dark)')
 
 // The look in effect, written to <html data-theme="light|dark" data-scheme="…">.
 // A change to either is announced as the window event 'mir-theme', so parts that
-// paint their own colours (code blocks, Mermaid diagrams) can redraw.
+// paint their own colors (code blocks, Mermaid diagrams) can redraw.
 export function applyTheme() {
   const root = document.documentElement
   const theme = prefs.theme === 'system' ? (systemDark.matches ? 'dark' : 'light') : prefs.theme

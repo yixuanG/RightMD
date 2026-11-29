@@ -5,7 +5,7 @@
 /* Two independent axes on <html>, both set before first paint (index.html, prefs.js):
      data-scheme = neutral | claude | codex   (the palette)
      data-theme  = light | dark               (the mode)
-   Each of the six combinations below is a complete set: every colour token is
+   Each of the six combinations below is a complete set: every color token is
    defined in every block, so no combination inherits a stray value from another.
    Every text/background pair clears WCAG AA (4.5:1 text, 3:1 large text and UI).
    The bare :root / [data-theme='dark'] selectors make neutral the fallback when
@@ -21,11 +21,11 @@
   --ease: cubic-bezier(0.2, 0, 0, 1);
 }
 
-/* Neutral: plain greys that sit quietly in any host app. The accent is the ink
+/* Neutral: plain grays that sit quietly in any host app. The accent is the ink
    itself (near-black / near-white): links keep their underline and controls
    their shape, so they need no hue. The one exception is the AI-quote
-   highlight and the locate flash, a faint grey-blue, because they must read as
-   "marked" against the grey native selection. */
+   highlight and the locate flash, a faint gray-blue, because they must read as
+   "marked" against the gray native selection. */
 :root,
 :root[data-scheme='neutral'][data-theme='light'] {
   --bg: #ffffff;
@@ -191,7 +191,7 @@
   color-scheme: dark;
 }
 
-/* Codex: cool greys, ink-black (or paper-white) pill buttons, and one clear
+/* Codex: cool grays, ink-black (or paper-white) pill buttons, and one clear
    blue for links, focus and selection, the way the Codex desktop app does it. */
 :root[data-scheme='codex'] {
   --r: 8px;

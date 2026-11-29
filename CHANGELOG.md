@@ -48,7 +48,7 @@ names remain silent fallbacks for this release.
   (`npm run install-harness`).
 - Outside Claude Code, ⌘L copies a short reference (`‹docs/plan.md:12-14›`) and the
   instruction to the clipboard; the agent reads the passage with `md_selection`.
-- Colour schemes: Neutral, Claude and Codex, each light and dark. "Auto" follows the
+- Color schemes: Neutral, Claude and Codex, each light and dark. "Auto" follows the
   app the editor sits in. Settings also hold appearance and interface language
   (English or Chinese).
 - A `markitright` command (`start`, `mcp`, `install`), and a package with no runtime

@@ -60,7 +60,7 @@ export const tools = [
 ]
 
 // The harness on the other end, as it named itself at initialize: passed to the editor
-// page so its colour scheme can follow the app it sits in.
+// page so its color scheme can follow the app it sits in.
 let client = ''
 export function setClient(name) {
   client = typeof name === 'string' ? name.toLowerCase().replace(/[^a-z0-9._-]/g, '').slice(0, 40) : ''

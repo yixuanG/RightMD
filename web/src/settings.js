@@ -1,4 +1,4 @@
-// The settings menu behind the gear button: light/dark, colour scheme, text
+// The settings menu behind the gear button: light/dark, color scheme, text
 // size, page width and interface language. Everything but language repaints at
 // once and leaves the menu open, so choices can be compared (code blocks and
 // Mermaid diagrams redraw on the 'mir-theme' event). A language change reloads

@@ -25,7 +25,7 @@ When you write a spec or design doc with a coding agent, the file lives in one a
 - **Jump back**: the agent calls `md_locate` after an edit; the editor opens the file, scrolls to the passage and flashes it.
 - **Minimal diffs**: untouched blocks and YAML frontmatter are written back byte for byte; only edited blocks are re-serialized.
 - **No silent overwrites**: every save is hash-checked. If the file changed on disk, you get a conflict bar with a diff instead.
-- **Colour schemes**: Neutral, Claude and Codex, each in light and dark. *Auto* (the default) matches the host app and falls back to Neutral.
+- **Color schemes**: Neutral, Claude and Codex, each in light and dark. *Auto* (the default) matches the host app and falls back to Neutral.
 - **English and Chinese UI**, following the browser language unless you pick one.
 
 Files: `.md`, `.markdown`, `.mdx`, `.txt`.
@@ -129,7 +129,7 @@ Open the printed URL once; the token is exchanged for a session cookie.
 | `⌘P` / `Ctrl+P` | Quick open or create a file |
 | `⌘S` / `Ctrl+S` | Save now |
 
-**Send now** appears only when a Claude Code prompt box is connected. Appearance (System, Light, Dark), colour scheme, text size (Small, Medium, Large), page width (Standard, Wide, Full) and language are in the gear menu at the top right and are stored in this browser only.
+**Send now** appears only when a Claude Code prompt box is connected. Appearance (System, Light, Dark), color scheme, text size (Small, Medium, Large), page width (Standard, Wide, Full) and language are in the gear menu at the top right and are stored in this browser only.
 
 ## Configuration
 

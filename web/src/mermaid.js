@@ -1,7 +1,7 @@
 import { t } from './i18n.js'
 import { isDark } from './prefs.js'
-// Diagram colours come from the page's own tokens (style.css), so they follow
-// both the colour scheme and light/dark. Mermaid derives shades from these, so
+// Diagram colors come from the page's own tokens (style.css), so they follow
+// both the color scheme and light/dark. Mermaid derives shades from these, so
 // the --dg-* tokens and the ones read here are plain hex in every scheme.
 function themeVariables() {
   const css = getComputedStyle(document.documentElement)
