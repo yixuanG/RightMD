@@ -6,14 +6,19 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { CLAUDE_HOME_DIR, PRODUCT_SLUG } from '../server/product.mjs'
+import { CLAUDE_HOME_DIR, PRODUCT_SLUG, PRODUCT_VERSION } from '../server/product.mjs'
 import { editAntigravityConfig } from './antigravity-config.mjs'
+import { appRoot, isEphemeral, pruneApps, removeApps, stageApp } from './app-home.mjs'
 import { editCodexConfig } from './codex-config.mjs'
 import { migrateLegacyRuntime } from './legacy-runtime.mjs'
 
-const repo = fileURLToPath(new URL('..', import.meta.url))
-const modInstaller = path.join(repo, 'scripts', 'install-mod.mjs')
-const entry = { command: process.execPath, args: [path.join(repo, 'adapters', 'mcp', 'server.mjs')] }
+// The package folder this runs from. The hosts are pointed at it, unless it sits in
+// npm's cache (npx): then at a copy of it under ~/.rightmd/app (see app-home.mjs).
+const repo = path.resolve(fileURLToPath(new URL('..', import.meta.url)))
+let base = repo
+const modInstaller = () => path.join(base, 'scripts', 'install-mod.mjs')
+const entry = () => ({ command: process.execPath, args: [path.join(base, 'adapters', 'mcp', 'server.mjs')] })
+const STAGED_ENV = 'RIGHTMD_STAGED_FROM'
 const harnesses = ['claude', 'codex', 'antigravity']
 const usage = `Usage: ${PRODUCT_SLUG} install [--harness claude|codex|antigravity|all] [--dry-run] [--uninstall] [--home <dir>]`
 const exists = (file, mode) => fs.access(file, mode).then(() => true, () => false)
@@ -107,7 +112,7 @@ async function atomicWrite(file, contents) {
 async function planMcp(name, file, options) {
   const prior = await readText(file)
   try {
-    const next = name === 'codex' ? editCodexConfig(prior, entry, options.uninstall) : editAntigravityConfig(prior, entry, options.uninstall)
+    const next = name === 'codex' ? editCodexConfig(prior, entry(), options.uninstall) : editAntigravityConfig(prior, entry(), options.uninstall)
     return { prior, next }
   } catch (error) {
     throw new Error(`${file}: ${error.message}`)
@@ -138,7 +143,7 @@ async function updateMcp(name, file, options, { prior, next }) {
 }
 
 function updateClaude(options) {
-  const args = [modInstaller]
+  const args = [modInstaller()]
   if (options.uninstall) args.push('--uninstall')
   if (options.dryRun) {
     console.log(`claude: would run ${[process.execPath, ...args].join(' ')}`)
@@ -151,11 +156,46 @@ function updateClaude(options) {
   if (result.status !== 0) process.exitCode = result.status || 1
 }
 
+// Whether any host still names a file under ~/.rightmd/app: the copies stay until none does.
+async function appsReferenced(options, config) {
+  const root = appRoot(options.home)
+  const files = [config.codex, config.antigravity, path.join(config.claude, 'plugins', 'known_marketplaces.json')]
+  const texts = await Promise.all(files.map(readText))
+  return texts.some((text) => text.includes(root) || text.includes(JSON.stringify(root).slice(1, -1)))
+}
+
+// Run from npm's cache: copy the package out of it, then run the copy's installer, so
+// every path a host keeps (and install-mod's own) is the copy's.
+async function installFromCopy(options) {
+  if (options.dryRun) {
+    base = path.join(appRoot(options.home), PRODUCT_VERSION)
+    console.log(`would copy ${repo} to ${base} (npm may clean the folder this runs from)`)
+    return false
+  }
+  const target = await stageApp({ source: repo, home: options.home, version: PRODUCT_VERSION })
+  console.log(`copied ${PRODUCT_SLUG} ${PRODUCT_VERSION} to ${target} (npm may clean the folder this runs from)`)
+  const result = spawnSync(process.execPath, [path.join(target, 'scripts', 'install.mjs'), ...process.argv.slice(2)], {
+    env: { ...process.env, [STAGED_ENV]: repo },
+    stdio: 'inherit',
+  })
+  if (result.error) throw result.error
+  process.exitCode = result.status ?? 1
+  return true
+}
+
 async function main() {
   const options = parseArgs(process.argv.slice(2))
   if (options.help) {
     console.log(usage)
     return
+  }
+  if (!options.uninstall && !process.env[STAGED_ENV] && isEphemeral(repo, { home: os.homedir() })) {
+    if (await installFromCopy(options)) {
+      if (!process.exitCode) {
+        for (const dir of await pruneApps(options.home, PRODUCT_VERSION)) console.log(`kept ${dir}: a process still runs from it`)
+      }
+      return
+    }
   }
   const config = harnessPaths(options)
   const targets = options.harness === 'all' ? harnesses :
@@ -180,6 +220,12 @@ async function main() {
   }
   if (!options.dryRun && !process.exitCode && targets.some((name) => name !== 'claude')) {
     await migrateLegacyRuntime(options.home, { uninstall: options.uninstall })
+  }
+  // Copies under ~/.rightmd/app that no host names any more (after an uninstall, or an
+  // install from a checkout or a global package that replaced one) go.
+  const fromCopy = !path.relative(appRoot(options.home), base).startsWith('..')
+  if (!options.dryRun && !process.exitCode && (options.uninstall || !fromCopy) && !(await appsReferenced(options, config))) {
+    await removeApps(options.home)
   }
 }
 
