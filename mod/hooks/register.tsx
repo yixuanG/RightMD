@@ -340,15 +340,18 @@ export function dropChip(text: string, at: Span): { text: string; cursor: number
     if (start > 0) start -= breakBefore
     else end += breakAfter
   }
-  let next = text.slice(0, start) + text.slice(end)
-  // What stood on either side must not run together into a chip that was not there:
-  // "… 2" then "0" would read as chip 20. A space keeps them apart.
+  // What stood on either side must not run together into a chip that was not there
+  // ("… 2" then "0" would read as chip 20), and a label without a number must not pick
+  // one up from what follows it. The cut keeps the chips that remain exactly as they
+  // were: the first of these that does is taken.
   const numbers = (draft: string) => chipTokens(draft).map((token) => token.n).join(',')
   const before = chipTokens(text)
     .filter((token) => token.start !== at.start)
     .map((token) => token.n)
     .join(',')
-  if (numbers(next) !== before) next = `${text.slice(0, start)} ${text.slice(end)}`
+  const head = text.slice(0, start)
+  const tail = text.slice(end)
+  const next = [head + tail, `${head} ${tail}`, `${head}  ${tail}`, `${head}\n${tail}`].find((draft) => numbers(draft) === before) ?? head + tail
   return { text: next, cursor: Math.min(start, next.length) }
 }
 

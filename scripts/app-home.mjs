@@ -15,17 +15,18 @@
 //
 // 1. A version folder is immutable once complete. Complete means it holds MARKER (with
 //    the version in it), written last. An install of a version already there reuses the
-//    folder and copies nothing; a folder of ours without the marker (an interrupted copy
-//    of an earlier build) is rebuilt.
+//    folder and copies nothing. A folder without the marker was not finished by this
+//    installer: it is left as it is and the install stops (see rule 3).
 // 2. A copy is staged under a name of this process's own (.staging-<version>-<pid>-<hex>)
 //    and renamed into place. If another install put a complete folder there first, the
 //    stage is discarded and that folder used. A complete folder is never moved or
 //    deleted by an install of the same version, so nothing registered or running from
-//    it loses its files. Stale stages of that naming, over an hour old, are removed.
+//    it loses its files. A stage left by a killed run is never cleaned up: a name is
+//    no proof of what a folder holds.
 // 3. Only entries that are real directories (not links) named exactly as a version and
 //    holding our marker are ever removed. Anything else in the folder is never read
 //    into, replaced or deleted. A version's path taken by anything that is not our
-//    copy (a file, a link, a folder without our files) stops the install.
+//    complete copy (a file, a link, a folder without our marker) stops the install.
 // 4. A version folder goes only when it is not the version just installed, no host
 //    registration names it, and it is not the most recently installed of the others
 //    (one previous version is always kept: it also covers a service still running from
@@ -47,8 +48,6 @@ export const appRoot = (home) => path.join(home, BRIDGE_CONFIG_DIR, APP_DIR)
 
 // A version as a folder name: 1.2.3, 1.2.3-beta.1, 1.2.3+build
 export const VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/
-const STAGING = /^\.staging-\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?-\d+-[0-9a-f]{8}$/
-const STALE_MS = 60 * 60 * 1000
 
 // What the copy leaves out: nothing in a published package, but a checkout run
 // through `npx <folder>` would carry these.
@@ -130,8 +129,7 @@ export function durableNode({ execPath = process.execPath, env = process.env, ho
 
 const missing = (error) => (error.code === 'ENOENT' ? null : Promise.reject(error))
 
-// What stands at a version's path: nothing, our complete copy, our copy without its
-// marker (interrupted, from an earlier build), or something else.
+// What stands at a version's path: nothing, our complete copy, or something else.
 export async function appState(dir, version) {
   const st = await fs.lstat(dir).catch(missing)
   if (!st) return 'missing'
@@ -141,8 +139,10 @@ export async function appState(dir, version) {
     if (!marker.isFile()) return 'foreign'
     return (await fs.readFile(path.join(dir, MARKER), 'utf8')).trim() === version ? 'complete' : 'foreign'
   }
-  const pkg = await fs.readFile(path.join(dir, 'package.json'), 'utf8').then(JSON.parse, () => null)
-  return pkg?.name === PRODUCT_SLUG && pkg?.version === version ? 'interrupted' : 'foreign'
+  // No marker: nothing this installer finished. A stage gets its marker before it is
+  // renamed in, so such a folder is someone else's, or a copy from before the marker
+  // existed. Either way it may be in use, and it is left exactly as it is.
+  return 'foreign'
 }
 
 // The folder itself: created (0700) when missing, never changed when it is there.
@@ -152,21 +152,6 @@ async function ensureRoot(root) {
   if (!st) await fs.mkdir(root, { recursive: true, mode: 0o700 })
 }
 
-// Stages of our own naming left by a run that was killed, once they are an hour old.
-export async function removeStaleStages(root, now = Date.now()) {
-  const entries = await fs.readdir(root).catch(() => [])
-  for (const name of entries) {
-    if (!STAGING.test(name)) continue
-    const dir = path.join(root, name)
-    const st = await fs.lstat(dir).catch(() => null)
-    if (!st?.isDirectory() || now - st.mtimeMs <= STALE_MS) continue
-    // the name alone is not proof: it has to hold our package, or nothing yet
-    const inside = await fs.readdir(dir).catch(() => null)
-    const pkg = await fs.readFile(path.join(dir, 'package.json'), 'utf8').then(JSON.parse, () => null)
-    if (inside && (inside.length === 0 || pkg?.name === PRODUCT_SLUG)) await fs.rm(dir, { recursive: true, force: true })
-  }
-}
-
 // Copies the package at `source` to <home>/.rightmd/app/<version>/, or reuses the
 // complete copy already there. Returns { target, reused }.
 export async function stageApp({ source, home, version, hooks = {} }) {
@@ -174,7 +159,6 @@ export async function stageApp({ source, home, version, hooks = {} }) {
   const root = appRoot(home)
   const target = path.join(root, version)
   await ensureRoot(root)
-  await removeStaleStages(root)
   const state = await appState(target, version)
   if (state === 'complete') {
     await markInstalled(target)
@@ -199,21 +183,13 @@ export async function stageApp({ source, home, version, hooks = {} }) {
 }
 
 const occupied = (target) =>
-  new Error(`${target} is in the way: it is not a RightMD copy. Move it elsewhere and run the install again. Nothing was changed.`)
+  new Error(`${target} is in the way: it is not a copy this installer finished. Move or delete it, then run the install again. Nothing was changed.`)
 
 // Renames the stage in. False when another install put a complete copy there first.
 async function place(staged, target, version) {
   const state = await appState(target, version)
   if (state === 'complete') return false
   if (state === 'foreign') throw occupied(target)
-  if (state === 'interrupted') {
-    // A copy with no marker may still be registered, or running. It is never moved
-    // away: the stage's files are laid over it where it stands, the marker last, so
-    // every path into it exists the whole time.
-    await fs.cp(staged, target, { recursive: true, force: true, filter: (from) => path.basename(from) !== MARKER })
-    await fs.copyFile(path.join(staged, MARKER), path.join(target, MARKER))
-    return true
-  }
   return renameIn(staged, target, version)
 }
 

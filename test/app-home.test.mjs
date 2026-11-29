@@ -54,7 +54,7 @@ async function fakePackage(dir, version = '9.9.9') {
   return source
 }
 
-test('rule 1: a complete version folder is reused as it is, an interrupted copy is rebuilt', async (t) => {
+test('rule 1: a complete version folder is reused as it is, one without its marker is left alone', async (t) => {
   const dir = await tempDir(t)
   const home = path.join(dir, 'home')
   const source = await fakePackage(dir)
@@ -68,12 +68,12 @@ test('rule 1: a complete version folder is reused as it is, an interrupted copy 
   assert.equal((await stageApp({ source, home, version: '9.9.9' })).reused, true)
   assert.equal((await fs.stat(path.join(first.target, 'server', 'index.mjs'))).ino, inode)
   assert.equal(await fs.readFile(path.join(first.target, 'server', 'index.mjs'), 'utf8'), "export const v = '9.9.9'")
-  // an interrupted copy (ours, no marker): rebuilt
+  // a folder of ours without its marker is not finished by this installer: it may be
+  // registered or running, so it is left exactly as it is and the install stops
   await fs.rm(path.join(first.target, MARKER))
-  assert.equal(await appState(first.target, '9.9.9'), 'interrupted')
-  assert.equal((await stageApp({ source, home, version: '9.9.9' })).reused, false)
-  assert.equal(await appState(first.target, '9.9.9'), 'complete')
-  assert.equal(await fs.readFile(path.join(first.target, 'server', 'index.mjs'), 'utf8'), 'changed')
+  assert.equal(await appState(first.target, '9.9.9'), 'foreign')
+  await assert.rejects(stageApp({ source, home, version: '9.9.9' }), /in the way/)
+  assert.equal(await fs.readFile(path.join(first.target, 'server', 'index.mjs'), 'utf8'), "export const v = '9.9.9'")
   // nothing else is left behind, and the existing folder's mode was not changed
   assert.deepEqual(await fs.readdir(appRoot(home)), ['9.9.9'])
 })
@@ -99,19 +99,20 @@ test('rule 2: two installs racing, of the same or of different versions, both en
   }
 })
 
-test('rule 2: a stage of ours over an hour old is cleared, a fresh one and anything else stay', async (t) => {
+test('rule 2: stages left in the folder are never cleaned up, whatever they hold or however old', async (t) => {
   const dir = await tempDir(t)
   const home = path.join(dir, 'home')
+  const source = await fakePackage(dir)
   const root = appRoot(home)
-  const old = path.join(root, '.staging-9.9.9-123-0badc0de')
-  const fresh = path.join(root, '.staging-9.9.9-124-0badc0df')
-  const lookalike = path.join(root, '.staging-notes')
-  for (const d of [old, fresh, lookalike]) await fs.mkdir(d, { recursive: true })
-  const hourAgo = new Date(Date.now() - 2 * 3600_000)
-  await fs.utimes(old, hourAgo, hourAgo)
-  await fs.utimes(lookalike, hourAgo, hourAgo)
-  await stageApp({ source: await fakePackage(dir), home, version: '9.9.9' })
-  assert.deepEqual([await exists(old), await exists(fresh), await exists(lookalike)], [false, true, true])
+  const left = path.join(root, '.staging-9.9.8-123-12345678')
+  await fs.mkdir(left, { recursive: true })
+  await fs.writeFile(path.join(left, 'data.txt'), 'someone put this here')
+  const past = new Date(Date.now() - 3 * 60 * 60 * 1000)
+  await fs.utimes(left, past, past)
+  await stageApp({ source, home, version: '9.9.9' })
+  assert.equal(await fs.readFile(path.join(left, 'data.txt'), 'utf8'), 'someone put this here')
+  // this run's own stage is gone
+  assert.deepEqual((await fs.readdir(root)).sort(), ['.staging-9.9.8-123-12345678', '9.9.9'])
 })
 
 test('rule 3: anything in the folder that is not our complete copy is never touched', async (t) => {
@@ -137,7 +138,7 @@ test('rule 3: anything in the folder that is not our complete copy is never touc
   const before = await all()
   // a version's path taken by a file, a link or a folder of someone else's: refused
   for (const version of ['1.0.0', '2.0.0', '4.0.0']) {
-    await assert.rejects(stageApp({ source, home, version }), /is in the way: it is not a RightMD copy/)
+    await assert.rejects(stageApp({ source, home, version }), /is in the way: it is not a copy this installer finished/)
   }
   await fs.writeFile(path.join(root, '5.0.0'), 'a file')
   await assert.rejects(stageApp({ source, home, version: '5.0.0' }), /is in the way/)

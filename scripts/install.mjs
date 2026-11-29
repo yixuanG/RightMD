@@ -172,13 +172,11 @@ async function registeredVersions(options, config) {
     const version = appVersionOf(home, value)
     if (version) found.add(version)
   }
+  // Any spelling of a path into the app folder counts: absolute, relative to a
+  // working directory, with either separator, JSON-escaped or not.
   const scan = (text) => {
-    const root = appRoot(home)
-    const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    for (const form of new Set([root, JSON.stringify(root).slice(1, -1)])) {
-      for (const m of text.matchAll(new RegExp(`${escape(form)}(?:\\\\\\\\|[\\\\/])([^\\\\/"'\\s,\\]}]+)`, 'g'))) {
-        if (VERSION.test(m[1])) found.add(m[1])
-      }
+    for (const m of text.matchAll(/\.rightmd(?:\\\\|[\\/])+app(?:\\\\|[\\/])+([^\\/"'\s,\]}]+)/g)) {
+      if (VERSION.test(m[1])) found.add(m[1])
     }
   }
   const strings = (text) => [...text.matchAll(/"((?:[^"\\]|\\.)*)"|'([^']*)'/g)].map((m) => (m[1] !== undefined ? JSON.parse(`"${m[1]}"`) : m[2]))
