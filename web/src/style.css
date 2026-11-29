@@ -404,7 +404,8 @@ button.primary:focus-visible { outline: 2px solid var(--accent); outline-offset:
 :root[data-size='small'] { --doc-size: 13.5px; }
 :root[data-size='large'] { --doc-size: 17px; }
 :root[data-width='wide'] { --doc-width: 1120px; }
-:root[data-width='full'] { --doc-width: none; --doc-right: 32px; --doc-left: 48px; }
+/* full keeps a left gutter wide enough for the block handle (add and drag, 66px and its gap) */
+:root[data-width='full'] { --doc-width: none; --doc-right: 40px; --doc-left: 96px; }
 #editor { max-width: var(--doc-width); margin: 0 auto; padding: 8px 0 30vh; }
 #editor.synced { animation: synced 1.2s ease-out; }
 @keyframes synced { from { box-shadow: inset 2px 0 0 var(--accent); } to { box-shadow: inset 2px 0 0 transparent; } }

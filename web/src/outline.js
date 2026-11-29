@@ -10,12 +10,19 @@ export function createOutline(ctx) {
     $('#outline').hidden = !show
     $('#btn-outline').classList.toggle('on', show)
     $('#btn-outline').setAttribute('aria-pressed', String(show))
-    if (!narrowPane.matches) localStorage.setItem('mir-outline', show ? '1' : '0')
+    // storage can be blocked; the panel still opens, it is just not remembered
+    try {
+      if (!narrowPane.matches) localStorage.setItem('mir-outline', show ? '1' : '0')
+    } catch {}
     if (show) render()
   }
 
   function syncPreference() {
-    toggle(!narrowPane.matches && localStorage.getItem('mir-outline') === '1')
+    let open = false
+    try {
+      open = localStorage.getItem('mir-outline') === '1'
+    } catch {}
+    toggle(!narrowPane.matches && open)
   }
   narrowPane.addEventListener('change', syncPreference)
 

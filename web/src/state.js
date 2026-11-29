@@ -27,5 +27,7 @@ app.tabs = (() => {
 })()
 
 export function storeTabs() {
-  localStorage.setItem('mir-tabs', JSON.stringify(app.tabs))
+  try {
+    localStorage.setItem('mir-tabs', JSON.stringify(app.tabs))
+  } catch {}
 }

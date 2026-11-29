@@ -157,6 +157,41 @@ async function main() {
       ),
     }
 
+    // Text size and page width: pick Large and Full in the settings menu, then measure.
+    await send('Emulation.setDeviceMetricsOverride', { width: 1500, height: 900, deviceScaleFactor: 1, mobile: false })
+    const pick = (row, index) =>
+      evaluate(
+        `(() => { if (!document.querySelector('.settings-pop')) document.querySelector('#btn-settings').click(); document.querySelectorAll('[aria-labelledby="set-${row}"] button')[${index}].click(); return true })()`,
+      )
+    const measure = () =>
+      evaluate(
+        `(() => { const pm = document.querySelector('.milkdown .ProseMirror'); const p = pm.querySelector('p'); return { font: getComputedStyle(p).fontSize, h1: getComputedStyle(pm.querySelector('h1')).fontSize, column: Math.round(document.querySelector('#editor').getBoundingClientRect().width), room: document.querySelector('#scroller').clientWidth, overflow: document.documentElement.scrollWidth > innerWidth } })()`,
+      )
+    const standard = await measure()
+    await pick('size', 2)
+    await pick('width', 2)
+    await sleep(150)
+    const full = await measure()
+    // the block handle shows beside the paragraph under the pointer: it must stay on screen
+    const para = await evaluate(
+      `(() => { const r = document.querySelector('.milkdown .ProseMirror p').getBoundingClientRect(); return { x: r.left + 20, y: r.top + r.height / 2 } })()`,
+    )
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: para.x, y: para.y })
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: para.x + 4, y: para.y + 1 })
+    await sleep(500)
+    const handle = await evaluate(
+      `(() => { const h = document.querySelector('.milkdown-block-handle'); if (!h) return null; const r = h.getBoundingClientRect(); return { show: h.dataset.show, left: Math.round(r.left), width: Math.round(r.width) } })()`,
+    )
+    await pick('size', 1)
+    await pick('width', 0)
+    await evaluate(`document.querySelector('#btn-settings').click()`)
+    checks.readingDefault = standard.font === '15px' && standard.column === 860
+    checks.readingLarge = full.font === '17px' && Math.abs(parseFloat(full.h1) - (17 * 26) / 15) < 0.1
+    checks.readingFull = full.column === full.room && !full.overflow
+    checks.readingHandle = !!handle && handle.show !== 'false' && handle.left >= 0 && handle.width > 0
+    if (!checks.readingDefault || !checks.readingLarge || !checks.readingFull || !checks.readingHandle)
+      console.log('reading:', JSON.stringify({ standard, full, handle }))
+
     const bad = Object.entries(checks).filter(([, v]) => !v)
     for (const [name, value] of Object.entries(checks)) console.log(`${value ? 'ok  ' : 'FAIL'} ${name} ${value === true ? '' : `(${value})`}`)
     if (consoleErrors.length) {
