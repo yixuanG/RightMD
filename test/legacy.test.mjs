@@ -48,7 +48,11 @@ async function fakeBridge(t, { header, token = 'old-token', home, dir }) {
       res.end(JSON.stringify(ok ? { ok: true, root: '/', pid: process.pid, quotes: 0 } : { error: 'session token required' }))
     })
     server.listen(0, '127.0.0.1', () => console.log(server.address().port))`
-  const child = spawn(process.execPath, ['-e', source, header, token], { stdio: ['ignore', 'pipe', 'inherit'] })
+  // run as server/index.mjs, the script every earlier bridge was started from
+  const script = path.join(await fs.mkdtemp(path.join(os.tmpdir(), 'old-bridge-')), 'server', 'index.mjs')
+  t.after(() => fs.rm(path.dirname(path.dirname(script)), { recursive: true, force: true }))
+  await write(script, source.replace("const http = require('node:http')", "import http from 'node:http'").replace('process.argv.slice(1)', 'process.argv.slice(2)'))
+  const child = spawn(process.execPath, [script, header, token], { stdio: ['ignore', 'pipe', 'inherit'] })
   t.after(() => {
     if (running(child)) child.kill('SIGKILL')
   })
@@ -320,7 +324,7 @@ test('a pid whose start time changed before the signal is not signaled', async (
   const home = await tempHome(t)
   const old = await fakeBridge(t, { ...generations[0], home })
   let reads = 0
-  const started = async () => `start ${++reads}`
+  const started = async () => `Sun Nov 29 10:15:0${++reads} 2026`
   assert.equal(await stopLegacyBridge(old.port, home, undefined, { find: reports(old.child.pid), started }), false)
   assert.equal(reads, 2)
   assert.ok(running(old.child))
@@ -376,4 +380,28 @@ test('a token file is read through one handle that refuses links and other owner
   assert.equal(await readToken(path.join(home, 'dir')), '')
   execFileSync('mkfifo', [path.join(home, 'fifo')])
   assert.equal(await readToken(path.join(home, 'fifo')), '')
+})
+
+test('only one listener running the bridge script, with a start time ps can print, is stopped', async (t) => {
+  const home = await tempHome(t)
+  const old = await fakeBridge(t, { ...generations[0], home })
+  const pid = old.child.pid
+  // two processes share the socket
+  assert.equal(await stopLegacyBridge(old.port, home, undefined, { find: async () => [pid, process.pid] }), false)
+  // a server of the same user that is not the bridge script
+  assert.equal(await stopLegacyBridge(old.port, home, undefined, { command: async () => 'node -e whatever' }), false)
+  assert.equal(await stopLegacyBridge(old.port, home, undefined, { command: async () => '' }), false)
+  // ps answering with something that is not a start time, even the same thing twice
+  assert.equal(await stopLegacyBridge(old.port, home, undefined, { started: async () => 'garbage' }), false)
+  assert.ok(running(old.child))
+  assert.equal(await stopLegacyBridge(old.port, home), true)
+  assert.ok(await exited(old.child))
+})
+
+test('a server open to anyone is not taken for the current bridge, and the old token stays', async (t) => {
+  const home = await tempHome(t)
+  const open = await rogue(t, home, '.markitright', ['open'])
+  await write(path.join(home, '.rightmd', `token-${open.port}`), 'current-token\n')
+  await migrateLegacyRuntime(home, { log: () => {} })
+  assert.equal(await fs.readFile(path.join(home, '.markitright', `token-${open.port}`), 'utf8'), 'old-token\n')
 })

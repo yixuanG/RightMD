@@ -151,10 +151,10 @@ export function deleteWhole(text: string, start: number, end: number, refs: read
 // A new chip starts a line of its own when text stands before the cursor; that line
 // loses its trailing spaces. An empty or blank box, or a cursor already at the start
 // of a line, takes the chip where it is. Text after the cursor is left as it is. The
-// break is the draft's own: \r\n when the text before the cursor uses it.
+// break is the draft's own: \r\n when the draft uses it.
 export function placeChip(text: string, cursor: number, insert: string): { draft: string; cursor: number } {
   let before = text.slice(0, cursor)
-  const lineBreak = before.includes('\r\n') ? '\r\n' : '\n'
+  const lineBreak = text.includes('\r\n') ? '\r\n' : '\n'
   if (/\S/.test(before) && !/\n[ \t]*$/.test(before)) before = `${before.replace(/[ \t]+$/, '')}${lineBreak}`
   return { draft: before + insert + text.slice(cursor), cursor: before.length + insert.length }
 }
@@ -199,7 +199,8 @@ export async function carryEarlierStaged($: EngineInterface): Promise<void> {
   }
   if (earlier.length) {
     const list = await update($, staged, (list) => {
-      const merged = [...list]
+      // an expired entry of the current name does not stand in the way of a live one
+      const merged = list.filter((s) => now - s.at < STAGED_TTL || !earlier.some((entry) => entry.ref === s.ref))
       for (const entry of earlier) if (!merged.some((s) => s.ref === entry.ref)) merged.push(entry)
       return merged.sort((a, b) => a.at - b.at).slice(-STAGED_MAX)
     })

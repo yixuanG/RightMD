@@ -470,3 +470,36 @@ test('Codex uninstall takes the comment above a subtable it removes', () => {
   const source = '[other]\nx = 1\n\n[mcp_servers.rightmd]\ncommand = "old"\n# about env\n[mcp_servers.rightmd.env]\nFOO = "1"\n\n# keep\n[z]\n'
   assert.equal(editCodexConfig(source, { command: 'node', args: [] }, true), '[other]\nx = 1\n\n\n# keep\n[z]\n')
 })
+
+test('Codex does not give an env name out twice when renaming earlier prefixes', () => {
+  const entry = { command: 'node', args: ['x'] }
+  for (const env of [
+    'env = { MARKITRIGHT_ROOT = "/old", RIGHTMD_ROOT = "/new" }\n',
+    '\n[mcp_servers.markitright.env]\nMARKITRIGHT_ROOT = "/old"\nRIGHTMD_ROOT = "/new"\n',
+    'env.MARKITRIGHT_ROOT = "/old"\nenv.RIGHTMD_ROOT = "/new"\n',
+    'env = { MARKITRIGHT_ROOT = "/a", EDIT_IN_CLAUDE_ROOT = "/b" }\n',
+  ]) {
+    const out = editCodexConfig(`[mcp_servers.markitright]\ncommand = "old"\n${env}`, entry, false)
+    // parses again (no duplicate key) and is stable
+    assert.equal(editCodexConfig(out, entry, false), out, env)
+    assert.equal(out.match(/RIGHTMD_ROOT/g).length, 1, env)
+    assert.equal(editCodexConfig(out, entry, true).trim(), '', env)
+  }
+})
+
+test('Antigravity leaves top-level members alone, keeps large numbers and odd env names', async () => {
+  const { editAntigravityConfig } = await import('../scripts/antigravity-config.mjs')
+  const entry = { command: 'node', args: [] }
+  const top = '{\n  "markitright": { "mine": true },\n  "rightmd": 1\n}\n'
+  const installed = editAntigravityConfig(top, entry, false)
+  assert.deepEqual(JSON.parse(installed).markitright, { mine: true })
+  assert.equal(JSON.parse(installed).rightmd, 1)
+  assert.equal(editAntigravityConfig(installed, entry, true).includes('"mine": true'), true)
+
+  const odd = '{"mcpServers":{"markitright":{"command":"old","big":12345678901234567890,"env":{"__proto__":"x","MARKITRIGHT_ROOT":"/r"}}}}'
+  const out = editAntigravityConfig(odd, entry, false)
+  assert.ok(out.includes('12345678901234567890'))
+  assert.ok(out.includes('"__proto__":"x"') || out.includes('"__proto__": "x"'))
+  assert.ok(out.includes('RIGHTMD_ROOT'))
+  assert.equal(editAntigravityConfig(out, entry, false), out)
+})

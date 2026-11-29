@@ -404,6 +404,8 @@ test('a new chip in a CRLF draft gets a CRLF line break', () => {
   const chip = 'Ⓣ 文字选区 2 '
   const draft = 'first line\r\nsecond line'
   expect(placeChip(draft, draft.length, chip)).toEqual({ draft: `${draft}\r\n${chip}`, cursor: draft.length + 2 + chip.length })
+  // the draft's break also when the cursor stands before its first one
+  expect(placeChip('alpha beta\r\nlast', 5, chip).draft).toBe(`alpha\r\n${chip} beta\r\nlast`)
   // a draft with no line break yet takes \n
   expect(placeChip('one', 3, chip).draft).toBe(`one\n${chip}`)
 })

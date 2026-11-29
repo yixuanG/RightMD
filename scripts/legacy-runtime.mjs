@@ -55,7 +55,7 @@ async function carryConfig(home) {
   }
 }
 
-async function removeRuntime(home, product, currentDir, { log, find, started }) {
+async function removeRuntime(home, product, currentDir, { log, ...probes }) {
   const dir = path.join(home, product.runtimeDir)
   // A link is not followed into, whatever it points at.
   const stat = await fs.lstat(dir).catch(ignoreMissing)
@@ -66,7 +66,7 @@ async function removeRuntime(home, product, currentDir, { log, find, started }) 
   for (const entry of entries) {
     const port = entry.isFile() ? tokenPort(entry.name) : 0
     if (!port) continue
-    const stopped = await stopLegacyBridge(port, home, [product], { find, started })
+    const stopped = await stopLegacyBridge(port, home, [product], probes)
     // The old token is the only key to a bridge still on that port. It goes when the
     // takeover worked, when the port is free, or (in a folder of its own) when the
     // current bridge is the one holding it.
@@ -88,7 +88,8 @@ async function removeRuntime(home, product, currentDir, { log, find, started }) 
 
   entries = await fs.readdir(dir, { withFileTypes: true })
   if (!entries.every((entry) => entry.isFile() && entry.name === BRIDGE_CONFIG_FILE)) return
-  // A config that cannot be read was not carried over: leave it for its owner.
+  // A config that cannot be read was not carried over: leave it for its owner. A
+  // readable one holds only paths the installer wrote, and goes with its folder.
   if (entries.length && !(await readObject(path.join(dir, BRIDGE_CONFIG_FILE)))) return
   for (const { name } of entries) await fs.unlink(path.join(dir, name)).catch(ignoreMissing)
   await fs.rmdir(dir).catch((error) => {
@@ -97,8 +98,8 @@ async function removeRuntime(home, product, currentDir, { log, find, started }) 
 }
 
 // `find` and `started` stand in for the system's answers in tests (see stopLegacyBridge).
-export async function migrateLegacyRuntime(home, { uninstall = false, log = console.log, find, started } = {}) {
+export async function migrateLegacyRuntime(home, { uninstall = false, log = console.log, ...probes } = {}) {
   if (!uninstall) await carryConfig(home)
   const current = await identity(path.join(home, BRIDGE_CONFIG_DIR))
-  for (const product of LEGACY_PRODUCTS) await removeRuntime(home, product, current, { log, find, started })
+  for (const product of LEGACY_PRODUCTS) await removeRuntime(home, product, current, { log, ...probes })
 }

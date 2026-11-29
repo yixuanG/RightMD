@@ -24,12 +24,6 @@ const TOKEN_MAX = 512
 const health = (port, headers = {}, ms = 800) =>
   fetch(`http://${HOST}:${port}/api/health`, { headers, redirect: 'error', signal: AbortSignal.timeout(ms) }).catch(() => null)
 
-const answers = (port) =>
-  health(port, {}, 500).then(async (res) => {
-    await res?.body?.cancel()
-    return !!res
-  })
-
 // Whether anything accepts a connection on the loopback port. Only a refused
 // connection says the port is free; a timeout or any other error counts as held.
 export function portHeld(port, ms = 800) {
@@ -70,6 +64,20 @@ export async function startTime(pid) {
   }
   return ''
 }
+
+// The command line of a process, from ps; '' when ps cannot say.
+export async function commandLine(pid) {
+  for (const ps of ['ps', '/bin/ps', '/usr/bin/ps']) {
+    const out = (await run(ps, ['-o', 'command=', '-p', String(pid)])).trim()
+    if (out) return out
+  }
+  return ''
+}
+
+// Every earlier bridge was started as `node <checkout>/server/index.mjs`.
+const BRIDGE_COMMAND = /(?:^|[\s/\\])server[/\\]index\.mjs(?:\s|$)/
+// ps prints a start time as "Sun Nov 29 10:15:59 2026"; anything else is no answer.
+const START_TIME = /^[A-Za-z]{3} +[A-Za-z]{3} +\d{1,2} +\d\d:\d\d:\d\d +\d{4}$/
 
 // The processes of this user that the system says listen on 127.0.0.1:<port>, the
 // address the probe talks to. A wildcard or IPv6 listener, or another user's, does
@@ -133,6 +141,10 @@ export async function readToken(file) {
 export async function currentBridgeHolds(port, home) {
   const token = await readToken(path.join(home, BRIDGE_CONFIG_DIR, `${BRIDGE_TOKEN_FILE_PREFIX}${port}`))
   if (!token) return false
+  // a server that lets anyone in proves nothing by letting this token in
+  const bare = await health(port)
+  await bare?.body?.cancel()
+  if (bare?.status !== 401) return false
   const res = await health(port, { [BRIDGE_TOKEN_HEADER]: token })
   const said = res?.ok ? await res.json().catch(() => null) : await res?.body?.cancel()
   return said?.ok === true
@@ -140,8 +152,9 @@ export async function currentBridgeHolds(port, home) {
 
 // An earlier bridge on the port, as { pid, started }, or null. It has to turn a
 // request without its token away, accept the token from its own runtime folder, and
-// name a pid that the system also reports as the listener on that port.
-async function legacyBridge(port, product, home, find, started) {
+// name a pid that the system reports as the one listener on that port, running the
+// bridge's own script.
+async function legacyBridge(port, product, home, { find, started, command }) {
   const token = await readToken(path.join(home, product.runtimeDir, `${BRIDGE_TOKEN_FILE_PREFIX}${port}`))
   if (!token) return null
   const bare = await health(port)
@@ -151,19 +164,24 @@ async function legacyBridge(port, product, home, find, started) {
   const said = res?.ok ? await res.json().catch(() => null) : await res?.body?.cancel()
   const pid = said?.ok === true ? said.pid : 0
   if (!Number.isInteger(pid) || pid <= 1 || pid === process.pid || pid === process.ppid) return null
-  if (!(await find(port)).includes(pid)) return null
+  if (!soleListener(await find(port), pid)) return null
+  if (!BRIDGE_COMMAND.test(await command(pid))) return null
   const since = await started(pid)
-  return since ? { pid, started: since } : null
+  return START_TIME.test(since) ? { pid, started: since } : null
 }
 
+// A socket shared by several processes has no single owner to stop.
+const soleListener = (pids, pid) => pids.length === 1 && pids[0] === pid
+
 // Stops a bridge of one earlier product on that port; true once the port is free.
-// `find` and `started` stand in for the system's answers in tests.
-export async function stopLegacyBridge(port, home, products = LEGACY_PRODUCTS, { find = listeners, started = startTime } = {}) {
+// `find`, `started` and `command` stand in for the system's answers in tests.
+export async function stopLegacyBridge(port, home, products = LEGACY_PRODUCTS, probes = {}) {
+  const { find = listeners, started = startTime, command = commandLine } = probes
   for (const product of products) {
-    const found = await legacyBridge(port, product, home, find, started)
+    const found = await legacyBridge(port, product, home, { find, started, command })
     if (!found) continue
-    // The same process, still the listener, right before the signal.
-    if (!(await find(port)).includes(found.pid)) continue
+    // The same process, still the one listener, right before the signal.
+    if (!soleListener(await find(port), found.pid)) continue
     if ((await started(found.pid)) !== found.started) continue
     try {
       process.kill(found.pid, 'SIGTERM')
@@ -172,8 +190,9 @@ export async function stopLegacyBridge(port, home, products = LEGACY_PRODUCTS, {
       if (error.code !== 'ESRCH') continue
     }
     const until = Date.now() + 4000
-    while (Date.now() < until && (await answers(port))) await delay(50)
-    return !(await answers(port))
+    while (Date.now() < until && (await portHeld(port, 300))) await delay(50)
+    // free means the port refuses a connection, not that HTTP went quiet
+    return !(await portHeld(port))
   }
   return false
 }

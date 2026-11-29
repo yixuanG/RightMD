@@ -70,7 +70,8 @@ export function editCodexConfig(input, entry, uninstall) {
       }
     }
     for (const { path, startLine } of values) {
-      if (path[1] === kept && path.length > 3 && OWNED.includes(path[2])) {
+      const inline = path.length === 3 && new RegExp(`^\\s*["']?${path[2]}["']?\\s*=\\s*\\{`).test(lines[startLine - 1])
+      if (path[1] === kept && OWNED.includes(path[2]) && (path.length > 3 || inline)) {
         throw new Error(`line ${startLine}: ${path[2]} of [mcp_servers.${kept}] must be a plain value, not a table`)
       }
     }
@@ -109,10 +110,17 @@ export function editCodexConfig(input, entry, uninstall) {
         const header = ['mcp_servers', PRODUCT_SLUG, ...section.keys.slice(2)].map(tomlKey).join('.')
         rename(section.start, section.open, section.close, section.array ? `[[${header}]]` : `[${header}]`)
       }
-      for (const { path, line, col, end } of keySpans) {
-        if (path[1] !== kept || path.length !== 4 || path[2] !== 'env') continue
+      // A name the env already has, or that an earlier line just took, is not
+      // given out twice: the old-prefixed line stays as it is, still readable.
+      const env = keySpans.filter(({ path }) => path[1] === kept && path.length === 4 && path[2] === 'env')
+      const taken = new Set(env.map(({ path }) => path[3]))
+      for (const { path, line, col, end } of env) {
+        const prefix = LEGACY_ENV_PREFIXES.find((p) => path[3].startsWith(p))
+        if (!prefix || taken.has(ENV_PREFIX + path[3].slice(prefix.length))) continue
         const text = renamedKey(lines[line - 1].slice(col, end))
-        if (text !== null) rename(line - 1, col, end, text)
+        if (text === null) continue
+        taken.add(ENV_PREFIX + path[3].slice(prefix.length))
+        rename(line - 1, col, end, text)
       }
     }
   }
