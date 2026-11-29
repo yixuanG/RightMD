@@ -52,6 +52,10 @@ async function main() {
   await fs.writeFile(`${ROOT}/other.md`, '# Other\n\nAnother file.\n')
   await fs.writeFile(`${ROOT}/legacy.md`, Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a])) // Latin-1, not UTF-8
 
+  await fs.writeFile(`${ROOT}/code.md`, [
+    '# H', '', '```js', 'l1', 'l2', 'l3', 'l4', '```', '',
+    '| Color | Fruit |', '| ----- | ----- |', '| Red | Apple |', '', '```', 'p1', 'p2', '```', '',
+  ].join('\n'))
   await fs.writeFile(`${ROOT}/fence.md`, ['# Heading', '', 'Intro', '', '```js', 'A-->B', '```', ''].join('\n'))
 
   const server = spawn(process.execPath, [path.join(REPO, 'server/index.mjs')], {
@@ -240,7 +244,34 @@ async function main() {
         return document.querySelector('.qp-location')?.textContent === 'fence.md:3-6'
       })()`)
 
-    const bad = Object.entries(checks).filter(([, v]) => !v)
+    // Selections inside a code block or a table report their own source lines.
+    checks.blockQuoteLines = await evaluate(`
+      (async () => {
+        await __mir.openFile(${JSON.stringify(`${ROOT}/code.md`)})
+        const view = __mir.app.crepe.editor.action(ctx => ctx.get('editorView'))
+        const at = {}
+        view.state.doc.descendants((node, pos) => {
+          if (node.type.name === 'code_block') at[node.textContent.slice(0, 2)] = pos + 1
+          if (node.isText && node.text === 'Apple') at.cell = pos
+        })
+        const cases = [
+          ['l1', 0, 5, '4-5'], ['l1', 3, 8, '5-6'], ['l1', 9, 11, '7'], ['l1', 9, 10, '7'],
+          ['l1', 0, 8, '4-6'], ['l1', 0, 11, '3-8'], ['p1', 0, 5, '14-17'], ['p1', 3, 5, '16'],
+          ['cell', 0, 5, '12'],
+        ]
+        const wrong = []
+        for (const [block, from, to, want] of cases) {
+          view.focus()
+          view.dispatch(view.state.tr.setSelection(view.state.selection.constructor.create(view.state.doc, at[block] + from, at[block] + to)))
+          dispatchEvent(new KeyboardEvent('keydown', { key: 'l', metaKey: true, ctrlKey: true }))
+          const got = document.querySelector('.qp-location')?.textContent
+          if (got !== 'code.md:' + want) wrong.push(block + ' ' + from + '-' + to + ' gave ' + got + ', want ' + want)
+          document.querySelector('.qp-location').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+        }
+        return wrong.length ? wrong.join('; ') : true
+      })()`)
+
+    const bad = Object.entries(checks).filter(([, v]) => v !== true && !v || typeof v === 'string' && /gave/.test(v))
     for (const [name, value] of Object.entries(checks)) console.log(`${value ? 'ok  ' : 'FAIL'} ${name} ${value === true ? '' : `(${value})`}`)
     if (consoleErrors.length) {
       console.log('\nconsole errors:')

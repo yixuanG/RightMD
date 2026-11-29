@@ -37,6 +37,16 @@ export function editAntigravityConfig(prior, entry, uninstall) {
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Expected a JSON object in the Antigravity config')
   const servers = Object.hasOwn(data, 'mcpServers') ? data.mcpServers : {}
   if (!servers || typeof servers !== 'object' || Array.isArray(servers)) throw new Error('mcpServers must be a JSON object')
+  // JSON.parse keeps the last of two members with one name, and the edit below
+  // works on the text. Refuse the file when the two would disagree.
+  if (prior.trim()) {
+    const top = members(prior, prior.indexOf('{'))
+    const tables = top.filter(field => field.key === 'mcpServers')
+    const names = tables.length === 1 ? members(prior, tables[0].value).map(field => field.key) : []
+    if (tables.length > 1 || new Set(names).size < names.length) {
+      throw new Error('The Antigravity config has duplicate keys. Remove the duplicates first')
+    }
+  }
   const current = Object.hasOwn(servers, PRODUCT_SLUG)
   const legacy = Object.hasOwn(servers, LEGACY_PRODUCT_SLUG)
   const matches = current && JSON.stringify(servers[PRODUCT_SLUG]) === JSON.stringify(entry)

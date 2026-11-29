@@ -300,8 +300,28 @@ export const normLine = (l) =>
     .replace(/\s+/g, ' ')
     .trim()
 
-// Narrow a block range to the lines that actually contain the quote.
-export function quoteLines(out, fromIdx, toIdx, quoteMd, includesClosingFence = true) {
+// Source lines of the fenced code block that is block `idx`, when its body is
+// exactly `code`: { open, first, close } (close is 0 for an unclosed fence).
+export function codeBlockLines(out, idx, code) {
+  const range = out.blocks[idx]
+  if (!range) return undefined
+  const raw = out.text.slice(range[0], range[1]).replace(/\r\n/g, '\n').replace(/\n+$/, '')
+  const rows = raw.split('\n')
+  const fence = /^ {0,3}(`{3,}|~{3,})/.exec(rows[0])
+  if (!fence) return undefined
+  const closing = new RegExp('^ {0,3}' + fence[1][0] + '{' + fence[1].length + ',}\\s*$')
+  const closed = rows.length > 1 && closing.test(rows[rows.length - 1])
+  const body = rows.slice(1, closed ? -1 : undefined)
+  if (body.join('\n') !== code.replace(/\r\n/g, '\n')) return undefined
+  const open = lineAt(out.text, range[0])
+  return { open, first: open + 1, close: closed ? open + rows.length - 1 : 0 }
+}
+
+const TABLE_RULE = /^\s*\|[\s:|-]*-[\s:|-]*$/
+
+// Narrow a block range to the lines that actually contain the quote. `exact`
+// carries line numbers the caller already knows (an end inside a code block).
+export function quoteLines(out, fromIdx, toIdx, quoteMd, includesClosingFence = true, exact = {}) {
   const b = out.blocks
   if (!b[fromIdx] || !b[toIdx]) return undefined
   let s = b[fromIdx][0]
@@ -309,7 +329,8 @@ export function quoteLines(out, fromIdx, toIdx, quoteMd, includesClosingFence = 
   const selected = quoteMd.split('\n')
   // Milkdown closes an open code block when serializing a partial selection.
   if (!includesClosingFence && /^\s*(?:`{3,}|~{3,})\s*$/.test(selected.at(-1))) selected.pop()
-  const qs = selected.map(normLine).filter(Boolean)
+  // A selection inside a table is serialized with a delimiter row of its own.
+  const qs = selected.filter((line) => !TABLE_RULE.test(line)).map(normLine).filter(Boolean)
   if (qs.length) {
     const first = qs[0].slice(0, 24)
     const last = qs[qs.length - 1].slice(-24)
@@ -343,8 +364,8 @@ export function quoteLines(out, fromIdx, toIdx, quoteMd, includesClosingFence = 
       }
     }
   }
-  const l1 = lineAt(out.text, s)
-  const l2 = lineAt(out.text, e)
+  const l1 = exact.start ?? lineAt(out.text, s)
+  const l2 = Math.max(l1, exact.end ?? lineAt(out.text, e))
   return l1 === l2 ? `${l1}` : `${l1}-${l2}`
 }
 

@@ -25,11 +25,16 @@ export function editCodexConfig(input, entry, uninstall) {
   let cursor = 0
   let updated = bom
   let replaced = false
-  for (const [index, { start, keys }] of sections.entries()) {
+  for (const [index, { start, keys, array }] of sections.entries()) {
+    if (array && keys[0] === 'mcp_servers' && keys.length < 3) {
+      throw new Error(`line ${start + 1}: Use [mcp_servers.<name>] tables instead of an array of MCP servers`)
+    }
     if (keys[0] !== 'mcp_servers' || !managed.has(keys[1])) continue
     updated += lines.slice(cursor, start).join('')
-    cursor = sections[index + 1]?.start ?? lines.length
-    while (cursor > start + 1 && trivia.test(lines[cursor - 1].trimEnd())) cursor--
+    const next = sections[index + 1]
+    cursor = next?.start ?? lines.length
+    // Comments right above the next table belong to it. At the end of the file they are ours.
+    while (next && cursor > start + 1 && trivia.test(lines[cursor - 1].trimEnd())) cursor--
     if (!uninstall && !replaced && keys.length === 2) {
       updated += block
       replaced = true

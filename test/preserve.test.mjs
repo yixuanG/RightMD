@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { lcsMatch, pairEdited, mergeLines, lineDiff, quoteLines, splitFrontmatter } from '../web/src/preserve.js'
+import { lcsMatch, pairEdited, mergeLines, lineDiff, quoteLines, codeBlockLines, splitFrontmatter } from '../web/src/preserve.js'
 
 test('pairEdited pairs edited blocks between LCS anchors', () => {
   const base = ['a', 'b', 'c', 'd']
@@ -124,4 +124,31 @@ test('quoteLines counts the closing fence of a code block the selection ends wit
       assert.equal(quoteLines(out, 0, 0, partial, false), '3-11')
     }
   }
+})
+
+test('codeBlockLines finds the fences and the first code line of a block', () => {
+  const text = '# T\n\n```js\nconst a = 1\nconst b = 2\n```\n\ntail\n'
+  const out = { text, blocks: [[0, 3], [5, 38], [40, 44]] }
+  assert.equal(text.slice(5, 38), '```js\nconst a = 1\nconst b = 2\n```')
+  assert.deepEqual(codeBlockLines(out, 1, 'const a = 1\nconst b = 2'), { open: 3, first: 4, close: 6 })
+  assert.equal(codeBlockLines(out, 1, 'something else'), undefined)
+  assert.equal(codeBlockLines(out, 2, 'tail'), undefined)
+  const open = { text: '```\nx\n', blocks: [[0, 6]] }
+  assert.deepEqual(codeBlockLines(open, 0, 'x'), { open: 1, first: 2, close: 0 })
+})
+
+test('quoteLines takes exact lines over the ones it would guess', () => {
+  const text = '```js\nconst a = 1\nconst b = 2\nconst c = 3\n```\n'
+  const out = { text, blocks: [[0, text.length - 1]] }
+  // The serializer wraps a partial selection in fences of its own.
+  assert.equal(quoteLines(out, 0, 0, '```js\nconst b = 2\n```', false, { start: 3, end: 3 }), '3')
+  assert.equal(quoteLines(out, 0, 0, '```js\nconst c = 3\n```', true, { start: 4, end: 4 }), '4')
+})
+
+test('quoteLines keeps a selection inside a table to its own rows', () => {
+  const text = 'intro\n\n| Color | Fruit |\n| ----- | ----- |\n| Red | Apple |\n| Blue | Plum |\n'
+  const out = { text, blocks: [[0, 5], [7, text.length - 1]] }
+  assert.equal(quoteLines(out, 1, 1, '| Color |\n| ----- |'), '3')
+  assert.equal(quoteLines(out, 1, 1, '| Apple |\n| ----- |'), '5')
+  assert.equal(quoteLines(out, 1, 1, text.slice(7).trim()), '3-6')
 })

@@ -15,8 +15,8 @@ function validDate(value) {
   return clock === undefined || time.test(clock.replace(/(?:[Zz]|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/, ''))
 }
 
-export function readToml(source, onAssignment) {
-  source = source.replaceAll('\r\n', '\n')
+export function readToml(source, onAssignment = () => {}) {
+  source = source.replace(/^\uFEFF/, '').replaceAll('\r\n', '\n')
   const headers = []
   const root = new Map()
   let current = root
@@ -34,7 +34,8 @@ export function readToml(source, onAssignment) {
     return token
   }
   const space = () => take(/[ \t]+/y)
-  const trivia = () => take(/(?:[ \t\n]+|#[^\n]*)+/y)
+  // Comments may hold tabs but no other control characters.
+  const trivia = () => take(/(?:[ \t\n]+|#[^\n\x00-\x08\x0b-\x1f\x7f]*)+/y)
   const fail = (reason) => { throw new Error('line ' + line + ': ' + reason) }
   function eat(token) {
     if (!source.startsWith(token, pos)) return false
@@ -100,7 +101,10 @@ export function readToml(source, onAssignment) {
         scope.set(name, { kind, children })
         return children
       }
-      if (prior?.kind === 'value' || (kind === 'value' && prior && prior.kind !== 'dotted')) fail('conflicting key ' + name)
+      // A dotted key may add to a table that only exists as the parent of a
+      // deeper header, such as b after [a.b.c]. It may not reopen a declared one.
+      const open = prior?.kind === 'dotted' || prior?.kind === 'implicit'
+      if (prior?.kind === 'value' || (kind === 'value' && prior && !open)) fail('conflicting key ' + name)
       if (!prior) scope.set(name, { kind: kind === 'value' ? 'dotted' : 'implicit', children: new Map() })
       scope = scope.get(name).children
     }
@@ -153,13 +157,13 @@ export function readToml(source, onAssignment) {
       const array = eat('[')
       parent = keys()
       if (!eat(array ? ']]' : ']')) fail('not a valid table header')
-      headers.push({ start: line - 1, keys: parent })
+      headers.push({ start: line - 1, keys: parent, array })
       current = define(root, parent, array ? 'array' : 'table')
     } else {
       assignment(current, true)
     }
     space()
-    take(/#[^\n]*/y)
+    take(/#[^\n\x00-\x08\x0b-\x1f\x7f]*/y)
     if (pos < source.length && source[pos] !== '\n') fail('unexpected trailing content')
     trivia()
   }

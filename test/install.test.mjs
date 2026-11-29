@@ -310,3 +310,40 @@ test('Antigravity uninstalls a newly created config to an empty object', async (
     assert.equal(await fs.readFile(f.antigravity, 'utf8'), '{}' + ending)
   }
 })
+
+test('Codex accepts a dotted key that adds to the parent of a deeper table', () => {
+  const entry = { command: 'node', args: ['x'] }
+  for (const source of [
+    '[a.b.c]\nx = 1\n[a]\nb.d = 2\n',
+    '[[a.b.c]]\nx = 1\n[a]\nb.d = 2\n',
+    '[projects."/r".mcp_servers.other]\nenabled = true\n\n[projects."/r"]\ntrust_level = "trusted"\nmcp_servers.another.enabled = false\n',
+  ]) {
+    assert.ok(editCodexConfig(source, entry, false).startsWith(source), source)
+  }
+  // a declared table still cannot be reopened with a dotted key
+  assert.throws(() => editCodexConfig('[a.b]\nx = 1\n[a]\nb.d = 2\n', entry, false), /conflicting key/)
+})
+
+test('Codex refuses control characters in comments and an array of MCP servers', () => {
+  const entry = { command: 'node', args: ['x'] }
+  for (const bad of ['# a \u0000 b\na = 1\n', 'a = 1 # \u007f\n', '# a \r b\na = 1\n', '[[mcp_servers]]\nname = "x"\n']) {
+    assert.throws(() => editCodexConfig(bad, entry, false), /line \d+/, JSON.stringify(bad))
+  }
+  assert.ok(editCodexConfig('# tab\there\na = 1\n', entry, false))
+})
+
+test('Codex uninstall takes the comments that end its own table at the end of the file', () => {
+  const source = '[other]\nx = 1\n\n[mcp_servers.markitright]\ncommand = "old"\n# trailing comment\n'
+  assert.equal(editCodexConfig(source, { command: 'node', args: [] }, true), '[other]\nx = 1\n\n')
+})
+
+test('Antigravity refuses a config with duplicate keys', async () => {
+  const { editAntigravityConfig } = await import('../scripts/antigravity-config.mjs')
+  const entry = { command: 'node', args: [] }
+  for (const source of [
+    '{"mcpServers":{"markitright":{"command":"old"}},"mcpServers":{}}',
+    '{"mcpServers":{"markitright":{"command":"a"},"markitright":{"command":"b"}}}',
+  ]) {
+    for (const uninstall of [false, true]) assert.throws(() => editAntigravityConfig(source, entry, uninstall), /duplicate keys/)
+  }
+})
