@@ -5,6 +5,7 @@ import path from 'node:path'
 
 import { DIST, MAX_BYTES, PORT } from './config.mjs'
 import { httpError } from './errors.mjs'
+import { BRIDGE_WRITE_HEADER } from './product.mjs'
 
 export function send(res, status, body, headers = {}) {
   const isJson = typeof body !== 'string' && !Buffer.isBuffer(body)
@@ -43,7 +44,7 @@ export const readRawBody = collect
 export function guard(req, mutating) {
   const host = (req.headers.host || '').toLowerCase()
   if (host !== `127.0.0.1:${PORT}` && host !== `localhost:${PORT}`) throw httpError(403, 'bad host')
-  if (mutating && req.headers['x-edit-in-claude'] !== '1') throw httpError(403, 'missing x-edit-in-claude header')
+  if (mutating && req.headers[BRIDGE_WRITE_HEADER] !== '1') throw httpError(403, `missing ${BRIDGE_WRITE_HEADER} header`)
 }
 
 const MIME = {

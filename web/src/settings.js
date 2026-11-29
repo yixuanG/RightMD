@@ -1,6 +1,7 @@
-// The settings menu behind the gear button: color theme and interface language.
-// A theme change repaints at once (code blocks and Mermaid diagrams redraw on
-// the 'eic-theme' event). A language change reloads the page, after saving.
+// The settings menu behind the gear button: light/dark, colour scheme and
+// interface language. Appearance and scheme repaint at once and leave the menu
+// open, so choices can be compared (code blocks and Mermaid diagrams redraw on
+// the 'mir-theme' event). A language change reloads the page, after saving.
 import { $, h, toast } from './dom.js'
 import { iconSettings } from './icons.js'
 import { t } from './i18n.js'
@@ -24,6 +25,12 @@ export function createSettings(ctx) {
     applyTheme()
   }
 
+  function setScheme(scheme) {
+    if (scheme === prefs.scheme) return
+    savePrefs({ scheme })
+    applyTheme()
+  }
+
   function setLang(lang) {
     if (lang === prefs.lang) return
     savePrefs({ lang })
@@ -31,7 +38,8 @@ export function createSettings(ctx) {
   }
 
   // A row of mutually exclusive choices, read by screen readers as radio buttons.
-  function segment(label, value, options, onPick) {
+  // Picking marks the choice in place; only `closes` rows dismiss the menu.
+  function segment(label, value, options, onPick, closes = false) {
     return h(
       'div',
       { class: 'set-row' },
@@ -46,8 +54,9 @@ export function createSettings(ctx) {
               class: v === value ? 'on' : '',
               role: 'radio',
               'aria-checked': String(v === value),
-              onclick: () => {
-                close()
+              onclick: (e) => {
+                if (closes) close()
+                else mark(e.currentTarget)
                 onPick(v)
               },
             },
@@ -56,6 +65,13 @@ export function createSettings(ctx) {
         ),
       ),
     )
+  }
+
+  function mark(button) {
+    for (const b of button.parentElement.children) {
+      b.classList.toggle('on', b === button)
+      b.setAttribute('aria-checked', String(b === button))
+    }
   }
 
   function open() {
@@ -68,12 +84,19 @@ export function createSettings(ctx) {
         ['light', t('settings.light')],
         ['dark', t('settings.dark')],
       ], setTheme),
+      // Brand names stay as they are in both languages.
+      segment('scheme', prefs.scheme, [
+        ['auto', t('settings.auto')],
+        ['neutral', t('settings.neutral')],
+        ['claude', 'Claude'],
+        ['codex', 'Codex'],
+      ], setScheme),
       // Language names are shown in their own language, so either can be found.
       segment('language', prefs.lang, [
         ['system', t('settings.system')],
         ['zh', '中文'],
         ['en', 'English'],
-      ], setLang),
+      ], setLang, true),
     )
     document.body.append(pop)
     const r = button.getBoundingClientRect()

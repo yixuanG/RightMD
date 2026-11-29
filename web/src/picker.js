@@ -94,19 +94,20 @@ export function createPicker(ctx) {
         : items
       const shown = matches.slice(0, 60)
       const creatable = /\.(md|markdown|mdx|txt)$/i.test(q) && !items.some((it) => it.rel === q || it.path === q)
-      list.replaceChildren(
-        ...shown.map((it, i) => fileRow(it, () => choose(it.path), i === sel)),
-        creatable
-          ? h(
-              'button',
-              { class: `pick-item create${sel === shown.length ? ' sel' : ''}`, onclick: () => choose(q, true) },
-              t('picker.create', { name: q }),
-            )
-          : null,
-        !shown.length && !creatable
-          ? h('div', { class: 'pick-none', role: 'status' }, q ? t('picker.noMatch') : t('picker.typeToCreate'))
-          : null,
-      )
+      const rows = shown.map((it, i) => fileRow(it, () => choose(it.path), i === sel))
+      if (creatable) {
+        rows.push(
+          h(
+            'button',
+            { class: `pick-item create${sel === shown.length ? ' sel' : ''}`, onclick: () => choose(q, true) },
+            t('picker.create', { name: q }),
+          ),
+        )
+      } else if (!shown.length) {
+        rows.push(h('div', { class: 'pick-none', role: 'status' }, q ? t('picker.noMatch') : t('picker.typeToCreate')))
+      }
+      // Not replaceChildren(..., null): the DOM would print the null as text.
+      list.replaceChildren(...rows)
       list.querySelector('.sel')?.scrollIntoView({ block: 'nearest' })
     }
 

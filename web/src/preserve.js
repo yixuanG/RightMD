@@ -99,7 +99,7 @@ export class Preserver {
       this.ranges = null
       this.unmappedReason = `parse failed: ${err?.message || err}`
     }
-    if (!this.ranges) console.warn('[edit-in-claude] block mapping off:', this.unmappedReason)
+    if (!this.ranges) console.warn('[markitright] block mapping off:', this.unmappedReason)
   }
 
   get isMapped() {

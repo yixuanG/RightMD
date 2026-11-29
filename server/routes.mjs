@@ -8,6 +8,7 @@
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 
+import { issueOpenTicket } from './auth.mjs'
 import { PREVIEW_ARM_MS } from './config.mjs'
 import { httpError } from './errors.mjs'
 import { readBody, send } from './http.mjs'
@@ -15,8 +16,11 @@ import { readFile, writeFile } from './files.mjs'
 import { listMarkdown, resolveFilePath, resolvePath } from './paths.mjs'
 import {
   ackQuotes,
+  composerActive,
   enqueueQuote,
   getRoot,
+  pendingQuotes,
+  quoteByRef,
   recordReport,
   rel,
   setRoot,
@@ -25,6 +29,7 @@ import {
   touchRecent,
 } from './store.mjs'
 import { broadcast, watchFile } from './watch.mjs'
+import { holdsRoot } from './workspace.mjs'
 
 const IMG = {
   '.png': 'image/png',
@@ -36,7 +41,17 @@ const IMG = {
   '.avif': 'image/avif',
 }
 
+function selectionRoot(root = getRoot()) {
+  if (typeof root !== 'string' || !path.isAbsolute(root)) throw httpError(400, 'root must be absolute')
+  return path.resolve(root)
+}
+
 export const routes = [
+  {
+    method: 'POST',
+    path: '/api/open-link',
+    handler: ({ res }) => send(res, 200, { ticket: issueOpenTicket() }),
+  },
   {
     method: 'POST',
     path: '/api/preview-arm',
@@ -49,30 +64,36 @@ export const routes = [
     method: '*',
     path: '/api/health',
     handler: ({ res }) =>
-      send(res, 200, { ok: true, root: getRoot(), pid: process.pid, quotes: state.quotes.length }),
+      send(res, 200, {
+        ok: true, root: getRoot(), pid: process.pid, quotes: state.quotes.length, composer: composerActive(),
+      }),
   },
   {
     method: 'GET',
     path: '/api/state',
-    handler: ({ res }) =>
+    handler: ({ res, url }) =>
       send(res, 200, {
         root: getRoot(),
         current: state.current,
         currentRel: state.current && rel(state.current),
         recent: state.recent.map((a) => ({ path: a, rel: rel(a), name: path.basename(a) })),
+        composer: composerActive(),
+        editors: sseClients.size,
+        pending: pendingQuotes(selectionRoot(url.searchParams.get('root') ?? undefined)).length,
       }),
   },
   {
     method: 'POST',
     path: '/api/root',
     handler: async ({ res, body }) => {
-      const root = (await body()).root
+      const { root, clearCurrent } = (await body()) ?? {}
       // An empty root would resolve to the server's own cwd: refuse it instead.
       if (typeof root !== 'string' || !root.trim()) throw httpError(400, 'root required')
       const dir = path.resolve(root)
       const st = await fsp.stat(dir).catch(() => null)
       if (!st?.isDirectory()) throw httpError(400, 'not a directory')
       setRoot(dir)
+      if (clearCurrent === true && state.current && !holdsRoot(dir, state.current)) state.current = null
       broadcast({ type: 'root', root: dir })
       return send(res, 200, { root: dir })
     },
@@ -105,8 +126,9 @@ export const routes = [
       }
       state.current = abs
       touchRecent(abs)
-      broadcast({ type: 'open', path: abs, rel: rel(abs) })
-      return send(res, 200, { path: abs, rel: rel(abs) })
+      // `editors`: open editor pages that switched to the file on their own
+      const editors = broadcast({ type: 'open', path: abs, rel: rel(abs) })
+      return send(res, 200, { path: abs, rel: rel(abs), editors })
     },
   },
   {
@@ -186,10 +208,37 @@ export const routes = [
         prompt: typeof b.prompt === 'string' ? b.prompt : '',
         lines: typeof b.lines === 'string' ? b.lines : undefined,
         heading: typeof b.heading === 'string' ? b.heading : undefined,
-        mode: b.mode === 'send' ? 'send' : 'insert',
+        mode: ['send', 'clipboard'].includes(b.mode) ? b.mode : 'insert',
       })
-      broadcast({ type: 'quote-queued', id: q.id })
-      return send(res, 200, { id: q.id, queued: state.quotes.length })
+      if (q.mode !== 'clipboard') broadcast({ type: 'quote-queued', id: q.id })
+      return send(res, 200, { id: q.id, queued: state.quotes.length, ref: q.ref })
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/quote',
+    handler: ({ res, url }) => {
+      const ref = url.searchParams.get('ref')
+      if (!ref?.trim()) throw httpError(400, 'ref required')
+      const quote = quoteByRef(ref, selectionRoot(url.searchParams.get('root') ?? undefined))
+      if (!quote) throw httpError(404, 'selection reference not found')
+      return send(res, 200, { quote })
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/quotes/pending',
+    handler: ({ res, url }) => {
+      const root = selectionRoot(url.searchParams.get('root') ?? undefined)
+      return send(res, 200, { quotes: pendingQuotes(root) })
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/quotes/take',
+    handler: async ({ res, body }) => {
+      const root = selectionRoot((await body())?.root)
+      return send(res, 200, { quotes: pendingQuotes(root, { take: true }) })
     },
   },
   {
@@ -198,7 +247,9 @@ export const routes = [
     handler: ({ res, url }) => {
       state.lastPollAt = Date.now()
       state.pollCount += 1
-      state.pollFrom = url.searchParams.get('mod') || 'unknown'
+      const mod = url.searchParams.get('mod')
+      state.pollFrom = mod || 'unknown'
+      if (mod) state.lastComposerPollAt = state.lastPollAt
       return send(res, 200, { quotes: state.quotes })
     },
   },
@@ -273,8 +324,10 @@ export const routes = [
         touchRecent(abs)
         broadcast({ type: 'open', path: abs, rel: rel(abs) })
       }
-      broadcast({ type: 'locate', path: abs, text: String(b.text || ''), lines: b.lines })
-      return send(res, 200, { ok: true })
+      // Sent together with the open above: an editor switching files may miss a locate
+      // that comes in a later request. `editors`: open editor pages it reached.
+      const editors = broadcast({ type: 'locate', path: abs, text: String(b.text || ''), lines: b.lines })
+      return send(res, 200, { ok: true, path: abs, rel: rel(abs), editors })
     },
   },
 ]

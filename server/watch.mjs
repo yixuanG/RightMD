@@ -6,7 +6,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-import { isSelfWrite, sseClients, state } from './store.mjs'
+import { forgetSelfWrites, isSelfWrite, sseClients, state } from './store.mjs'
 import { readFile } from './files.mjs'
 import { resolveFilePath } from './paths.mjs'
 
@@ -57,13 +57,20 @@ async function onFileMaybeChanged(abs) {
     return
   }
   state.lastHash.set(abs, info.hash)
+  // Someone else wrote the file: from here on, content equal to an earlier save of
+  // ours (a restore, an undo by the agent) is their change too, not our echo.
+  forgetSelfWrites(target)
   broadcast({ type: 'file-changed', path: abs, ...info }, abs)
 }
 
+// Returns how many open editors the event reached.
 export function broadcast(event, onlyPath) {
   const data = `data: ${JSON.stringify(event)}\n\n`
+  let reached = 0
   for (const c of sseClients) {
     if (onlyPath && c.path && c.path !== onlyPath) continue
     c.res.write(data)
+    reached += 1
   }
+  return reached
 }

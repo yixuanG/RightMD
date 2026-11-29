@@ -4,16 +4,39 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.2.0] - 2026-11-29
+
+Renamed EditInClaude to **MarkItRight**. The installers replace legacy harness
+registrations and remove the old runtime directory when it contains only product
+files. Browser preferences migrate on first load, and legacy environment variable
+names remain silent fallbacks for this release.
+
+### Added
+
+- Works in any MCP harness, not only Claude Code: a dependency-free stdio MCP server
+  (`md_open`, `md_locate`, `md_status`, `md_selection`) that starts the bridge on
+  first use, and one installer for Claude Code, Codex and Antigravity
+  (`npm run install-harness`).
+- Outside Claude Code, ⌘L copies a short reference (`‹docs/plan.md:12-14›`) and the
+  instruction to the clipboard; the agent reads the passage with `md_selection`.
+- Colour schemes: Neutral, Claude and Codex, each light and dark. "Auto" follows the
+  app the editor sits in. Settings also hold appearance and interface language
+  (English or Chinese).
+- A `markitright` command (`start`, `mcp`, `install`), and a package with no runtime
+  dependencies.
 
 ### Changed
 
-- Quotes no longer paste a `<selection_quote>` block into the prompt box. The box
-  shows a short reference (`‹docs/plan.md:12-14›`) with the instruction, and the
-  passage is attached as context when that prompt is sent.
+- In Claude Code a quote is a chip in the prompt box (`Ⓣ 文字选区`) instead of a pasted
+  `<selection_quote>` block: drawn as a pill, deleted as one unit. A row above the
+  prompt lists the chips; on the desktop a card opens over a chip with the file, the
+  passage, a locate button and a remove button. The passage is attached as context
+  when the prompt is sent.
 - Headings use the system sans font instead of a serif stack.
 - Theme changes (including the system switching light/dark) redraw code blocks
   and Mermaid diagrams in place instead of reloading the page.
+- Interface polish: larger hit targets, consistent focus rings, narrow-pane layout,
+  shorter wording.
 
 ### Fixed
 
@@ -24,10 +47,29 @@ and this project uses [Semantic Versioning](https://semver.org/).
   switching to the server's own working directory.
 - `POST /api/locate` refuses line 0 and reversed ranges.
 - Code-block buttons ("Copy", language search) follow the UI language.
+- The file picker printed "nullnull" under its results.
 
-### Added
+### Added (Claude Desktop)
 
-- Settings menu (theme, language), English UI, Claude-aligned palette.
+- Claude Desktop: the editor is the default Markdown editor of the right-hand pane. A
+  click on a `.md` link in a reply, `/md <path>`, and Claude showing a `.md` file in the
+  file pane open it in the app's built-in browser, at the linked line. `/md --status`
+  opens the status pane.
+- `md_status` reports where the server starts from.
+
+### Fixed (Claude Desktop)
+
+- The mod read `HOME` from `$.process.hookEnv()`, which carries only Claude's own
+  variables, so it never found its config or token and the server did not start. It
+  reads the session environment now, finds the server beside the mod or from the
+  config, and finds a recent Node on its own.
+- `install-mod` replaces the installed copy on every run, so edits to `mod/` reach sessions.
+- Relative images in the first file opened after a page load, or after switching to a
+  file in another folder, resolved against the wrong file (or none) and broke.
+- Opening a file at a line from the chat while the editor showed another file switched
+  files but lost the jump: the mod now sends one `/api/locate`, which answers with the
+  file and how many editors it reached.
+- A jump scrolls again once images above the passage finish loading.
 
 ## [0.1.0] - 2026-11-28
 
@@ -53,5 +95,5 @@ First public snapshot, published as **EditInClaude** (`edit-in-claude`).
 `md-bridge` server still holds port 4517, stop it (`lsof -ti tcp:4517 | xargs kill`)
 and reload the session. The old `~/.claude/md-bridge/` directory can be deleted.
 
-[Unreleased]: https://github.com/yixuanG/edit-in-claude/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/yixuanG/edit-in-claude/releases/tag/v0.1.0
+[0.2.0]: https://github.com/yixuanG/markitright/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/yixuanG/markitright/releases/tag/v0.1.0

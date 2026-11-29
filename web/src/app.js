@@ -37,10 +37,19 @@ export function createApp() {
 
   async function boot() {
     ctx.outline.syncPreference()
-    const want = new URLSearchParams(location.search).get('file')
+    const params = new URLSearchParams(location.search)
+    const want = params.get('file')
     const current = want || (await api.get('/api/state').catch(() => ({}))).current
     if (current) await ctx.files.openFile(current, { notify: !!want })
     else await ctx.empty.show()
+    // ?lines=12 or 12-14 (the chat opened the file at a line): show that range once
+    const lines = params.get('lines')
+    if (lines !== null) {
+      const u = new URL(location.href)
+      u.searchParams.delete('lines')
+      history.replaceState(null, '', u)
+      if (want && /^\d+(-\d+)?$/.test(lines)) requestAnimationFrame(() => ctx.locate.locate('', lines))
+    }
   }
 
   // Handy in devtools and used by the smoke test.

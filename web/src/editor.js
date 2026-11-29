@@ -16,11 +16,11 @@ import { app } from './state.js'
 import { t } from './i18n.js'
 import { isDark } from './prefs.js'
 
-export const hlKey = new PluginKey('eic-highlight')
+export const hlKey = new PluginKey('mir-highlight')
 
 // Code blocks: Crepe's own dark theme in dark mode, CodeMirror's plain one in light.
 const codeTheme = () => (isDark() ? oneDark : [])
-addEventListener('eic-theme', () => app.crepe?.editor.action(setCodeMirrorTheme(codeTheme())))
+addEventListener('mir-theme', () => app.crepe?.editor.action(setCodeMirrorTheme(codeTheme())))
 
 // One decoration slot: an inline range (quote selection) or a set of whole
 // blocks (locate by line range), cleared by dispatching meta = null.
@@ -36,7 +36,7 @@ const highlightPlugin = $prose(
           if (meta?.blocks) {
             return DecorationSet.create(
               tr.doc,
-              meta.blocks.map(([from, to]) => Decoration.node(from, to, { class: 'eic-flash-block' })),
+              meta.blocks.map(([from, to]) => Decoration.node(from, to, { class: 'mir-flash-block' })),
             )
           }
           if (meta) {
@@ -57,13 +57,18 @@ export function createEditor(ctx) {
   }
   const view = () => ctxGet(editorViewCtx)
 
+  // The file the mounted document belongs to. Images resolve against it as they are drawn,
+  // which is during mount, before app.path moves to the new file.
+  let assetBase = ''
+
   function resolveAsset(url) {
-    if (!url || /^(https?:|data:|blob:)/i.test(url) || !app.path) return url
-    return `/api/asset?base=${encodeURIComponent(app.path)}&src=${encodeURIComponent(url)}`
+    if (!url || /^(https?:|data:|blob:)/i.test(url) || !assetBase) return url
+    return `/api/asset?base=${encodeURIComponent(assetBase)}&src=${encodeURIComponent(url)}`
   }
 
-  async function mount(body) {
+  async function mount(body, path) {
     if (app.crepe) await app.crepe.destroy()
+    assetBase = path
     $('#editor').innerHTML = ''
     const crepe = new Crepe({
       root: $('#editor'),
@@ -83,7 +88,7 @@ export function createEditor(ctx) {
         },
         [Crepe.Feature.Toolbar]: {
           buildToolbar: (builder) => {
-            builder.addGroup('eic-ai', 'AI').addItem('eic-quote', {
+            builder.addGroup('mir-ai', 'AI').addItem('mir-quote', {
               icon: iconSpark().outerHTML,
               label: t('ai.edit'),
               active: () => false,

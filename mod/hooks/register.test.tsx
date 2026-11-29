@@ -1,8 +1,12 @@
 import { expect, mock, test } from 'claude-code/testing'
-import { parseLocate, quoteRef } from './register'
+import type { Engine, TestBody } from 'claude-code/testing'
+import { chipRuns, chipSpans, deleteWhole, fileHref, fromFileHref, leadingJson, linkTarget, nodeOk, parseLocate, quoteRef, rewriteLinks } from './register'
+
+type On = Parameters<TestBody>[1]
+type McpCall = { server: string; tool: string; args: Record<string, unknown> }
 
 const toolRow = {
-  plugin: 'edit-in-claude',
+  plugin: 'markitright',
   surface: 'desktop',
   component: 'ToolUse',
   requestId: 'markdown-write',
@@ -16,30 +20,257 @@ const toolRow = {
   },
 } as const
 
-test('successful Markdown writes add a clickable desktop editor link', async ($, on) => {
-  on('state.get', () => ({
-    value: {
-      version: 1,
-      value: { shape: 'status-1', value: { up: true, root: '/workspace', current: '', currentAbs: '', pending: 0 } },
-    },
-  }))
+const upStatus = (extra: Record<string, unknown> = {}) => ({
+  value: {
+    version: 1,
+    value: { shape: 'status-1', value: { up: true, root: '/workspace', current: '', currentAbs: '', pending: 0, ...extra } },
+  },
+})
+
+const ran = (stdout: string, exitCode = 0) => ({
+  value: { stdout, stderr: '', exitCode, isStdoutTruncated: false, isStderrTruncated: false },
+})
+
+// The machine as the mod's lookup sees it: HOME, the plugin's own folder, which files
+// exist, the config file if any, which node binaries run (and their versions), nvm's list.
+type Machine = { root?: string; files?: string[]; config?: object; nodes?: Record<string, string>; nvm?: string[]; env?: Record<string, string> }
+function machine(on: On, m: Machine) {
+  mock.env(on, { HOME: '/home/me', ...m.env })
+  on('process.hookEnv', () => ({ value: (m.root ? { CLAUDE_PLUGIN_ROOT: m.root } : {}) as Record<string, string> }))
+  on('process.run', (_, e) => {
+    const [cmd = '', arg = ''] = e.argv
+    if (cmd === 'test') return ran('', (m.files ?? []).includes(e.argv[2] ?? '') ? 0 : 1)
+    if (cmd === 'cat') {
+      if (!arg.endsWith('config.json')) return ran('test-token')
+      return m.config ? ran(JSON.stringify(m.config)) : ran('', 1)
+    }
+    if (cmd === 'ls') return m.nvm ? ran(m.nvm.join('\n')) : ran('', 1)
+    const version = m.nodes?.[cmd]
+    return version ? ran(`${version}\n`) : ran('', 127)
+  })
+}
+
+// The bridge on 4517 and Claude Desktop's browser and pane tools, as a session in /workspace
+// sees them. `editors` is how many editor pages a switch of file reaches. A test registers
+// its own hooks, then calls `start`.
+function desktopMocks(on: On, opts: { tabs?: { tabId: string; origin: string }[]; editors?: number } = {}) {
+  const calls: McpCall[] = []
+  const posted: { path: string; body: Record<string, unknown> }[] = []
+  const bridge = { editors: opts.editors ?? 0 }
+  mock.clock(on)
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('tool.register', (_, e) => ({ value: { tool: e.name } }))
+  machine(on, { root: '/repo/mod', files: ['/repo/server/index.mjs'], nodes: { node: '24.1.0' } })
+  on('http.fetch', (_, e) => {
+    const pathname = new URL(e.url).pathname
+    const body = typeof e.init?.body === 'string' ? (JSON.parse(e.init.body) as Record<string, unknown>) : {}
+    if (e.init?.method === 'POST') posted.push({ path: pathname, body })
+    let result: unknown = { ok: true }
+    if (pathname === '/api/state') result = { root: '/workspace', current: null, currentRel: null }
+    if (pathname === '/api/quotes') result = { quotes: [] }
+    if (pathname === '/api/current' || pathname === '/api/locate') {
+      const p = String(body.path)
+      const abs = p.startsWith('/') ? p : `/workspace/${p}`
+      result = { ok: true, path: abs, rel: abs.replace('/workspace/', ''), editors: bridge.editors }
+    }
+    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify(result) } }
+  })
+  on('mcp.call', (_, e) => {
+    calls.push({ server: e.server, tool: e.tool, args: e.args })
+    const text =
+      e.tool === 'tabs_context'
+        ? `${JSON.stringify({ browserOpen: !!opts.tabs?.length, tabs: opts.tabs ?? [] }, null, 2)}\nThe Browser pane isn't open yet. Call preview_start or navigate with {"url": "https://…"} to open it.`
+        : 'ok'
+    return { value: { content: [{ type: 'text', text }], isError: false } }
+  })
+  const start = ($: Engine) => $.session.start({ cwd: '/workspace', surface: 'desktop', isInteractive: true })
+  return { calls, posted, bridge, start }
+}
+
+const opened = (calls: McpCall[]) => {
+  const open = calls.find((c) => c.tool === 'preview_start' || c.tool === 'navigate')
+  return open ? new URL(String(open.args.url)) : null
+}
+
+test('successful Markdown writes add a desktop button that opens the file in the right-hand editor', async ($, on) => {
+  const { calls, start } = desktopMocks(on)
+  on('state.get', () => upStatus())
   on('ui.render', { component: 'ToolUse' }, ($, e) => {
     const { Text } = $.ui.resolve(e)
     return <Text>Original tool output</Text>
   })
+  await start($)
 
   const row = await $.ui.mount(toolRow)
   expect(await row.find({ type: 'Text', text: 'Original tool output' })).toBeTruthy()
-  const link = await row.find({ type: 'Link' })
-  expect(link?.props.label).toBe('在 Markdown 编辑器打开')
-  const target = new URL(String(link?.props.href))
-  expect(target.hostname).toBe('localhost')
-  expect(target.searchParams.get('file')).toBe(toolRow.props.input.file_path)
+  expect((await row.find({ type: 'Button', key: 'open-in-editor' }))?.text).toBe('在右侧 Markdown 编辑器打开')
+  await row.press({ key: 'open-in-editor' })
+  const url = opened(calls)
+  expect(url?.hostname).toBe('localhost')
+  expect(url?.searchParams.get('file')).toBe(toolRow.props.input.file_path)
+  expect(url?.searchParams.get('t')).toBe('test-token')
+  expect(calls.at(-1)).toEqual({ server: 'ccd_view', tool: 'show_pane', args: { pane: 'preview' } })
   await row.unmount()
 
   const failed = await $.ui.mount({ ...toolRow, props: { ...toolRow.props, isErrored: true } })
-  expect(await failed.find({ type: 'Link' })).toBe(undefined)
+  expect(await failed.find({ type: 'Button', key: 'open-in-editor' })).toBe(undefined)
   await failed.unmount()
+})
+
+test('a Markdown file linked from a desktop reply opens in the right-hand editor', async ($, on) => {
+  const { calls, posted, start } = desktopMocks(on)
+  on('ui.render', { component: 'AssistantMessage' }, ($, e) => {
+    const { Text } = $.ui.resolve(e)
+    return <Text>native reply</Text>
+  })
+  await start($)
+  const text =
+    'See [plan](docs/plan.md:12) and [a.ts](src/a.ts:3), `[code](x.md)`, ![pic](i.md), [web](https://example.com/README.md) and [notes](<~/设计 方案.md>).'
+  const reply = { plugin: 'markitright', surface: 'desktop', component: 'AssistantMessage', requestId: 'm1' } as const
+  const block = await $.ui.mount({ ...reply, props: { text, isFirstOfReply: true } })
+  const md = await block.find({ type: 'Markdown', key: 'reply' })
+  const plan = 'file:///workspace/docs/plan.md#L12'
+  const code = 'file:///workspace/src/a.ts#L3'
+  const notes = 'file:///home/me/%E8%AE%BE%E8%AE%A1%20%E6%96%B9%E6%A1%88.md'
+  expect(md?.props.text).toBe(
+    `See [plan](${plan}) and [a.ts](${code}), \`[code](x.md)\`, ![pic](i.md), [web](https://example.com/README.md) and [notes](${notes}).`,
+  )
+  expect(md?.props.pressableLinks).toEqual([plan, code, notes])
+
+  await block.press({ key: 'reply', link: { href: plan } })
+  // At a line, one locate both switches the editor and points at the line.
+  expect(posted.filter((p) => p.path === '/api/current')).toEqual([])
+  expect(posted.find((p) => p.path === '/api/locate')?.body).toEqual({ path: '/workspace/docs/plan.md', text: '', lines: '12' })
+  expect(opened(calls)?.searchParams.get('lines')).toBe('12')
+  expect(calls.at(-1)).toEqual({ server: 'ccd_view', tool: 'show_pane', args: { pane: 'preview' } })
+
+  calls.length = 0
+  await block.press({ key: 'reply', link: { href: code } })
+  expect(calls).toEqual([{ server: 'ccd_view', tool: 'show_pane', args: { pane: 'file', path: '/workspace/src/a.ts', line: 3 } }])
+  await block.unmount()
+
+  // No Markdown file linked, or not the desktop: the app draws the block itself.
+  const plain = await $.ui.mount({ ...reply, requestId: 'm2', props: { text: 'Edited [a.ts](src/a.ts).', isFirstOfReply: true } })
+  expect(await plain.find({ type: 'Markdown', key: 'reply' })).toBe(undefined)
+  await plain.unmount()
+  const terminal = await $.ui.mount({ ...reply, surface: 'terminal', requestId: 'm3', props: { text, isFirstOfReply: true } })
+  expect(await terminal.find({ type: 'Markdown', key: 'reply' })).toBe(undefined)
+  await terminal.unmount()
+})
+
+test('a live editor tab is brought to the front; a stale one is reloaded', async ($, on) => {
+  const tab = { tabId: 't1', origin: 'http://localhost:4517' }
+  const { calls, bridge, start } = desktopMocks(on, { tabs: [tab], editors: 0 })
+  await start($)
+  const md = (args: string) =>
+    $.command.run({ command: 'md', args, origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } })
+  await md('docs/a.md')
+  expect(calls.map((c) => c.tool)).toEqual(['tabs_context', 'navigate', 'show_pane'])
+  expect(calls[1]?.args.tabId).toBe('t1')
+
+  calls.length = 0
+  bridge.editors = 1
+  const r = await md('docs/b.md')
+  expect(calls.map((c) => c.tool)).toEqual(['tabs_context', 'tabs_select', 'show_pane'])
+  expect(r.text).toBe('已在右侧编辑器打开 docs/b.md')
+})
+
+test('Claude showing a Markdown file in the file pane gets the editor instead', async ($, on) => {
+  const { calls, start } = desktopMocks(on)
+  let status = upStatus()
+  on('state.get', () => status)
+  on('tool.call', () => ({ result: 'the app file pane' }))
+  await start($)
+  const show = (path: string) => $.tool.call({ tool: 'mcp__ccd_view__show_pane', tool_use_id: `show-${path}`, pane: 'file', path, line: 4 })
+
+  const r = await show('docs/plan.md')
+  expect(r.result).toBe('Opened docs/plan.md in MarkItRight, the Markdown editor docked in the right-hand pane, at line 4.')
+  expect(opened(calls)?.searchParams.get('lines')).toBe('4')
+
+  expect((await show('src/a.ts')).result).toBe('the app file pane')
+  // Another session's folder holds the editor: not Claude's call to move it.
+  status = upStatus({ elsewhere: true })
+  expect((await show('docs/plan.md')).result).toBe('the app file pane')
+})
+
+test('file links parse to absolute paths and lines, and survive the round trip', () => {
+  const cwd = '/workspace/app'
+  expect(linkTarget('docs/plan.md:12-14', cwd, '/home/me')).toEqual({ path: '/workspace/app/docs/plan.md', lines: '12-14' })
+  expect(linkTarget('../README.md#L7', cwd, '/home/me')).toEqual({ path: '/workspace/README.md', lines: '7' })
+  expect(linkTarget('<my notes.md>', cwd, '/home/me')).toEqual({ path: '/workspace/app/my notes.md', lines: undefined })
+  expect(linkTarget('file:///tmp/a%20b.md', cwd, '/home/me')).toEqual({ path: '/tmp/a b.md', lines: undefined })
+  expect(linkTarget('~/x.md', cwd, '/home/me')).toEqual({ path: '/home/me/x.md', lines: undefined })
+  expect(linkTarget('README.md#usage', cwd, '/home/me')).toEqual({ path: '/workspace/app/README.md', lines: undefined })
+  for (const web of ['https://github.com/a/b/README.md', 'mailto:a@b.c', '#heading']) expect(linkTarget(web, cwd, '')).toBe(null)
+
+  const target = { path: "/w/设计 (v2) #1's.md", lines: '3-4' }
+  const href = fileHref(target)
+  expect(href).toBe('file:///w/%E8%AE%BE%E8%AE%A1%20%28v2%29%20%231%27s.md#L3-4')
+  expect(new URL(href).href).toBe(href)
+  expect(fromFileHref(href)).toEqual(target)
+})
+
+test('replies link Markdown only outside code, and keep blocks without it', () => {
+  const fenced = 'Before\n```md\n[a](a.md)\n```\nafter'
+  expect(rewriteLinks(fenced, '/w', '')).toBe(null)
+  expect(rewriteLinks('[[x]](a.md "Title")', '/w', '')).toEqual({ text: '[[x]](file:///w/a.md "Title")', hrefs: ['file:///w/a.md'] })
+  expect(rewriteLinks('[`register.tsx`](src/register.tsx) only', '/w', '')).toBe(null)
+})
+
+test('the bridge is found beside the mod, else from the config, with no setup step', async ($, on) => {
+  const m: Machine = { root: '/repo/mod', files: ['/repo/server/index.mjs'], nodes: { node: '24.1.0' } }
+  machine(on, m)
+  // md_status reports the lookup as it stands now
+  const findLaunch = async () => {
+    const r = await $.tool.run({ tool: 'mcp__markitright__md_status', tool_use_id: 'status' })
+    return (JSON.parse(String(r.result)) as { launch: unknown }).launch
+  }
+  expect(await findLaunch()).toEqual({ node: 'node', server: '/repo/server/index.mjs' })
+
+  // A copy in a session's mods folder has no server beside it: the config names one.
+  m.root = '/home/me/.claude/dev-mods/s1/markitright'
+  m.config = { server: '/repo/server/index.mjs', node: '/opt/node' }
+  m.files = ['/repo/server/index.mjs', '/opt/node']
+  expect(await findLaunch()).toEqual({ node: '/opt/node', server: '/repo/server/index.mjs' })
+
+  // No node on the app's PATH: nvm's newest that is recent enough.
+  m.root = '/repo/mod'
+  m.config = undefined
+  m.files = ['/repo/server/index.mjs']
+  m.nvm = ['v20.1.0', 'v24.22.3', 'v22.3.0']
+  m.nodes = { '/home/me/.nvm/versions/node/v24.22.3/bin/node': '24.22.3' }
+  expect(await findLaunch()).toEqual({ node: '/home/me/.nvm/versions/node/v24.22.3/bin/node', server: '/repo/server/index.mjs' })
+
+  m.nodes = {}
+  expect(await findLaunch()).toHaveProperty('error')
+  m.files = []
+  expect(await findLaunch()).toHaveProperty('error')
+})
+
+test('legacy launch environment works and the new names take precedence', async ($, on) => {
+  machine(on, {
+    env: {
+      EDIT_IN_CLAUDE_SERVER: '/legacy/server.mjs',
+      EDIT_IN_CLAUDE_NODE: '/legacy/node',
+      MARKITRIGHT_NODE: '/current/node',
+    },
+  })
+  const result = await $.tool.run({ tool: 'mcp__markitright__md_status', tool_use_id: 'status' })
+  expect(JSON.parse(String(result.result)).launch).toEqual({ server: '/legacy/server.mjs', node: '/current/node' })
+})
+
+test('the server runs on Node 22.12 or newer', () => {
+  expect(nodeOk('22.12.0')).toBe(true)
+  expect(nodeOk('v24.22.3\n')).toBe(true)
+  expect(nodeOk('22.11.9')).toBe(false)
+  expect(nodeOk('20.19.0')).toBe(false)
+  expect(nodeOk('')).toBe(false)
+})
+
+test('the JSON a desktop tool answers with is read past the prose after it', () => {
+  expect(leadingJson('{\n  "tabs": [{ "origin": "a}b" }]\n}\nCall navigate with {"url": "x"}')).toEqual({ tabs: [{ origin: 'a}b' }] })
+  expect(leadingJson('no json')).toBe(null)
 })
 
 test('locate accepts a quoted path with a line range or excerpt', () => {
@@ -92,15 +323,48 @@ test('md_locate tool forwards top-level path and text arguments to /api/locate',
     }
     return { value: { status: 200, ok: true, headers: {}, text: '{"ok":true}' } }
   })
-  const res = await $.tool.run({ tool: 'mcp__edit-in-claude__md_locate', tool_use_id: 'locate-1', path: 'mod/README.md', text: 'Mermaid 图表' })
+  const res = await $.tool.run({ tool: 'mcp__markitright__md_locate', tool_use_id: 'locate-1', path: 'mod/README.md', text: 'Mermaid 图表' })
   expect(res).toEqual({ result: 'shown in the editor: mod/README.md' })
   expect(located).toEqual({ path: 'mod/README.md', text: 'Mermaid 图表' })
 })
 
-test('quote references are short and numbered when the same passage repeats', () => {
-  expect(quoteRef({ source: 'docs/plan.md', lines: '12-14' })).toBe('‹docs/plan.md:12-14›')
-  expect(quoteRef({ source: 'notes.md' })).toBe('‹notes.md›')
-  expect(quoteRef({ source: 'a.md', lines: '3' }, ['‹a.md:3›'])).toBe('‹a.md:3 #2›')
+test('a quote is a chip label in the box, numbered when others wait', () => {
+  expect(quoteRef()).toBe('Ⓣ 文字选区')
+  expect(quoteRef(['Ⓣ 文字选区'])).toBe('Ⓣ 文字选区 2')
+  expect(quoteRef(['Ⓣ 文字选区', 'Ⓣ 文字选区 2'])).toBe('Ⓣ 文字选区 3')
+})
+
+test('chips are found where they stand, the longer label first', () => {
+  const refs = ['Ⓣ 文字选区', 'Ⓣ 文字选区 2']
+  const text = 'Ⓣ 文字选区 2 对照 Ⓣ 文字选区 改'
+  expect(chipSpans(text, refs)).toEqual([
+    { ref: 'Ⓣ 文字选区 2', start: 0, end: 8 },
+    { ref: 'Ⓣ 文字选区', start: 12, end: 18 },
+  ])
+  // only the second chip is staged: the first label alone is not it
+  expect(chipSpans('Ⓣ 文字选区 2 改', ['Ⓣ 文字选区 2']).map((c) => c.ref)).toEqual(['Ⓣ 文字选区 2'])
+  expect(chipSpans('Ⓣ 文字选区 23', ['Ⓣ 文字选区 2'])).toEqual([])
+  expect(chipSpans('no chip here', refs)).toEqual([])
+})
+
+test('a chip is painted as a pill: padded, tinted, with the draft untouched', () => {
+  const runs = chipRuns('改 Ⓣ 文字选区 这里', ['Ⓣ 文字选区'])
+  expect(runs.map((r) => [r.start, r.end, r.virtualText ?? ''])).toEqual([
+    [2, 2, ' '],
+    [2, 8, ''],
+    [8, 8, ' '],
+  ])
+  expect(runs.every((r) => r.backgroundColor)).toBe(true)
+})
+
+test('a deletion that cuts into a chip takes the whole chip', () => {
+  const refs = ['Ⓣ 文字选区']
+  const text = 'a Ⓣ 文字选区 b'
+  expect(deleteWhole(text, 7, 8, refs)).toEqual({ start: 2, end: 8 }) // Backspace at its end
+  expect(deleteWhole(text, 2, 3, refs)).toEqual({ start: 2, end: 8 }) // Delete at its start
+  expect(deleteWhole(text, 0, 1, refs)).toBe(null) // outside
+  expect(deleteWhole(text, 2, 8, refs)).toBe(null) // already the whole chip
+  expect(deleteWhole(text, 4, 4, refs)).toBe(null) // an insertion
 })
 
 test('an inserted quote shows a reference and is attached when that prompt is sent', async ($, on) => {
@@ -133,13 +397,13 @@ test('an inserted quote shows a reference and is attached when that prompt is se
   })
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await clock.advance(600)
-  expect(box).toBe('‹README.zh-CN.md:13› 字体不要用仿宋')
+  expect(box).toBe('Ⓣ 文字选区 字体不要用仿宋')
   expect(waiting).toBe(false)
 
   await $.prompt.submit({ text: box, wait: false, origin: { kind: 'composer' } })
   await clock.settle()
   expect(sent[0]).toEqual([
-    '<selection_quote source="README.zh-CN.md" heading="## 解决什么问题" lines="13" ref="‹README.zh-CN.md:13›">\n## 解决什么问题\n</selection_quote>',
+    '<selection_quote source="README.zh-CN.md" heading="## 解决什么问题" lines="13" ref="Ⓣ 文字选区">\n## 解决什么问题\n</selection_quote>',
   ])
 
   // Sent once: the same reference typed again brings nothing along.
@@ -209,15 +473,82 @@ test('a direct send carries the whole quote and stages nothing', async ($, on) =
 
 test('an expired staged quote is not attached', async ($, on) => {
   const clock = mock.clock(on)
-  const old = [{ ref: '‹a.md:1›', quote: 'stale passage', at: Date.now() - 25 * 3600 * 1000 }]
-  on('state.get', () => ({ value: { version: 1, value: { shape: 'staged-1', value: old } } }))
+  const old = [{ ref: 'Ⓣ 文字选区', quote: 'stale passage', at: Date.now() - 25 * 3600 * 1000 }]
+  on('state.get', () => ({ value: { version: 1, value: { shape: 'staged-2', value: old } } }))
   let context: readonly string[] = ['unset']
   on('prompt.submit', (_, e) => {
     context = e.context ?? []
     return { text: e.text, context: e.context }
   })
-  await $.prompt.submit({ text: '‹a.md:1› inspect', wait: false, origin: { kind: 'composer' } })
+  await $.prompt.submit({ text: 'Ⓣ 文字选区 inspect', wait: false, origin: { kind: 'composer' } })
   await clock.settle()
   expect(context).toEqual([])
 })
 
+
+const band = (surface: 'desktop' | 'terminal') =>
+  ({
+    plugin: 'markitright',
+    surface,
+    component: 'AbovePrompt',
+    requestId: 'band',
+    props: {
+      hasSurvey: false,
+      isCollapsed: false,
+      isWorking: false,
+      maxRows: 12,
+      bodyColumns: 80,
+      scroll: { offset: 0, bodyRows: 12, totalRows: 0 },
+      view: {},
+    },
+  }) as const
+
+test('the band above the prompt shows each chip with its file, passage and a locate button', async ($, on) => {
+  const chip = { ref: 'Ⓣ 文字选区', quote: 'q', at: Date.now(), source: 'docs/1112-方案.md', lines: '12-14', text: '罗列直播间\n第二行' }
+  const posted: Record<string, unknown>[] = []
+  let box = 'Ⓣ 文字选区 这里应该这样改'
+  // session state as a store: seeded with one staged quote, then holding what is written
+  const held = new Map<string, { version: number; value: unknown }>([
+    ['staged', { version: 1, value: { shape: 'staged-2', value: [chip] } }],
+  ])
+  on('state.get', (_, e, next) => {
+    const value = held.get(e.key)
+    return value ? { value } : next(e)
+  })
+  on('state.set', (_, e) => {
+    const version = (held.get(e.key)?.version ?? 0) + 1
+    held.set(e.key, { version, value: e.value })
+    return { value: { isSet: true, version } }
+  })
+  on('process.hookEnv', () => ({ value: {} }))
+  on('process.run', () => ran('test-token'))
+  on('http.fetch', (_, e) => {
+    if (new URL(e.url).pathname === '/api/locate') posted.push(JSON.parse(typeof e.init?.body === 'string' ? e.init.body : '{}') as Record<string, unknown>)
+    return { value: { status: 200, ok: true, headers: {}, text: '{"ok":true}' } }
+  })
+  on('prompt.read', () => ({ value: { text: box, cursor: box.length } }))
+  on('prompt.fill', (_, e) => {
+    box = e.text
+    return { isFilled: true }
+  })
+
+  for (const surface of ['desktop', 'terminal'] as const) {
+    const row = await $.ui.mount(band(surface))
+    expect(await row.find({ type: 'Text', text: ' Ⓣ 文字选区 ' })).toBeTruthy()
+    await row.press({ key: 'locate-Ⓣ 文字选区' })
+    expect(posted.at(-1)).toEqual({ path: 'docs/1112-方案.md', text: '罗列直播间\n第二行', lines: '12-14' })
+    await row.unmount()
+  }
+
+  // ✕ drops the quote and takes its chip out of the box
+  const row = await $.ui.mount(band('desktop'))
+  await row.press({ key: 'drop-Ⓣ 文字选区' })
+  expect(box).toBe('这里应该这样改')
+  await row.unmount()
+})
+
+test('no staged quote, no band row', async ($) => {
+  const row = await $.ui.mount(band('desktop'))
+  expect(await row.find({ type: 'Text' })).toBe(undefined)
+  await row.unmount()
+})

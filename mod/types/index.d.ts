@@ -5,6 +5,8 @@ export type BridgeStatus = {
   currentAbs: string
   pending: number
   parked?: number
+  // the bridge is rooted outside this session's folder: another session owns the editor
+  elsewhere?: boolean
 }
 
 export type Delivered = {
@@ -21,10 +23,14 @@ export type Staged = {
   ref: string
   quote: string
   at: number
+  // what the chip's card shows and its locate button points at
+  source?: string
+  lines?: string
+  text?: string
 }
 
 declare module 'claude-code' {
   interface PluginState {
-    'edit-in-claude': { status: Shaped<BridgeStatus>; delivered: Shaped<Delivered[]>; staged: Shaped<Staged[]> }
+    'markitright': { status: Shaped<BridgeStatus>; delivered: Shaped<Delivered[]>; staged: Shaped<Staged[]>; shown: Shaped<string[] | null> }
   }
 }

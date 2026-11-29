@@ -18,10 +18,10 @@ npm run build
 Start the server against a folder of Markdown:
 
 ```bash
-EDIT_IN_CLAUDE_ROOT=~/notes npm start
+MARKITRIGHT_ROOT=~/notes npm start
 ```
 
-The first run writes a token to `~/.claude/edit-in-claude/token-4517`. Open
+The first run writes a token to `~/.markitright/token-4517`. Open
 `http://127.0.0.1:4517/?t=<token>` once; the token is exchanged for a cookie
 and dropped from the URL. Without it every `/api` call is `401`, by design.
 
@@ -56,18 +56,18 @@ conflict, symlink, token and relay tests are the contract other people rely on.
 
 ## The mod
 
-The mod is copied into a Claude Code session's dev-mods folder; it is not
-loaded from this checkout directly. After changing `mod/`:
+Claude Code runs an installed copy of the mod. After changing `mod/`:
 
 ```bash
 npm run build
-npm run install-mod                 # newest session
+npm run install-mod                 # all sessions
 npm run install-mod -- --session ID # a specific session
 ```
 
-This copies `mod/` to `~/.claude/dev-mods/<session>/edit-in-claude` and writes
-`~/.claude/edit-in-claude/config.json` (`server` + `node` paths) so the mod can find
-this checkout. A running session picks the change up when the turn ends.
+Both install modes write `~/.markitright/config.json` (`server` + `node` paths)
+so the mod can find this checkout. The `--session` mode copies `mod/` to
+`~/.claude/dev-mods/<session>/markitright`. A running session picks the change
+up when the turn ends or after `/reload-plugins`.
 
 If you only run the server by hand, you do not need the mod at all.
 

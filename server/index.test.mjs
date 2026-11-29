@@ -4,15 +4,15 @@ import fs from 'node:fs/promises'
 import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const PORT = 4600 + Math.floor(Math.random() * 300)
 const B = `http://127.0.0.1:${PORT}`
 const TOKEN = 'test-token-' + Math.random().toString(36).slice(2)
-const T = { 'x-edit-in-claude-token': TOKEN }
-const H = { 'content-type': 'application/json', 'x-edit-in-claude': '1', ...T }
+const T = { 'x-markitright-token': TOKEN }
+const H = { 'content-type': 'application/json', 'x-markitright': '1', ...T }
 let dir, child
 
 const j = async (p, init = {}) => {
@@ -36,14 +36,14 @@ const assertAssetHeaders = (res) => {
 }
 
 before(async () => {
-  dir = await fs.mkdtemp(path.join(os.tmpdir(), 'edit-in-claude-'))
+  dir = await fs.mkdtemp(path.join(os.tmpdir(), 'markitright-'))
   await fs.writeFile(path.join(dir, 'a.md'), '# Title\n\n* one\n* two\n')
   await fs.writeFile(path.join(dir, 'secret.txt'), 'plain text fixture\n')
   await fs.symlink('secret.txt', path.join(dir, 'a-link.md'))
   await fs.symlink('secret.txt', path.join(dir, 'a-link.png'))
-  child = spawn(process.execPath, [path.join(HERE, 'index.mjs')], { env: { ...process.env, EDIT_IN_CLAUDE_PORT: String(PORT), EDIT_IN_CLAUDE_ROOT: dir, EDIT_IN_CLAUDE_TOKEN: TOKEN, HOME: dir } })
+  child = spawn(process.execPath, [path.join(HERE, 'index.mjs')], { env: { ...process.env, MARKITRIGHT_PORT: String(PORT), MARKITRIGHT_ROOT: dir, MARKITRIGHT_TOKEN: TOKEN, HOME: dir } })
   await new Promise((res, rej) => {
-    child.stdout.on('data', (d) => String(d).includes('EDIT_IN_CLAUDE_READY') && res())
+    child.stdout.on('data', (d) => String(d).includes('MARKITRIGHT_READY') && res())
     child.on('exit', rej)
   })
 })
@@ -145,6 +145,23 @@ test('asset responses are sandboxed and SVGs are served inline', async () => {
   }
 })
 
+test('editor state reports a recent composer poll and active SSE connections', async () => {
+  assert.equal((await j('/api/state')).body.composer, false)
+  await j('/api/quotes')
+  assert.equal((await j('/api/state')).body.composer, false)
+  const controller = new AbortController()
+  try {
+    const stream = await fetch(B + '/api/events', { headers: T, signal: controller.signal })
+    assert.equal(stream.status, 200)
+    await j('/api/quotes?mod=test')
+    const { body } = await j('/api/state')
+    assert.equal(body.composer, true)
+    assert.equal(body.editors, 1)
+  } finally {
+    controller.abort()
+  }
+})
+
 test('quote queue: enqueue, list, ack', async () => {
   const q = await post('/api/quote', { source: 'a.md', text: 'forced', prompt: '改成表格', lines: '3', heading: '# Title' })
   assert.equal(q.status, 200)
@@ -156,6 +173,115 @@ test('quote queue: enqueue, list, ack', async () => {
   await post('/api/quotes/ack', { ids: [q.body.id] })
   const after = await j('/api/quotes')
   assert.equal(after.body.quotes.some((x) => x.id === q.body.id), false)
+})
+
+test('clipboard quotes have distinct stable references and skip the composer queue', async () => {
+  const select = (text) => post('/api/quote', { source: 'a.md', text, lines: '2-3', mode: 'clipboard' })
+  const first = await select('first selection')
+  const second = await select('replacement selection')
+  assert.equal(first.status, 200)
+  assert.equal(first.body.ref, '‹a.md:2-3›')
+  assert.notEqual(first.body.ref, second.body.ref)
+  assert.equal(first.body.queued, 0)
+  assert.equal((await j('/api/quotes')).body.quotes.length, 0)
+  const lookup = (ref) => '/api/quote?' + new URLSearchParams({ ref })
+  assert.equal((await j(lookup(first.body.ref))).body.quote.text, 'first selection')
+  assert.equal((await j(lookup(second.body.ref))).body.quote.text, 'replacement selection')
+  assert.equal((await j(lookup('‹missing.md›'))).status, 404)
+  assert.equal((await fetch(B + lookup(first.body.ref))).status, 401)
+  assert.equal((await fetch(B + '/api/quotes/pending')).status, 401)
+  assert.equal((await post('/api/quotes/take', {}, T)).status, 403)
+  await post('/api/quotes/take', { root: dir })
+})
+
+test('taking MCP quotes leaves the composer queue intact and preserves lookup after either delivery', async () => {
+  const create = (lines) => post('/api/quote', { source: 'a.md', text: 'deliver both ways', lines })
+  const mcp = (await create('4')).body
+  const composer = (await create('5')).body
+  const pending = '/api/quotes/pending?' + new URLSearchParams({ root: dir })
+  const peek = await j(pending)
+  assert.equal(peek.status, 200)
+  assert.deepEqual(peek.body.quotes.map((q) => q.id), [mcp.id, composer.id])
+  await post('/api/quotes/ack', { ids: [composer.id] })
+  const taken = await post('/api/quotes/take', { root: dir })
+  assert.deepEqual(taken.body.quotes.map((q) => q.id), [mcp.id])
+  assert.deepEqual((await j(pending)).body.quotes, [])
+  assert.deepEqual((await j('/api/quotes')).body.quotes.map((q) => q.id), [mcp.id])
+  for (const { ref } of [mcp, composer]) {
+    assert.equal((await j('/api/quote?' + new URLSearchParams({ ref }))).body.quote.ref, ref)
+  }
+  await post('/api/quotes/ack', { ids: [mcp.id] })
+})
+
+test('selection lookup and take use the root where each quote was created', async () => {
+  const one = await fs.mkdtemp(path.join(dir, 'workspace-one-'))
+  const two = await fs.mkdtemp(path.join(dir, 'workspace-two-'))
+  try {
+    await post('/api/root', { root: one })
+    const first = (await post('/api/quote', { source: 'a.md', text: 'root one' })).body
+    await post('/api/root', { root: two })
+    const second = (await post('/api/quote', { source: 'a.md', text: 'root two' })).body
+    const legacy = await j('/api/quotes')
+    assert.deepEqual(legacy.body.quotes.map((q) => q.root), [one, two])
+    const ref = '/api/quote?' + new URLSearchParams({ ref: first.ref, root: two })
+    assert.equal((await j(ref)).status, 404)
+    assert.equal((await post('/api/quotes/take', { root: two })).body.quotes[0].ref, second.ref)
+    assert.equal((await post('/api/quotes/take', { root: one })).body.quotes[0].ref, first.ref)
+    await post('/api/quotes/ack', { ids: [first.id, second.id] })
+  } finally {
+    await post('/api/root', { root: dir })
+  }
+})
+
+test('quote history retains the last 50 for 24 hours without evicting queued composer quotes', async (t) => {
+  const store = await import('./store.mjs')
+  const now = Date.now()
+  const clock = t.mock.method(Date, 'now', () => now)
+  const composer = store.enqueueQuote({ source: 'history.md', mode: 'insert' })
+  for (let n = 0; n < 50; n++) store.enqueueQuote({ source: `history-${n}.md`, mode: 'clipboard' })
+  assert.equal(store.quoteByRef(composer.ref, store.getRoot()), undefined)
+  assert.equal(store.pendingQuotes(store.getRoot()).length, 50)
+  assert.deepEqual(store.state.quotes, [composer])
+  clock.mock.mockImplementation(() => now + 24 * 60 * 60 * 1000)
+  assert.deepEqual(store.pendingQuotes(store.getRoot()), [])
+  assert.equal(store.quoteByRef('‹history-0.md›', store.getRoot()), undefined)
+  assert.deepEqual(store.state.quotes, [composer])
+  store.state.lastPollAt = Date.now() - 3000
+  assert.equal(store.composerActive(), false)
+})
+
+test('a reference is never handed to a second passage, even after its quote left the history', async () => {
+  const store = await import('./store.mjs')
+  const first = store.enqueueQuote({ source: 'reuse.md', lines: '1', text: 'old', mode: 'clipboard' })
+  for (let n = 0; n < 50; n++) store.enqueueQuote({ source: `reuse-${n}.md`, mode: 'clipboard' })
+  assert.equal(store.quoteByRef(first.ref, store.getRoot()), undefined)
+  const again = store.enqueueQuote({ source: 'reuse.md', lines: '1', text: 'new', mode: 'clipboard' })
+  assert.notEqual(again.ref, first.ref)
+  assert.equal(store.quoteByRef(first.ref, store.getRoot()), undefined)
+  assert.equal(store.quoteByRef(again.ref, store.getRoot()).text, 'new')
+})
+
+test('content equal to an earlier save of ours is an echo only until someone else writes', async () => {
+  const store = await import('./store.mjs')
+  store.rememberSelfWrite('/tmp/self.md', 'hash-a')
+  assert.equal(store.isSelfWrite('/tmp/self.md', 'hash-a'), true)
+  store.forgetSelfWrites('/tmp/self.md') // what the watcher does on an outside change
+  assert.equal(store.isSelfWrite('/tmp/self.md', 'hash-a'), false)
+})
+
+test('an authenticated open link exchanges a single-use ticket for the editor cookie', async () => {
+  assert.equal((await post('/api/open-link', {}, T)).status, 403)
+  const ticket = await post('/api/open-link', {})
+  assert.equal(ticket.status, 200)
+  assert.notEqual(ticket.body.ticket, TOKEN)
+  const url = B + '/?' + new URLSearchParams({ t: ticket.body.ticket, file: 'a.md', lines: '2' })
+  assert.equal((await fetch(url, { method: 'HEAD', redirect: 'manual' })).status, 401)
+  const first = await fetch(url, { redirect: 'manual' })
+  assert.equal(first.status, 302)
+  assert.equal(first.headers.get('location'), '/?file=a.md&lines=2')
+  const cookie = first.headers.getSetCookie()[0].split(';')[0]
+  assert.equal((await fetch(B + '/api/state', { headers: { cookie } })).status, 200)
+  assert.equal((await fetch(url, { redirect: 'manual' })).status, 401)
 })
 
 test('SSE reports external edits but not our own writes', async () => {
@@ -197,6 +323,18 @@ test('open/current broadcasts and can create a new file', async () => {
   assert.equal(await fs.readFile(path.join(dir, 'notes/new.md'), 'utf8'), '')
   const st = await j('/api/state')
   assert.equal(st.body.current, path.join(dir, 'notes/new.md'))
+})
+
+test('open/current says how many open editors switched to the file', async () => {
+  const ctrl = new AbortController()
+  const res = await fetch(`${B}/api/events`, { signal: ctrl.signal, headers: T })
+  const drained = res.body.pipeTo(new WritableStream()).catch(() => {})
+  await sleep(200)
+  assert.equal((await post('/api/current', { path: 'a.md' })).body.editors, 1)
+  ctrl.abort()
+  await drained
+  await sleep(200)
+  assert.equal((await post('/api/current', { path: 'a.md' })).body.editors, 0)
 })
 
 test('a second window saving from a stale baseHash right after another window saved -> 409', async () => {
@@ -244,7 +382,7 @@ test('concurrent PUTs on one path are serialized: one wins, the other gets 409, 
   const { body: after } = await j('/api/file?path=c.md')
   assert.equal(after.hash, ok[0].body.hash)
   assert.match(disk, /^writer [1-4]\n$/)
-  const leftovers = (await fs.readdir(dir)).filter((n) => n.includes('.edit-in-claude-'))
+  const leftovers = (await fs.readdir(dir)).filter((n) => n.includes('.markitright-'))
   assert.deepEqual(leftovers, [])
 })
 
@@ -258,11 +396,11 @@ test('locate refuses an empty passage and accepts text or a line range', async (
 test('api calls without the session token, or with a wrong one, are refused', async () => {
   const none = await fetch(B + '/api/state')
   assert.equal(none.status, 401)
-  const wrong = await fetch(B + '/api/state', { headers: { 'x-edit-in-claude-token': 'nope' } })
+  const wrong = await fetch(B + '/api/state', { headers: { 'x-markitright-token': 'nope' } })
   assert.equal(wrong.status, 401)
   const sse = await fetch(B + '/api/events')
   assert.equal(sse.status, 401)
-  const write = await fetch(B + '/api/quote', { method: 'POST', headers: { 'content-type': 'application/json', 'x-edit-in-claude': '1' }, body: JSON.stringify({ text: 'x' }) })
+  const write = await fetch(B + '/api/quote', { method: 'POST', headers: { 'content-type': 'application/json', 'x-markitright': '1' }, body: JSON.stringify({ text: 'x' }) })
   assert.equal(write.status, 401)
 })
 
@@ -273,6 +411,7 @@ test('the /?t= link trades the token for a strict HttpOnly cookie that then auth
   assert.equal(r.status, 302)
   assert.equal(r.headers.get('location'), '/?file=a.md')
   const cookie = r.headers.getSetCookie()[0]
+  assert.ok(cookie.startsWith(`mir_${PORT}=`))
   assert.match(cookie, /HttpOnly/)
   assert.match(cookie, /SameSite=Strict/)
   const st = await fetch(B + '/api/state', { headers: { cookie: cookie.split(';')[0] } })
@@ -280,7 +419,7 @@ test('the /?t= link trades the token for a strict HttpOnly cookie that then auth
 })
 
 test('the server writes its token to a 0600 file under HOME', async () => {
-  const file = path.join(dir, '.claude', 'edit-in-claude', `token-${PORT}`)
+  const file = path.join(dir, '.markitright', `token-${PORT}`)
   assert.equal((await fs.readFile(file, 'utf8')).trim(), TOKEN)
   assert.equal((await fs.stat(file)).mode & 0o777, 0o600)
 })
@@ -296,6 +435,7 @@ test('locate in another file makes it current and accepts a line range alone', a
   await fs.writeFile(path.join(dir, 'other.md'), '# Other\n\nline three\n')
   const r = await post('/api/locate', { path: 'other.md', lines: '3' })
   assert.equal(r.status, 200)
+  assert.deepEqual(r.body, { ok: true, path: path.join(dir, 'other.md'), rel: 'other.md', editors: 0 })
   const st = await j('/api/state')
   assert.equal(st.body.current, path.join(dir, 'other.md'))
 })
@@ -381,13 +521,13 @@ test('the CLI starts when the entry point is reached through a symlink', async (
   await fs.symlink(path.join(HERE, 'index.mjs'), link)
   const port = PORT + 4
   const child = spawn(process.execPath, [link], {
-    env: { ...process.env, EDIT_IN_CLAUDE_PORT: String(port), EDIT_IN_CLAUDE_ROOT: dir, HOME: dir },
+    env: { ...process.env, MARKITRIGHT_PORT: String(port), MARKITRIGHT_ROOT: dir, HOME: dir },
   })
   try {
     await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('no EDIT_IN_CLAUDE_READY')), 5000)
+      const timer = setTimeout(() => reject(new Error('no MARKITRIGHT_READY')), 5000)
       child.stdout.on('data', (d) => {
-        if (String(d).includes('EDIT_IN_CLAUDE_READY')) {
+        if (String(d).includes('MARKITRIGHT_READY')) {
           clearTimeout(timer)
           resolve()
         }
@@ -405,11 +545,11 @@ test('the CLI starts when the entry point is reached through a symlink', async (
 test('keep-alive relay on an assigned preview port gates access and forwards quotes to the primary bridge', async () => {
   const relayPort = PORT + 1
   const relay = spawn(process.execPath, [path.join(HERE, 'index.mjs'), '--keep-alive'], {
-    env: { ...process.env, PORT: String(relayPort), EDIT_IN_CLAUDE_PORT: String(PORT), EDIT_IN_CLAUDE_ROOT: dir, HOME: dir },
+    env: { ...process.env, PORT: String(relayPort), MARKITRIGHT_PORT: String(PORT), MARKITRIGHT_ROOT: dir, HOME: dir },
   })
   try {
     await new Promise((res, rej) => {
-      relay.stdout.on('data', (d) => String(d).includes('EDIT_IN_CLAUDE_RELAY') && res())
+      relay.stdout.on('data', (d) => String(d).includes('MARKITRIGHT_RELAY') && res())
       relay.on('exit', rej)
     })
     assert.equal((await fetch(`http://127.0.0.1:${relayPort}/api/state`)).status, 401)
@@ -424,7 +564,7 @@ test('keep-alive relay on an assigned preview port gates access and forwards quo
     const cookie = claim.cookie.split(';')[0]
     const q = await fetch(`http://127.0.0.1:${relayPort}/api/quote`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-edit-in-claude': '1', cookie },
+      headers: { 'content-type': 'application/json', 'x-markitright': '1', cookie },
       body: JSON.stringify({ source: 'a.md', text: 'relayed quote', prompt: 'via preview' }),
     })
     assert.equal(q.status, 200)
@@ -449,7 +589,7 @@ test('saving keeps the original file permissions', async () => {
 
 test('SSE reports an edit made through the real path of a symlinked file', async () => {
   // Outside the root, so no watcher on the root directory can see it by accident.
-  const elsewhere = await fs.mkdtemp(path.join(os.tmpdir(), 'edit-in-claude-target-'))
+  const elsewhere = await fs.mkdtemp(path.join(os.tmpdir(), 'markitright-target-'))
   await fs.writeFile(path.join(elsewhere, 'real.md'), 'one\n')
   await fs.symlink(path.join(elsewhere, 'real.md'), path.join(dir, 'via-link.md'))
   await j('/api/file?path=via-link.md')
@@ -503,3 +643,13 @@ test('/api/locate refuses line 0 and reversed ranges', async () => {
   assert.equal((await post('/api/locate', { path: 'a.md', lines: '1-2' })).status, 200)
 })
 
+
+test('bridge configuration reads legacy environment variables only when the new names are absent', () => {
+  const config = fileURLToPath(new URL('./config.mjs', import.meta.url))
+  const args = ['--input-type=module', '-e', 'const { PORT, ROOT, TOKEN } = await import(process.argv[1]); console.log(JSON.stringify({ PORT, ROOT, TOKEN }))', config]
+  const legacy = { EDIT_IN_CLAUDE_PORT: '4581', EDIT_IN_CLAUDE_ROOT: '/legacy', EDIT_IN_CLAUDE_TOKEN: 'old' }
+  const current = { MARKITRIGHT_PORT: '4582', MARKITRIGHT_ROOT: '/current', MARKITRIGHT_TOKEN: '' }
+  const read = (env) => JSON.parse(execFileSync(process.execPath, args, { env, encoding: 'utf8' }))
+  assert.deepEqual(read(legacy), { PORT: 4581, ROOT: '/legacy', TOKEN: 'old' })
+  assert.deepEqual(read({ ...legacy, ...current }), { PORT: 4582, ROOT: '/current', TOKEN: '' })
+})

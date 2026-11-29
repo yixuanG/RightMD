@@ -11,6 +11,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { BRIDGE_ENV, BRIDGE_ENV_PREFIX, PRODUCT_SLUG } from '../server/product.mjs'
+
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const CHROME =
   process.env.CHROME_PATH ||
@@ -25,8 +27,8 @@ const CHROME =
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const PORT = 4530 + Math.floor(Math.random() * 60)
 const Token = 'smoke-' + Math.random().toString(36).slice(2)
-const ROOT = path.join(os.tmpdir(), `edit-in-claude-smoke-${process.pid}`)
-const PROFILE = path.join(os.tmpdir(), `edit-in-claude-chrome-${process.pid}`)
+const ROOT = path.join(os.tmpdir(), `${PRODUCT_SLUG}-smoke-${process.pid}`)
+const PROFILE = path.join(os.tmpdir(), `${PRODUCT_SLUG}-chrome-${process.pid}`)
 
 function die(message) {
   console.error(`smoke: ${message}`)
@@ -51,7 +53,13 @@ async function main() {
 
   const server = spawn(process.execPath, [path.join(REPO, 'server/index.mjs')], {
     cwd: REPO,
-    env: { ...process.env, EDIT_IN_CLAUDE_PORT: String(PORT), EDIT_IN_CLAUDE_ROOT: ROOT, EDIT_IN_CLAUDE_TOKEN: Token },
+    env: {
+      ...process.env,
+      HOME: ROOT,
+      [BRIDGE_ENV.port]: String(PORT),
+      [BRIDGE_ENV.root]: ROOT,
+      [BRIDGE_ENV.token]: Token,
+    },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   const chrome = spawn(
@@ -62,6 +70,7 @@ async function main() {
       `--user-data-dir=${PROFILE}`,
       '--no-first-run',
       '--no-default-browser-check',
+      '--use-mock-keychain', // Keep test cookies out of the system keychain on macOS.
       '--disable-gpu',
       'about:blank',
     ],
@@ -78,7 +87,7 @@ async function main() {
 
   try {
     await new Promise((resolve, reject) => {
-      server.stdout.on('data', (d) => String(d).includes('EDIT_IN_CLAUDE_READY') && resolve())
+      server.stdout.on('data', (d) => String(d).includes(`${BRIDGE_ENV_PREFIX}_READY`) && resolve())
       server.stderr.on('data', (d) => process.stderr.write(`[server] ${d}`))
       server.on('exit', (code) => reject(new Error(`server exited ${code}`)))
     })
@@ -128,7 +137,7 @@ async function main() {
 
     const checks = {
       shell: await evaluate(`!!document.querySelector('#shell')`),
-      boot: await evaluate(`!!(window.__eic && window.__eic.save && window.__eic.locate)`),
+      boot: await evaluate(`!!(window.__mir && window.__mir.save && window.__mir.locate)`),
       editor: await evaluate(`document.querySelector('.milkdown')?.innerText.includes('First paragraph') ?? false`),
       source: await evaluate(
         `(() => { const s = document.querySelector('#source'); document.querySelector('#btn-source').click(); const ok = s.textContent.includes('# Notes'); document.querySelector('#btn-source').click(); return ok })()`,
@@ -137,14 +146,14 @@ async function main() {
         `(() => { document.querySelector('#btn-outline').click(); const n = document.querySelectorAll('.ol-item').length; document.querySelector('#btn-outline').click(); return n })()`,
       ),
       switchFile: await evaluate(
-        `window.__eic.openFile(${JSON.stringify(`${ROOT}/other.md`)}).then(() => document.querySelector('#fname').textContent)`,
+        `window.__mir.openFile(${JSON.stringify(`${ROOT}/other.md`)}).then(() => document.querySelector('#fname').textContent)`,
       ),
       tabs: await evaluate(`!document.querySelector('#tabs').hidden && document.querySelectorAll('.tab').length`),
       picker: await evaluate(
         `(() => { document.querySelector('#btn-files').click(); const ok = !!document.querySelector('#file-search'); document.querySelector('dialog.modal-wrap')?.close(); return ok })()`,
       ),
       locate: await evaluate(
-        `(async () => { await window.__eic.openFile(${JSON.stringify(`${ROOT}/notes.md`)}); window.__eic.locate('Second paragraph here.', ''); await new Promise(r => setTimeout(r, 80)); return !!document.querySelector('.eic-flash') })()`,
+        `(async () => { await window.__mir.openFile(${JSON.stringify(`${ROOT}/notes.md`)}); window.__mir.locate('Second paragraph here.', ''); await new Promise(r => setTimeout(r, 80)); return !!document.querySelector('.mir-flash') })()`,
       ),
     }
 
