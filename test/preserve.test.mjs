@@ -120,7 +120,8 @@ test('quoteLines counts the closing fence of a code block the selection ends wit
       const quote = lines.slice(2).join('\n')
       assert.equal(quoteLines(out, 0, 0, quote), '3-12', JSON.stringify([eol, tail]))
       // a selection that stops inside the diagram does not reach the fence
-      assert.equal(quoteLines(out, 0, 0, lines.slice(2, 11).join('\n')), '3-11')
+      const partial = quote.replace('A-->B', 'A-') // The serializer still closes its fence.
+      assert.equal(quoteLines(out, 0, 0, partial, false), '3-11')
     }
   }
 })

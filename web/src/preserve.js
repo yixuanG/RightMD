@@ -301,12 +301,15 @@ export const normLine = (l) =>
     .trim()
 
 // Narrow a block range to the lines that actually contain the quote.
-export function quoteLines(out, fromIdx, toIdx, quoteMd) {
+export function quoteLines(out, fromIdx, toIdx, quoteMd, includesClosingFence = true) {
   const b = out.blocks
   if (!b[fromIdx] || !b[toIdx]) return undefined
   let s = b[fromIdx][0]
   let e = Math.max(s, b[toIdx][1] - 1)
-  const qs = quoteMd.split('\n').map(normLine).filter(Boolean)
+  const selected = quoteMd.split('\n')
+  // Milkdown closes an open code block when serializing a partial selection.
+  if (!includesClosingFence && /^\s*(?:`{3,}|~{3,})\s*$/.test(selected.at(-1))) selected.pop()
+  const qs = selected.map(normLine).filter(Boolean)
   if (qs.length) {
     const first = qs[0].slice(0, 24)
     const last = qs[qs.length - 1].slice(-24)
@@ -326,7 +329,7 @@ export function quoteLines(out, fromIdx, toIdx, quoteMd) {
       // Lines of marks alone (a closing code fence) match no words, so the quote's own
       // trailing ones are counted and the range taken that many such lines further.
       const marks = (line) => line.trim() && !normLine(line)
-      const raw = quoteMd.split('\n').filter((line) => line.trim())
+      const raw = selected.filter((line) => line.trim())
       let owed = 0
       while (owed < raw.length && marks(raw[raw.length - 1 - owed])) owed++
       const rest = region.slice(z).split('\n')

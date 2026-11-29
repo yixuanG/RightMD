@@ -157,7 +157,8 @@ export function createEditor(ctx) {
       $to.index(0) - ($to.parentOffset === 0 && $to.depth === 1 && $to.index(0) > fromIdx ? 1 : 0),
     )
     const out = output()
-    const lines = quoteLines(out, fromIdx, toIdx, text)
+    const includesClosingFence = $to.parent.type.name !== 'code_block' || $to.parentOffset === $to.parent.content.size
+    const lines = quoteLines(out, fromIdx, toIdx, text, includesClosingFence)
     let heading
     const doc = v.state.doc
     for (let i = fromIdx; i >= 0; i--) {

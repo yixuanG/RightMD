@@ -52,6 +52,8 @@ async function main() {
   await fs.writeFile(`${ROOT}/other.md`, '# Other\n\nAnother file.\n')
   await fs.writeFile(`${ROOT}/legacy.md`, Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a])) // Latin-1, not UTF-8
 
+  await fs.writeFile(`${ROOT}/fence.md`, ['# Heading', '', 'Intro', '', '```js', 'A-->B', '```', ''].join('\n'))
+
   const server = spawn(process.execPath, [path.join(REPO, 'server/index.mjs')], {
     cwd: REPO,
     env: {
@@ -197,6 +199,21 @@ async function main() {
     checks.notUtf8ReadOnly = await evaluate(
       `(async () => { await window.__mir.openFile(${JSON.stringify(`${ROOT}/legacy.md`)}); const pm = document.querySelector('.milkdown .ProseMirror'); const locked = pm.getAttribute('contenteditable') === 'false' && !document.querySelector('#banner').hidden; await window.__mir.openFile(${JSON.stringify(`${ROOT}/notes.md`)}); return locked && document.querySelector('.milkdown .ProseMirror').getAttribute('contenteditable') === 'true' && document.querySelector('#banner').hidden })()`,
     )
+
+    checks.partialFenceQuote = await evaluate(`
+      (async () => {
+        await __mir.openFile(${JSON.stringify(`${ROOT}/fence.md`)})
+        const view = __mir.app.crepe.editor.action(ctx => ctx.get('editorView'))
+        let from, to
+        view.state.doc.forEach((node, offset) => {
+          if (node.textContent === 'Intro') from = offset + 1
+          if (node.type.name === 'code_block') to = offset + 1 + 'A-'.length
+        })
+        view.focus()
+        view.dispatch(view.state.tr.setSelection(view.state.selection.constructor.create(view.state.doc, from, to)))
+        dispatchEvent(new KeyboardEvent('keydown', { key: 'l', metaKey: true, ctrlKey: true }))
+        return document.querySelector('.qp-location')?.textContent === 'fence.md:3-6'
+      })()`)
 
     const bad = Object.entries(checks).filter(([, v]) => !v)
     for (const [name, value] of Object.entries(checks)) console.log(`${value ? 'ok  ' : 'FAIL'} ${name} ${value === true ? '' : `(${value})`}`)
