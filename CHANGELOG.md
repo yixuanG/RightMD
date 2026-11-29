@@ -14,7 +14,6 @@ variables `RIGHTMD_*`, and the HTTP headers `x-rightmd` and `x-rightmd-token`.
 Running the installer on a machine with MarkItRight or EditInClaude leaves one
 RightMD install:
 
-- The band above the prompt shows each selection as its mark and number (`Ⓣ 2`); the prompt box keeps the full label.
 - The RightMD Claude plugin is installed first; only once that succeeded are the
   `markitright` and `edit-in-claude` plugins and marketplaces uninstalled and their
   session copies removed. A failed install leaves the earlier one in place.
@@ -68,6 +67,7 @@ after `RIGHTMD_*`. Saved browser preferences keep their storage key.
 
 ### Changed
 
+- The band above the prompt shows each selection as its mark and number (`Ⓣ 2`); the prompt box keeps the full label.
 - Claude Code: a new quote chip starts a line of its own when the prompt box already holds text before the cursor, and the line above it keeps no trailing space. The line break matches the draft's own (`\r\n` in a CRLF draft). Removing a chip that stood alone on its line takes the line with it.
 - Claude Desktop: the quote card no longer keeps four empty rows above the chips. It is drawn only while a chip or the card is under the pointer, with the file name, a two-line excerpt, and locate and remove at the bottom right.
 
