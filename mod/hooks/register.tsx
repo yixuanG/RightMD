@@ -162,11 +162,14 @@ export function placeChip(text: string, cursor: number, insert: string): { draft
 export function dropChip(text: string, at: Span): { text: string; cursor: number } {
   let start = at.start
   let end = text[at.end] === ' ' ? at.end + 1 : at.end
-  const lineStart = start === 0 || text[start - 1] === '\n'
-  const lineEnd = end === text.length || text[end] === '\n'
+  // a line break is \n or \r\n
+  const breakAfter = text.startsWith('\r\n', end) ? 2 : text[end] === '\n' ? 1 : 0
+  const breakBefore = text.endsWith('\r\n', start) ? 2 : text[start - 1] === '\n' ? 1 : 0
+  const lineStart = start === 0 || breakBefore > 0
+  const lineEnd = end === text.length || breakAfter > 0
   if (lineStart && lineEnd) {
-    if (start > 0) start -= 1
-    else if (end < text.length) end += 1
+    if (start > 0) start -= breakBefore
+    else end += breakAfter
   }
   const next = text.slice(0, start) + text.slice(end)
   return { text: next, cursor: Math.min(start, next.length) }

@@ -14,7 +14,7 @@
 // (~/.claude/plugins/cache/...), so an edit to mod/ reaches sessions only through a fresh
 // install: run this again, then /reload-plugins in an open session. Session copies (from
 // --session or an older release) would load a second time, so they are removed. So is an
-// install under an earlier name (RightMD, EditInClaude): plugin, marketplace and copies.
+// install under an earlier name (MarkItRight, EditInClaude): plugin, marketplace and copies.
 //
 // One session: the copy is staged first, so a failed install leaves the previous one.
 import { spawnSync } from 'node:child_process'

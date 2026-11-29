@@ -19,7 +19,9 @@ export function createEvents(ctx) {
     source.onmessage = (m) => onEvent(JSON.parse(m.data))
     source.onerror = () => {
       // a 401 closes an EventSource for good; ask once so the banner explains why
-      if (source.readyState === EventSource.CLOSED) api.get('/api/health').catch(() => {})
+      if (source.readyState === EventSource.CLOSED) {
+        api.get('/api/health').catch(() => auth.lost && setStatus(t('status.unauthorized'), 'warn'))
+      }
       setStatus(auth.lost ? t('status.unauthorized') : t('status.reconnecting'), 'warn')
       dropped = true
     }

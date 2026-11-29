@@ -56,6 +56,8 @@ async function removeRuntime(home, product) {
 
   entries = await fs.readdir(dir, { withFileTypes: true })
   if (!entries.every((entry) => entry.isFile() && entry.name === BRIDGE_CONFIG_FILE)) return
+  // A config that cannot be read was not carried over: leave it for its owner.
+  if (entries.length && !(await readObject(path.join(dir, BRIDGE_CONFIG_FILE)))) return
   for (const { name } of entries) await fs.unlink(path.join(dir, name)).catch(ignoreMissing)
   await fs.rmdir(dir).catch((error) => {
     if (error.code !== 'ENOENT' && error.code !== 'ENOTEMPTY') throw error

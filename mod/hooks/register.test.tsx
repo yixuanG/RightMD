@@ -411,6 +411,10 @@ test('removing a chip alone on its line leaves no empty line', () => {
   // with an instruction after it, the line stays and keeps the instruction
   expect(drop(`x\nⓉ 文字选区 3 fix it`, 'Ⓣ 文字选区 3')).toEqual({ text: 'x\nfix it', cursor: 2 })
   expect(drop('改 Ⓣ 文字选区 3 这里', 'Ⓣ 文字选区 3')).toEqual({ text: '改 这里', cursor: 2 })
+  // a draft with CRLF line breaks loses the whole break, not half of it
+  expect(drop('first line\r\nⓉ 文字选区 2 ', 'Ⓣ 文字选区 2')).toEqual({ text: 'first line', cursor: 10 })
+  expect(drop('Ⓣ 文字选区 2 \r\nⓉ 文字选区 3 next', 'Ⓣ 文字选区 2')).toEqual({ text: 'Ⓣ 文字选区 3 next', cursor: 0 })
+  expect(drop('line1\r\nⓉ 文字选区 2\r\nline3', 'Ⓣ 文字选区 2')).toEqual({ text: 'line1\r\nline3', cursor: 5 })
 })
 
 test('a second quote lands on a new line with its chip painted and the cursor after it', async ($, on) => {

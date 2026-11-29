@@ -185,3 +185,66 @@ test('settings carry over from the newest earlier runtime folder, never over cur
   await migrateLegacyRuntime(home)
   assert.equal(await exists(target), false)
 })
+
+// A server on the port that is not an earlier bridge, with a token file left behind.
+async function rogue(t, home, dir, body) {
+  const source = `
+    const http = require('node:http')
+    const reply = process.argv[1]
+    const server = http.createServer((req, res) => {
+      res.writeHead(reply === 'strict' && !req.headers['x-markitright-token'] ? 401 : 200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ ok: true, pid: Number(process.argv[2]) || process.pid }))
+    })
+    server.listen(0, '127.0.0.1', () => console.log(server.address().port))`
+  const child = spawn(process.execPath, ['-e', source, ...body], { stdio: ['ignore', 'pipe', 'inherit'] })
+  t.after(() => {
+    if (running(child)) child.kill('SIGKILL')
+  })
+  const [line] = await once(createInterface({ input: child.stdout }), 'line')
+  const port = Number(line)
+  await write(path.join(home, dir, `token-${port}`), 'old-token\n')
+  return { child, port }
+}
+
+test('a server that answers any request is not taken for an earlier bridge', async (t) => {
+  const { stopLegacyBridge } = await import('../server/legacy-bridge.mjs')
+  const home = await tempHome(t)
+  const open = await rogue(t, home, '.markitright', ['open'])
+  assert.equal(await stopLegacyBridge(open.port, home), false)
+  assert.ok(running(open.child))
+})
+
+test('a pid the listener does not own is never signaled', async (t) => {
+  const { stopLegacyBridge } = await import('../server/legacy-bridge.mjs')
+  const home = await tempHome(t)
+  const victim = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
+  t.after(() => {
+    if (running(victim)) victim.kill('SIGKILL')
+  })
+  for (const pid of [victim.pid, 1]) {
+    const liar = await rogue(t, home, '.markitright', ['strict', String(pid)])
+    assert.equal(await stopLegacyBridge(liar.port, home), false)
+    assert.ok(running(liar.child))
+  }
+  assert.ok(running(victim))
+})
+
+test('a token file that is a link is not read', async (t) => {
+  const { stopLegacyBridge } = await import('../server/legacy-bridge.mjs')
+  const home = await tempHome(t)
+  const old = await fakeBridge(t, { header: 'x-markitright-token', token: 'old-token' })
+  const secret = path.join(home, 'secret')
+  await write(secret, 'old-token\n')
+  await fs.mkdir(path.join(home, '.markitright'), { recursive: true })
+  await fs.symlink(secret, path.join(home, '.markitright', `token-${old.port}`))
+  assert.equal(await stopLegacyBridge(old.port, home), false)
+  assert.ok(running(old.child))
+})
+
+test('an old config that cannot be read stays where it is', async (t) => {
+  const home = await tempHome(t)
+  await write(path.join(home, '.markitright', 'config.json'), '{broken')
+  const { migrateLegacyRuntime } = await import('../scripts/legacy-runtime.mjs')
+  await migrateLegacyRuntime(home)
+  assert.equal(await fs.readFile(path.join(home, '.markitright', 'config.json'), 'utf8'), '{broken')
+})
