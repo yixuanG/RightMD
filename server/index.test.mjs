@@ -299,6 +299,10 @@ test('an authenticated open link exchanges a single-use ticket for the editor co
   const cookie = first.headers.getSetCookie()[0].split(';')[0]
   assert.equal((await fetch(B + '/api/state', { headers: { cookie } })).status, 200)
   assert.equal((await fetch(url, { redirect: 'manual' })).status, 401)
+  // the page that is already in may reload with its spent ticket still in the address
+  const reload = await fetch(url, { redirect: 'manual', headers: { cookie } })
+  assert.equal(reload.status, 302)
+  assert.equal(reload.headers.get('location'), '/?file=a.md&lines=2')
 })
 
 test('SSE reports external edits but not our own writes', async () => {

@@ -297,6 +297,19 @@ async function main() {
         return app.savedText.includes('\\r\\n') && app.preserver.output(view.state.doc).text === app.savedText
       })()`)
 
+    // The address carries a ticket that lets another browser in ("Open in Chrome").
+    checks.openLink = await evaluate(`
+      (async () => {
+        for (let i = 0; i < 40 && !new URL(location.href).searchParams.get('t'); i++) await new Promise(r => setTimeout(r, 50))
+        return location.href
+      })()`).then(async (href) => {
+      if (!new URL(href).searchParams.get('t')) return false
+      const res = await fetch(href, { redirect: 'manual' })
+      const cookie = res.headers.getSetCookie()[0]?.split(';')[0]
+      if (res.status !== 302 || !cookie) return false
+      return (await fetch(`http://localhost:${PORT}/api/state`, { headers: { cookie } })).status === 200
+    })
+
     const bad = Object.entries(checks).filter(([, v]) => v !== true && !v || typeof v === 'string' && /gave/.test(v))
     for (const [name, value] of Object.entries(checks)) console.log(`${value ? 'ok  ' : 'FAIL'} ${name} ${value === true ? '' : `(${value})`}`)
     if (consoleErrors.length) {
