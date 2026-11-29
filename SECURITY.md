@@ -127,10 +127,9 @@ still holds after the takeover failed: that file is the only key to the bridge
 still running there, so it is kept for the next try.
 
 A bridge of the current name is never signaled: after an upgrade within RightMD,
-the running bridge keeps serving until its session ends. The installer keeps the
-files of the version before the one it installs (see below), so a bridge started
-from that version keeps its editor files; one started from an older copy under
-`~/.rightmd/app` that no host names any more can lose them.
+the running bridge keeps serving until its session ends. An install never removes
+an earlier version's files (see below), so a bridge started from one keeps its
+editor files.
 
 ## What the installer writes
 
@@ -151,10 +150,11 @@ None of these paths point into npm's cache:
 - The `node` registered is the one running the install, unless that one is in
   npm's cache: then it is the first Node.js 22.12 or newer on `PATH` outside it.
   With none, the install stops before it changes anything.
-- The installer removes only its own complete version folders: not the one it
-  installed, not one a host's registration names, and not the most recently
-  installed of the others. `rightmd uninstall` removes them once no host names
-  any. Anything else in `~/.rightmd/app` is left alone.
+- An install removes nothing from `~/.rightmd/app` but its own staging folder.
+  `rightmd uninstall` removes the installer's complete version folders once no
+  host names any. Anything else in `~/.rightmd/app`, including a version folder
+  without `.rightmd-complete`, is left alone; one standing where a version has to
+  go stops the install.
 
 If the Claude plugin's upgrade fails after the earlier version's registration
 was taken out (the `claude` CLI does not take the same marketplace name from a

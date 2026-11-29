@@ -27,11 +27,10 @@
 //    holding our marker are ever removed. Anything else in the folder is never read
 //    into, replaced or deleted. A version's path taken by anything that is not our
 //    complete copy (a file, a link, a folder without our marker) stops the install.
-// 4. A version folder goes only when it is not the version just installed, no host
-//    registration names it, and it is not the most recently installed of the others
-//    (one previous version is always kept: it also covers a service still running from
-//    it, however it was started). An uninstall removes folders only once no host
-//    names any, and removes ~/.rightmd/app only if that leaves it empty.
+// 4. An install never removes a version folder: an older one may be serving an open
+//    editor, or be named by a host this run did not touch, and another install may be
+//    registering it at that very moment. An uninstall removes them once no host names
+//    any, and removes ~/.rightmd/app only if that leaves it empty.
 // 5. The node registered must be durable as well: see durableNode.
 import { spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -238,9 +237,8 @@ export function appVersionOf(home, file) {
   return rel.split(path.sep)[0]
 }
 
-// After an install (keep: the version it registered, if a copy) or an uninstall
-// (everything: true, once no host names a copy): removes the copies rule 4 lets go.
-// `referenced` holds the version names the hosts' registrations name.
+// After an uninstall, once no host names a copy: removes our complete copies (rule 3)
+// and the folder itself if that leaves it empty. An install removes nothing.
 export async function collectApps(home, { keep = null, referenced = new Set(), everything = false } = {}) {
   const apps = await listApps(home)
   const others = apps.filter((app) => app.version !== keep)

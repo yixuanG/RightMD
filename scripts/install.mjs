@@ -276,15 +276,12 @@ async function main() {
   if (!options.dryRun && !process.exitCode && targets.some((name) => name !== 'claude')) {
     await migrateLegacyRuntime(options.home, { uninstall: options.uninstall })
   }
-  // Copies under ~/.rightmd/app that no host names any more go (see app-home.mjs, rule
-  // 4): after an install, all but the one installed and the previous one; after an
-  // uninstall, all of them, once no host names any.
-  if (!options.dryRun && !process.exitCode) {
+  // Copies under ~/.rightmd/app are never removed by an install: an older one may be
+  // serving an open editor, or be named by a host this run did not touch. They go
+  // with an uninstall, once no host names any (see app-home.mjs, rule 4).
+  if (!options.dryRun && !process.exitCode && options.uninstall) {
     const referenced = await registeredVersions(options, config)
-    const fromCopy = appVersionOf(options.home, base) === PRODUCT_VERSION
-    const removed = options.uninstall
-      ? referenced.size ? [] : await collectApps(options.home, { everything: true })
-      : await collectApps(options.home, { keep: fromCopy ? PRODUCT_VERSION : null, referenced })
+    const removed = referenced.size ? [] : await collectApps(options.home, { everything: true })
     for (const dir of removed) console.log(`removed ${dir}: no host uses it`)
   }
 }

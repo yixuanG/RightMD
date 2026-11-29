@@ -50,9 +50,8 @@ after `RIGHTMD_*`. Saved browser preferences keep their storage key.
   (npx), the installer first copies the package to `~/.rightmd/app/<version>/` and
   registers every harness from there, so the paths in the hosts' configs survive
   npm cleaning its cache. A complete version folder is reused, never rewritten; an
-  install keeps every version a host still names and the one before it, and leaves
-  anything else in `~/.rightmd/app` alone; uninstall removes the copies once no host
-  names them. A node that itself sits in npm's cache is not registered: the first
+  install removes no earlier version and leaves anything else in `~/.rightmd/app`
+  alone; uninstall removes the copies once no host names them. A node that itself sits in npm's cache is not registered: the first
   Node.js 22.12 or later on `PATH` outside it is, and with none the install stops
   before changing anything. A global install or a checkout registers its own folder,
   as before.

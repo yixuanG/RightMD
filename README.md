@@ -78,7 +78,7 @@ rightmd install --dry-run         # print what would change
 rightmd uninstall                 # remove the integrations (takes --harness too)
 ```
 
-The configs name the Node binary that ran the installer (if that one sits in npm's cache, the first Node.js 22.12 or later on your `PATH` instead). If you remove that Node version, run the installer again. To upgrade, run the install command of a newer version: the version it replaces stays in `~/.rightmd/app` as the previous one, and older copies that no harness uses any more go.
+The configs name the Node binary that ran the installer (if that one sits in npm's cache, the first Node.js 22.12 or later on your `PATH` instead). If you remove that Node version, run the installer again. To upgrade, run the install command of a newer version: earlier versions stay in `~/.rightmd/app` (about 9 MB each) so nothing still running from them loses its files; `rightmd uninstall` removes them all, or delete an old version folder yourself once nothing uses it.
 
 ### Install from source
 

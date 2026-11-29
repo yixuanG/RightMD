@@ -310,10 +310,10 @@ test('an upgrade for one host leaves the version the other hosts still use', asy
   f.ok(f.run(two, 'all'))
   assert.equal(JSON.parse(await f.read(f.paths.markets)).rightmd.source.path, f.copy('0.3.1'))
   assert.equal(await exists(f.copy('0.3.0')), true)
-  // a third version: 0.3.1 is now the previous one, and 0.3.0 goes
+  // a third version: an install removes no earlier copy, named by a host or not
   const three = await npxPackage(f.dir, '0.3.2', 'three')
   f.ok(f.run(three, 'all'))
-  assert.deepEqual((await listApps(f.home)).map((a) => a.version), ['0.3.2', '0.3.1'])
+  assert.deepEqual((await listApps(f.home)).map((a) => a.version).sort(), ['0.3.0', '0.3.1', '0.3.2'])
 })
 
 for (const order of [['claude', 'codex', 'antigravity'], ['antigravity', 'codex', 'claude']]) {
