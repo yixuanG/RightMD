@@ -1,4 +1,4 @@
-# MarkItRight mod for Claude Code
+# RightMD mod for Claude Code
 
 The Claude Code integration (CLI and Desktop). Other harnesses use the MCP server
 in `adapters/mcp/` instead; see [docs/harnesses.md](../docs/harnesses.md).
@@ -73,7 +73,7 @@ flowchart LR
 
 - Binds 127.0.0.1 only and checks the Host header (DNS-rebinding guard).
 - API calls and the change stream need this server's session token. Writes also
-  need the `x-markitright: 1` header.
+  need the `x-rightmd: 1` header.
 - Only `.md` / `.markdown` / `.mdx` / `.txt`. Symlinks are checked against their
   real target. Image responses are CSP-sandboxed.
 - Saves compare hashes: if the file changed on disk, the save is refused and the
@@ -89,7 +89,7 @@ claude plugin test mod     # mod hook tests
 ```
 
 `install-mod` installs the plugin for every session at user scope, from this checkout
-as a local marketplace, and writes `~/.markitright/config.json` (absolute
+as a local marketplace, and writes `~/.rightmd/config.json` (absolute
 paths to `server` and `node`). Claude Code runs the plugin from a copy it makes at
 install time, so after editing `mod/` run `install-mod` again, then `/reload-plugins`
 in an open session. `install-mod -- --session <id>` copies `mod/` into one session's
@@ -104,11 +104,11 @@ The Desktop right-pane preview needs a launch configuration. Copy
 `runtimeArgs` are relative to that root, and `runtimeExecutable` must be a
 `node` that resolves from the app's environment (use the absolute path when your
 `node` comes from a version manager). The `md-editor-test` profile in the
-example uses `/tmp/markitright-test` as its workspace.
+example uses `/tmp/rightmd-test` as its workspace.
 
 If the checkout is somewhere else, point the mod at it directly:
 
 ```
-MARKITRIGHT_SERVER=/path/to/repo/server/index.mjs
-MARKITRIGHT_NODE=/path/to/node
+RIGHTMD_SERVER=/path/to/repo/server/index.mjs
+RIGHTMD_NODE=/path/to/node
 ```

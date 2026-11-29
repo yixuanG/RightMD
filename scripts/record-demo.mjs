@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Reproducible demo GIF recorder for MarkItRight.
+// Reproducible demo GIF recorder for RightMD.
 //
 // Starts a throwaway local bridge on an ephemeral port (4530-4588), launches
 // headless Chrome over the DevTools protocol in light mode, drives the real

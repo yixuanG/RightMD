@@ -17,7 +17,7 @@ body:
     id: logs
     attributes:
       label: Logs
-      description: Server output, browser console errors, or the MarkItRight pane text.
+      description: Server output, browser console errors, or the RightMD pane text.
       render: shell
   - type: input
     id: versions

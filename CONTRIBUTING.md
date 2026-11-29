@@ -18,10 +18,10 @@ npm run build
 Start the server against a folder of Markdown:
 
 ```bash
-MARKITRIGHT_ROOT=~/notes npm start
+RIGHTMD_ROOT=~/notes npm start
 ```
 
-The first run writes a token to `~/.markitright/token-4517`. Open
+The first run writes a token to `~/.rightmd/token-4517`. Open
 `http://127.0.0.1:4517/?t=<token>` once; the token is exchanged for a cookie
 and dropped from the URL. Without it every `/api` call is `401`, by design.
 
@@ -64,9 +64,9 @@ npm run install-mod                 # all sessions
 npm run install-mod -- --session ID # a specific session
 ```
 
-Both install modes write `~/.markitright/config.json` (`server` + `node` paths)
+Both install modes write `~/.rightmd/config.json` (`server` + `node` paths)
 so the mod can find this checkout. The `--session` mode copies `mod/` to
-`~/.claude/dev-mods/<session>/markitright`. A running session picks the change
+`~/.claude/dev-mods/<session>/rightmd`. A running session picks the change
 up when the turn ends or after `/reload-plugins`.
 
 If you only run the server by hand, you do not need the mod at all.

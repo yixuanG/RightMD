@@ -1,4 +1,4 @@
-// MarkItRight mod for Claude Code.
+// RightMD mod for Claude Code.
 // - starts the local bridge server (server/index.mjs) for the session
 // - drains the editor's selection-quote queue into the main prompt box
 //   ($.prompt.fill) or sends it straight away ($.prompt.submit). The box gets a
@@ -22,17 +22,17 @@ import type { EngineInterface, McpToolResult, PromptDecoration, Register } from 
 import type { BridgeStatus, Delivered, Staged } from '../types'
 import { readLaunchEnv } from './bridge-env.mjs'
 
-const PANE = 'markitright'
+const PANE = 'rightmd'
 const RUNTIME_DIR = `.${PANE}`
-const SERVER_ENV = 'MARKITRIGHT_SERVER'
-const NODE_ENV = 'MARKITRIGHT_NODE'
+const SERVER_ENV = 'RIGHTMD_SERVER'
+const NODE_ENV = 'RIGHTMD_NODE'
 const WRITE_HEADER = `x-${PANE}`
 const TOKEN_HEADER = `${WRITE_HEADER}-token`
 const PORT = 4517
 const BASE = `http://127.0.0.1:${PORT}`
 const H = { 'content-type': 'application/json', [WRITE_HEADER]: '1' }
 const POLL_MS = 600
-const BUILD = 'v12'
+const BUILD = 'v14'
 const TOOL = 'md_status'
 const EDITABLE_FILE = /\.(md|markdown|mdx|txt)$/i
 // Files this editor opens in place of the desktop app's own file pane. Plain text stays there.
@@ -44,19 +44,19 @@ const VIEW = 'ccd_view'
 const EDITOR_ORIGIN = new RegExp(`^http://(localhost|127\\.0\\.0\\.1):${PORT}$`)
 
 const status = atom(
-  { plugin: 'markitright', key: 'status' } as const,
+  { plugin: 'rightmd', key: 'status' } as const,
   { up: false, root: '', current: '', currentAbs: '', pending: 0 } as BridgeStatus,
   { shape: 'status-1' },
 )
-const delivered = atom({ plugin: 'markitright', key: 'delivered' } as const, [] as Delivered[], {
+const delivered = atom({ plugin: 'rightmd', key: 'delivered' } as const, [] as Delivered[], {
   shape: 'delivered-1',
 })
 // References put in the prompt box, waiting for the prompt that carries them.
 // Kept in session state so a mod reload does not lose a quote already shown.
-const staged = atom({ plugin: 'markitright', key: 'staged' } as const, [] as Staged[], { shape: 'staged-2' })
+const staged = atom({ plugin: 'rightmd', key: 'staged' } as const, [] as Staged[], { shape: 'staged-2' })
 // The chips now standing in the prompt box, in the order they appear; null until the
 // box has been seen (then the band shows every staged quote).
-const shown = atom({ plugin: 'markitright', key: 'shown' } as const, null as string[] | null, { shape: 'shown-1' })
+const shown = atom({ plugin: 'rightmd', key: 'shown' } as const, null as string[] | null, { shape: 'shown-1' })
 const STAGED_MAX = 20
 const STAGED_TTL = 24 * 60 * 60 * 1000
 
@@ -148,6 +148,67 @@ export function deleteWhole(text: string, start: number, end: number, refs: read
   return { start: Math.min(start, ...cut.map((c) => c.start)), end: Math.max(end, ...cut.map((c) => c.end)) }
 }
 
+// A new chip starts a line of its own when text stands before the cursor; that line
+// loses its trailing spaces. An empty or blank box, or a cursor already at the start
+// of a line, takes the chip where it is. Text after the cursor is left as it is. The
+// break is the draft's own: \r\n when the draft uses it.
+export function placeChip(text: string, cursor: number, insert: string): { draft: string; cursor: number } {
+  let before = text.slice(0, cursor)
+  const lineBreak = text.includes('\r\n') ? '\r\n' : '\n'
+  if (/\S/.test(before) && !/\n[ \t]*$/.test(before)) before = `${before.replace(/[ \t]+$/, '')}${lineBreak}`
+  return { draft: before + insert + text.slice(cursor), cursor: before.length + insert.length }
+}
+
+// Takes a chip out of the draft with the space after it. A chip alone on its line
+// takes the line break with it, so no empty line is left behind.
+export function dropChip(text: string, at: Span): { text: string; cursor: number } {
+  let start = at.start
+  let end = text[at.end] === ' ' ? at.end + 1 : at.end
+  // a line break is \n or \r\n
+  const breakAfter = text.startsWith('\r\n', end) ? 2 : text[end] === '\n' ? 1 : 0
+  const breakBefore = text.endsWith('\r\n', start) ? 2 : text[start - 1] === '\n' ? 1 : 0
+  const lineStart = start === 0 || breakBefore > 0
+  const lineEnd = end === text.length || breakAfter > 0
+  if (lineStart && lineEnd) {
+    if (start > 0) start -= breakBefore
+    else end += breakAfter
+  }
+  const next = text.slice(0, start) + text.slice(end)
+  return { text: next, cursor: Math.min(start, next.length) }
+}
+
+// The same lists as stored by the earlier names of this plugin (MarkItRight 0.2,
+// EditInClaude 0.1). Session state stays under the plugin that wrote it, and the
+// upgrade puts a new plugin in its place within the same session: a draft kept across
+// it still holds the old chips. Any plugin may read another's value, so the first
+// start of this one takes the live entries over, once (`carried`).
+const markitrightStaged = atom({ plugin: 'markitright', key: 'staged' } as const, [] as Staged[], { shape: 'staged-2' })
+const editInClaudeStaged = atom({ plugin: 'edit-in-claude', key: 'staged' } as const, [] as Staged[], { shape: 'staged-1' })
+const carried = atom({ plugin: 'rightmd', key: 'carried' } as const, false, { shape: 'carried-1' })
+
+export async function carryEarlierStaged($: EngineInterface): Promise<void> {
+  if (await read($, carried)) return
+  const now = Date.now()
+  const earlier: Staged[] = []
+  const lists = [
+    await read($, markitrightStaged).catch(() => [] as Staged[]),
+    await read($, editInClaudeStaged).catch(() => [] as Staged[]),
+  ]
+  for (const list of lists) {
+    if (Array.isArray(list)) earlier.push(...live(list.filter((s) => typeof s?.ref === 'string' && typeof s?.quote === 'string' && typeof s?.at === 'number'), now))
+  }
+  if (earlier.length) {
+    const list = await update($, staged, (list) => {
+      // an expired entry of the current name does not stand in the way of a live one
+      const merged = list.filter((s) => now - s.at < STAGED_TTL || !earlier.some((entry) => entry.ref === s.ref))
+      for (const entry of earlier) if (!merged.some((s) => s.ref === entry.ref)) merged.push(entry)
+      return merged.sort((a, b) => a.at - b.at).slice(-STAGED_MAX)
+    })
+    chipRefs = live(list).map((s) => s.ref)
+  }
+  await update($, carried, () => true)
+}
+
 // The staged labels, kept beside the atom so the hook on every keystroke reads no state.
 let chipRefs: string[] = []
 const live = (list: readonly Staged[], now = Date.now()) => list.filter((s) => now - s.at < STAGED_TTL)
@@ -180,7 +241,7 @@ function errText(text: string): string {
 }
 
 // The bridge refuses /api calls without its per-instance token, which the server
-// writes to ~/.markitright/token-<port> (0600). Read it lazily; on a 401 the
+// writes to ~/.rightmd/token-<port> (0600). Read it lazily; on a 401 the
 // server was restarted with a new token, so read it again and retry once.
 let token = ''
 // The person's home. `$.process.hookEnv()` carries only Claude's own variables, so it is
@@ -283,11 +344,12 @@ async function findNode($: EngineInterface, home: string): Promise<string> {
 }
 
 // Where the bridge lives, found with no setup step:
-//   1. MARKITRIGHT_SERVER from the session environment
+//   1. RIGHTMD_SERVER from the session environment (MARKITRIGHT_SERVER, then
+//      EDIT_IN_CLAUDE_SERVER, still work)
 //   2. the server beside this mod, when the mod runs from the repository (installed from
 //      the checkout's folder, or from a clone of the repository)
-//   3. ~/.markitright/config.json, written by `npm run install-mod`
-// The node that runs it: MARKITRIGHT_NODE, else the config's, else one found on the machine.
+//   3. ~/.rightmd/config.json, written by `npm run install-mod`
+// The node that runs it: RIGHTMD_NODE, else the config's, else one found on the machine.
 export async function resolveLaunch($: EngineInterface): Promise<{ node: string; server: string } | null> {
   if (launch) return launch
   const found = await findLaunch($)
@@ -336,7 +398,7 @@ async function ensureServer($: EngineInterface, cwd: string) {
     return
   }
   const base = await $.process.hookEnv().catch(() => ({}) as Record<string, string>)
-  const env = { ...base, MARKITRIGHT_ROOT: cwd, MARKITRIGHT_PORT: String(PORT) }
+  const env = { ...base, RIGHTMD_ROOT: cwd, RIGHTMD_PORT: String(PORT) }
   void (async () => {
     try {
       const child = $.process.spawn({ argv: [target.node, target.server], env })
@@ -390,15 +452,13 @@ async function poll($: EngineInterface, cwd: string) {
         const ref = quoteRef(taken)
         const text = q.prompt ? `${ref} ${q.prompt}` : `${ref} `
         const box = await $.prompt.read()
-        const before = box.text.slice(0, box.cursor)
-        const lead = before && !/\s$/.test(before) ? ' ' : ''
         // The whole draft goes back in one write, so one list of runs paints every chip:
         // an insert would paint the new chip alone and leave the others bare.
-        const draft = before + lead + text + box.text.slice(box.cursor)
+        const { draft, cursor } = placeChip(box.text, box.cursor, text)
         const filled = await $.prompt.fill({
           text: draft,
           mode: 'replace',
-          cursor: (before + lead + text).length,
+          cursor,
           decorations: chipRuns(draft, [...taken, ref]),
         })
         if (filled.isFilled) {
@@ -728,13 +788,13 @@ export const register: Register = (on) => {
     const started = await next(e)
     await $.tool.register({
       name: TOOL,
-      description: 'MarkItRight diagnostics: the side editor bridge status, quote queue and the last delivery reports. Read-only.',
+      description: 'RightMD diagnostics: the side editor bridge status, quote queue and the last delivery reports. Read-only.',
       isDeferred: true,
     })
     await $.tool.register({
       name: 'md_locate',
       description:
-        'Show a passage to the person in the MarkItRight side Markdown editor: opens the file there if needed, scrolls to the passage and flashes it. Use after editing a file the person is looking at, to point at what changed. Give `text` (a verbatim excerpt) or `lines` ("12" or "12-14"), or both.',
+        'Show a passage to the person in the RightMD side Markdown editor: opens the file there if needed, scrolls to the passage and flashes it. Use after editing a file the person is looking at, to point at what changed. Give `text` (a verbatim excerpt) or `lines` ("12" or "12-14"), or both.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -751,6 +811,7 @@ export const register: Register = (on) => {
     })
     await $.command.register({ name: 'md-locate', description: '在编辑器里定位并高亮一段原文：/md-locate <原文>' })
     sessionCwd = e.cwd
+    await carryEarlierStaged($).catch(() => {})
     chipRefs = live(await read($, staged)).map((s) => s.ref)
     homeDir = await getHome($)
     await ensureServer($, e.cwd)
@@ -758,7 +819,7 @@ export const register: Register = (on) => {
     return started
   })
 
-  on('tool.run', { tool: 'mcp__markitright__md_status' }, async ($) => {
+  on('tool.run', { tool: 'mcp__rightmd__md_status' }, async ($) => {
     const r = await bridge($, `/api/mod-report`).catch((err: unknown) => ({ ok: false, text: String(err) }))
     // `launch`: where the bridge would start from now, looked up afresh
     const found = await findLaunch($)
@@ -773,7 +834,8 @@ export const register: Register = (on) => {
     if (e.isMeta || (origin && !['composer', 'sdk', 'bridge'].includes(origin))) return next(e)
 
     // References the person kept in the prompt bring their quote along, unless
-    // the quote has expired.
+    // the quote has expired. Chips staged under an earlier name count too.
+    await carryEarlierStaged($).catch(() => {})
     const fresh = live(await read($, staged))
     const inText = new Set(chipSpans(e.text, fresh.map((s) => s.ref)).map((c) => c.ref))
     const hits = fresh.filter((s) => inText.has(s.ref))
@@ -850,9 +912,8 @@ export const register: Register = (on) => {
       const box = await $.prompt.read()
       const at = chipSpans(box.text, [c.ref])[0]
       if (!at) return see($, box.text)
-      const end = box.text[at.end] === ' ' ? at.end + 1 : at.end
-      const text = box.text.slice(0, at.start) + box.text.slice(end)
-      await $.prompt.fill({ text, mode: 'replace', cursor: Math.min(at.start, text.length), decorations: chipRuns(text, chipRefs) })
+      const { text, cursor } = dropChip(box.text, at)
+      await $.prompt.fill({ text, mode: 'replace', cursor, decorations: chipRuns(text, chipRefs) })
       await see($, text)
     }
     const name = (c: Staged) => (c.source ?? '').split('/').pop() || c.source || ''
@@ -959,7 +1020,7 @@ export const register: Register = (on) => {
     return { text: r.ok ? `已在 ${target.path === s.currentAbs ? s.current : target.path} 里定位` : `定位失败：${errText(r.text)}` }
   })
 
-  on('tool.run', { tool: 'mcp__markitright__md_locate' }, async ($, e) => {
+  on('tool.run', { tool: 'mcp__rightmd__md_locate' }, async ($, e) => {
     const raw = e as { path?: string; text?: string; lines?: string; input?: { path?: string; text?: string; lines?: string } }
     const input = raw.input ?? raw
     const s = await read($, status)
@@ -984,7 +1045,7 @@ export const register: Register = (on) => {
     const r = await openInEditor($, path, { lines })
     if (!r.ok) return next(e)
     return {
-      result: `Opened ${r.rel} in MarkItRight, the Markdown editor docked in the right-hand pane${lines ? `, at line ${lines}` : ''}.`,
+      result: `Opened ${r.rel} in RightMD, the Markdown editor docked in the right-hand pane${lines ? `, at line ${lines}` : ''}.`,
     }
   })
 

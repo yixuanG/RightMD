@@ -1,9 +1,9 @@
 // The session token rides in an HttpOnly cookie set by the /?t=<token> link the
-// markitright pane opens; same-origin fetch and EventSource send it on their own.
+// rightmd pane opens; same-origin fetch and EventSource send it on their own.
 // The Desktop Preview pane has no cookie of its own, so the first 401 retries
 // through the one-time /api/preview-claim handshake.
 import { t } from './i18n.js'
-const H = { 'content-type': 'application/json', 'x-markitright': '1' }
+const H = { 'content-type': 'application/json', 'x-rightmd': '1' }
 export const auth = { lost: false }
 
 let claimTried = false

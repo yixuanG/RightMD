@@ -1,12 +1,12 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine, TestBody } from 'claude-code/testing'
-import { chipRuns, chipSpans, deleteWhole, fileHref, fromFileHref, leadingJson, linkTarget, nodeOk, parseLocate, quoteRef, rewriteLinks } from './register'
+import { chipRuns, chipSpans, deleteWhole, dropChip, fileHref, fromFileHref, leadingJson, linkTarget, nodeOk, parseLocate, placeChip, quoteRef, rewriteLinks } from './register'
 
 type On = Parameters<TestBody>[1]
 type McpCall = { server: string; tool: string; args: Record<string, unknown> }
 
 const toolRow = {
-  plugin: 'markitright',
+  plugin: 'rightmd',
   surface: 'desktop',
   component: 'ToolUse',
   requestId: 'markdown-write',
@@ -127,7 +127,7 @@ test('a Markdown file linked from a desktop reply opens in the right-hand editor
   await start($)
   const text =
     'See [plan](docs/plan.md:12) and [a.ts](src/a.ts:3), `[code](x.md)`, ![pic](i.md), [web](https://example.com/README.md) and [notes](<~/设计 方案.md>).'
-  const reply = { plugin: 'markitright', surface: 'desktop', component: 'AssistantMessage', requestId: 'm1' } as const
+  const reply = { plugin: 'rightmd', surface: 'desktop', component: 'AssistantMessage', requestId: 'm1' } as const
   const block = await $.ui.mount({ ...reply, props: { text, isFirstOfReply: true } })
   const md = await block.find({ type: 'Markdown', key: 'reply' })
   const plan = 'file:///workspace/docs/plan.md#L12'
@@ -185,7 +185,7 @@ test('Claude showing a Markdown file in the file pane gets the editor instead', 
   const show = (path: string) => $.tool.call({ tool: 'mcp__ccd_view__show_pane', tool_use_id: `show-${path}`, pane: 'file', path, line: 4 })
 
   const r = await show('docs/plan.md')
-  expect(r.result).toBe('Opened docs/plan.md in MarkItRight, the Markdown editor docked in the right-hand pane, at line 4.')
+  expect(r.result).toBe('Opened docs/plan.md in RightMD, the Markdown editor docked in the right-hand pane, at line 4.')
   expect(opened(calls)?.searchParams.get('lines')).toBe('4')
 
   expect((await show('src/a.ts')).result).toBe('the app file pane')
@@ -223,13 +223,13 @@ test('the bridge is found beside the mod, else from the config, with no setup st
   machine(on, m)
   // md_status reports the lookup as it stands now
   const findLaunch = async () => {
-    const r = await $.tool.run({ tool: 'mcp__markitright__md_status', tool_use_id: 'status' })
+    const r = await $.tool.run({ tool: 'mcp__rightmd__md_status', tool_use_id: 'status' })
     return (JSON.parse(String(r.result)) as { launch: unknown }).launch
   }
   expect(await findLaunch()).toEqual({ node: 'node', server: '/repo/server/index.mjs' })
 
   // A copy in a session's mods folder has no server beside it: the config names one.
-  m.root = '/home/me/.claude/dev-mods/s1/markitright'
+  m.root = '/home/me/.claude/dev-mods/s1/rightmd'
   m.config = { server: '/repo/server/index.mjs', node: '/opt/node' }
   m.files = ['/repo/server/index.mjs', '/opt/node']
   expect(await findLaunch()).toEqual({ node: '/opt/node', server: '/repo/server/index.mjs' })
@@ -253,11 +253,25 @@ test('legacy launch environment works and the new names take precedence', async 
     env: {
       EDIT_IN_CLAUDE_SERVER: '/legacy/server.mjs',
       EDIT_IN_CLAUDE_NODE: '/legacy/node',
-      MARKITRIGHT_NODE: '/current/node',
+      RIGHTMD_NODE: '/current/node',
     },
   })
-  const result = await $.tool.run({ tool: 'mcp__markitright__md_status', tool_use_id: 'status' })
+  const result = await $.tool.run({ tool: 'mcp__rightmd__md_status', tool_use_id: 'status' })
   expect(JSON.parse(String(result.result)).launch).toEqual({ server: '/legacy/server.mjs', node: '/current/node' })
+})
+
+test('MarkItRight launch environment comes before EditInClaude and after RightMD', async ($, on) => {
+  machine(on, {
+    env: {
+      EDIT_IN_CLAUDE_SERVER: '/oldest/server.mjs',
+      EDIT_IN_CLAUDE_NODE: '/oldest/node',
+      MARKITRIGHT_SERVER: '/older/server.mjs',
+      MARKITRIGHT_NODE: '/older/node',
+      RIGHTMD_SERVER: '/current/server.mjs',
+    },
+  })
+  const result = await $.tool.run({ tool: 'mcp__rightmd__md_status', tool_use_id: 'status' })
+  expect(JSON.parse(String(result.result)).launch).toEqual({ server: '/current/server.mjs', node: '/older/node' })
 })
 
 test('the server runs on Node 22.12 or newer', () => {
@@ -323,7 +337,7 @@ test('md_locate tool forwards top-level path and text arguments to /api/locate',
     }
     return { value: { status: 200, ok: true, headers: {}, text: '{"ok":true}' } }
   })
-  const res = await $.tool.run({ tool: 'mcp__markitright__md_locate', tool_use_id: 'locate-1', path: 'mod/README.md', text: 'Mermaid 图表' })
+  const res = await $.tool.run({ tool: 'mcp__rightmd__md_locate', tool_use_id: 'locate-1', path: 'mod/README.md', text: 'Mermaid 图表' })
   expect(res).toEqual({ result: 'shown in the editor: mod/README.md' })
   expect(located).toEqual({ path: 'mod/README.md', text: 'Mermaid 图表' })
 })
@@ -365,6 +379,96 @@ test('a deletion that cuts into a chip takes the whole chip', () => {
   expect(deleteWhole(text, 0, 1, refs)).toBe(null) // outside
   expect(deleteWhole(text, 2, 8, refs)).toBe(null) // already the whole chip
   expect(deleteWhole(text, 4, 4, refs)).toBe(null) // an insertion
+})
+
+test('a new chip starts its own line when text stands before the cursor', () => {
+  const chip = 'Ⓣ 文字选区 3 '
+  // empty or blank box: where the cursor is
+  expect(placeChip('', 0, chip)).toEqual({ draft: chip, cursor: chip.length })
+  expect(placeChip('  ', 2, chip)).toEqual({ draft: `  ${chip}`, cursor: 2 + chip.length })
+  // after text: a line break, and no trailing space left on the line above
+  const one = 'Ⓣ 文字选区 2 some instruction'
+  for (const before of [one, `${one} `, `${one} \t `]) {
+    expect(placeChip(before, before.length, chip)).toEqual({ draft: `${one}\n${chip}`, cursor: one.length + 1 + chip.length })
+  }
+  // already at the start of a line, indented or not
+  for (const before of [`${one}\n`, `${one}\n  `]) {
+    expect(placeChip(before, before.length, chip)).toEqual({ draft: before + chip, cursor: before.length + chip.length })
+  }
+  // in the middle of text: the text after the cursor stays as it is
+  expect(placeChip('fix this and that', 9, chip)).toEqual({ draft: `fix this\n${chip}and that`, cursor: 9 + chip.length })
+  expect(placeChip('fix this\nand that', 9, chip)).toEqual({ draft: `fix this\n${chip}and that`, cursor: 9 + chip.length })
+})
+
+test('a new chip in a CRLF draft gets a CRLF line break', () => {
+  const chip = 'Ⓣ 文字选区 2 '
+  const draft = 'first line\r\nsecond line'
+  expect(placeChip(draft, draft.length, chip)).toEqual({ draft: `${draft}\r\n${chip}`, cursor: draft.length + 2 + chip.length })
+  // the draft's break also when the cursor stands before its first one
+  expect(placeChip('alpha beta\r\nlast', 5, chip).draft).toBe(`alpha\r\n${chip} beta\r\nlast`)
+  // a draft with no line break yet takes \n
+  expect(placeChip('one', 3, chip).draft).toBe(`one\n${chip}`)
+})
+
+test('removing a chip alone on its line leaves no empty line', () => {
+  const refs = ['Ⓣ 文字选区 2', 'Ⓣ 文字选区 3']
+  const drop = (text: string, ref: string) => dropChip(text, chipSpans(text, refs).find((c) => c.ref === ref)!)
+  const two = 'Ⓣ 文字选区 2 some instruction'
+  expect(drop(`${two}\nⓉ 文字选区 3 `, 'Ⓣ 文字选区 3')).toEqual({ text: two, cursor: two.length })
+  expect(drop(`${two}\nⓉ 文字选区 3\nmore`, 'Ⓣ 文字选区 3')).toEqual({ text: `${two}\nmore`, cursor: two.length })
+  expect(drop('Ⓣ 文字选区 2 \nⓉ 文字选区 3 next', 'Ⓣ 文字选区 2')).toEqual({ text: 'Ⓣ 文字选区 3 next', cursor: 0 })
+  expect(drop('Ⓣ 文字选区 2 ', 'Ⓣ 文字选区 2')).toEqual({ text: '', cursor: 0 })
+  // with an instruction after it, the line stays and keeps the instruction
+  expect(drop(`x\nⓉ 文字选区 3 fix it`, 'Ⓣ 文字选区 3')).toEqual({ text: 'x\nfix it', cursor: 2 })
+  expect(drop('改 Ⓣ 文字选区 3 这里', 'Ⓣ 文字选区 3')).toEqual({ text: '改 这里', cursor: 2 })
+  // a draft with CRLF line breaks loses the whole break, not half of it
+  expect(drop('first line\r\nⓉ 文字选区 2 ', 'Ⓣ 文字选区 2')).toEqual({ text: 'first line', cursor: 10 })
+  expect(drop('Ⓣ 文字选区 2 \r\nⓉ 文字选区 3 next', 'Ⓣ 文字选区 2')).toEqual({ text: 'Ⓣ 文字选区 3 next', cursor: 0 })
+  expect(drop('line1\r\nⓉ 文字选区 2\r\nline3', 'Ⓣ 文字选区 2')).toEqual({ text: 'line1\r\nline3', cursor: 5 })
+})
+
+test('a second quote lands on a new line with its chip painted and the cursor after it', async ($, on) => {
+  const clock = mock.clock(on)
+  const quotes = [
+    { id: 1, source: 'a.md', text: 'one', prompt: 'some instruction', lines: '1', mode: 'insert' },
+    { id: 2, source: 'a.md', text: 'two', prompt: '', lines: '2', mode: 'insert' },
+  ]
+  let waiting = [quotes[0]]
+  let box = ''
+  let cursor = 0
+  const fills: { text: string; cursor?: number; decorations?: readonly { start: number; end: number }[] }[] = []
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('tool.register', (_, e) => ({ value: { tool: e.name } }))
+  on('process.hookEnv', () => ({ value: { HOME: '/mock-home' } }))
+  on('process.run', () => ({ value: { stdout: 'test-session', stderr: '', exitCode: 0, isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('http.fetch', (_, e) => {
+    const pathname = new URL(e.url).pathname
+    let result: unknown = { ok: true }
+    if (pathname === '/api/quotes') result = { quotes: waiting }
+    if (pathname === '/api/state') result = { root: '/', current: '/a.md', currentRel: 'a.md' }
+    if (pathname === '/api/quotes/ack') waiting = []
+    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify(result) } }
+  })
+  on('prompt.read', () => ({ value: { text: box, cursor } }))
+  on('prompt.fill', (_, e) => {
+    box = e.text
+    cursor = e.cursor ?? box.length
+    fills.push(e)
+    return { isFilled: true }
+  })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.advance(600)
+  expect(box).toBe('Ⓣ 文字选区 some instruction')
+  box += ' '
+  cursor = box.length
+  waiting = [quotes[1]]
+  await clock.advance(600)
+  expect(box).toBe('Ⓣ 文字选区 some instruction\nⓉ 文字选区 2 ')
+  const last = fills.at(-1)!
+  expect(last.cursor).toBe(box.length)
+  expect(last.decorations).toEqual(chipRuns(box, ['Ⓣ 文字选区', 'Ⓣ 文字选区 2']))
+  expect(chipSpans(box, ['Ⓣ 文字选区', 'Ⓣ 文字选区 2']).map((c) => box.slice(c.start, c.end))).toEqual(['Ⓣ 文字选区', 'Ⓣ 文字选区 2'])
 })
 
 test('an inserted quote shows a reference and is attached when that prompt is sent', async ($, on) => {
@@ -488,7 +592,7 @@ test('an expired staged quote is not attached', async ($, on) => {
 
 const band = (surface: 'desktop' | 'terminal') =>
   ({
-    plugin: 'markitright',
+    plugin: 'rightmd',
     surface,
     component: 'AbovePrompt',
     requestId: 'band',
@@ -551,4 +655,74 @@ test('no staged quote, no band row', async ($) => {
   const row = await $.ui.mount(band('desktop'))
   expect(await row.find({ type: 'Text' })).toBe(undefined)
   await row.unmount()
+})
+
+// Session state of one session, keyed by plugin and key, as the host holds it.
+function sessionState(on: On, seed: Record<string, { shape: string; value: unknown }>) {
+  const held = new Map<string, { version: number; value: unknown }>(Object.entries(seed).map(([k, v]) => [k, { version: 1, value: v }]))
+  on('state.get', (_, e, next) => {
+    const value = held.get(`${e.plugin}/${e.key}`)
+    return value ? { value } : next(e)
+  })
+  on('state.set', (_, e) => {
+    const name = `${e.plugin}/${e.key}`
+    const version = (held.get(name)?.version ?? 0) + 1
+    held.set(name, { version, value: e.value })
+    return { value: { isSet: true, version } }
+  })
+  return held
+}
+
+test('chips staged under the earlier plugin names are carried over once and attached when sent', async ($, on) => {
+  const clock = mock.clock(on)
+  const now = Date.now()
+  const old = { ref: 'Ⓣ 文字选区 2', quote: '<selection_quote source="a.md" ref="Ⓣ 文字选区 2">\nold passage\n</selection_quote>', at: now - 1000, source: 'a.md', text: 'old passage' }
+  const older = { ref: 'Ⓣ 文字选区 3', quote: '<selection_quote ref="Ⓣ 文字选区 3">\noldest\n</selection_quote>', at: now - 2000 }
+  const expired = { ref: 'Ⓣ 文字选区 4', quote: 'gone', at: now - 25 * 3600 * 1000 }
+  const held = sessionState(on, {
+    'markitright/staged': { shape: 'staged-2', value: [old, expired] },
+    'edit-in-claude/staged': { shape: 'staged-1', value: [older] },
+  })
+  const sent: (readonly string[])[] = []
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('tool.register', (_, e) => ({ value: { tool: e.name } }))
+  on('process.hookEnv', () => ({ value: { HOME: '/mock-home' } }))
+  on('process.run', () => ran('test-token'))
+  on('http.fetch', (_, e) => {
+    const pathname = new URL(e.url).pathname
+    let result: unknown = { ok: true }
+    if (pathname === '/api/quotes') result = { quotes: [] }
+    if (pathname === '/api/state') result = { root: '/', current: null, currentRel: null }
+    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify(result) } }
+  })
+  on('prompt.submit', (_, e) => {
+    sent.push(e.context ?? [])
+    return { text: e.text, context: e.context }
+  })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.settle()
+  await $.prompt.submit({ text: 'Ⓣ 文字选区 2 and Ⓣ 文字选区 3 and Ⓣ 文字选区 4', wait: false, origin: { kind: 'composer' } })
+  await clock.settle()
+  expect(sent[0]).toEqual([older.quote, old.quote])
+
+  // a second start (a reload) does not bring the sent chips back
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.settle()
+  await $.prompt.submit({ text: 'Ⓣ 文字选区 2', wait: false, origin: { kind: 'composer' } })
+  await clock.settle()
+  expect(sent[1]).toEqual([])
+  expect((held.get('rightmd/carried')?.value as { value: unknown }).value).toBe(true)
+})
+
+test('a draft kept across the upgrade sends its old chip even before the new plugin has started', async ($, on) => {
+  const passage = '<selection_quote source="notes.md" ref="Ⓣ 文字选区">\nquoted passage\n</selection_quote>'
+  sessionState(on, { 'markitright/staged': { shape: 'staged-2', value: [{ ref: 'Ⓣ 文字选区', quote: passage, at: Date.now() }] } })
+  const sent: (readonly string[])[] = []
+  on('prompt.submit', (_, e) => {
+    sent.push(e.context ?? [])
+    return { text: e.text, context: e.context }
+  })
+  await $.prompt.submit({ text: 'Ⓣ 文字选区 inspect this', wait: false, origin: { kind: 'composer' } })
+  expect(sent).toEqual([[passage]])
 })

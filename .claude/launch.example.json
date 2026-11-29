@@ -12,8 +12,8 @@
       "runtimeExecutable": "node",
       "runtimeArgs": ["server/index.mjs"],
       "env": {
-        "MARKITRIGHT_PORT": "4519",
-        "MARKITRIGHT_ROOT": "/tmp/markitright-test"
+        "RIGHTMD_PORT": "4519",
+        "RIGHTMD_ROOT": "/tmp/rightmd-test"
       },
       "port": 4519
     }

@@ -1,10 +1,12 @@
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import fs from 'node:fs/promises'
+import os from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
 import { HOST, PORT, ROOT, tokenFile } from '../../server/config.mjs'
+import { stopLegacyBridge } from '../../server/legacy-bridge.mjs'
 import { BRIDGE_ENV, BRIDGE_TOKEN_HEADER, BRIDGE_WRITE_HEADER } from '../../server/product.mjs'
 
 export const origin = `http://${HOST}:${PORT}`
@@ -43,7 +45,8 @@ async function startBridge() {
 
 export async function ensureBridge() {
   let launched = false
-  const deadline = Date.now() + 4000
+  let triedLegacy = false
+  let deadline = Date.now() + 4000
   while (Date.now() < deadline) {
     const token = await readToken()
     const res = await send(healthPath, token, undefined, 800).catch((error) => {
@@ -57,6 +60,14 @@ export async function ensureBridge() {
       }
       if (res.status !== 401 || health?.error !== 'session token required') {
         throw new Error(`Another service answered at ${origin} (HTTP ${res.status})`)
+      }
+      // A bridge under an earlier product name takes none of this name's tokens.
+      if (!triedLegacy) {
+        triedLegacy = true
+        if (await stopLegacyBridge(PORT, process.env.HOME || os.homedir())) {
+          deadline = Date.now() + 4000
+          continue
+        }
       }
     } else if (!launched) {
       await startBridge()

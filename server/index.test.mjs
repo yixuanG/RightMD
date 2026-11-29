@@ -11,8 +11,8 @@ const HERE = path.dirname(fileURLToPath(import.meta.url))
 const PORT = 4600 + Math.floor(Math.random() * 300)
 const B = `http://127.0.0.1:${PORT}`
 const TOKEN = 'test-token-' + Math.random().toString(36).slice(2)
-const T = { 'x-markitright-token': TOKEN }
-const H = { 'content-type': 'application/json', 'x-markitright': '1', ...T }
+const T = { 'x-rightmd-token': TOKEN }
+const H = { 'content-type': 'application/json', 'x-rightmd': '1', ...T }
 let dir, child
 
 const j = async (p, init = {}) => {
@@ -36,14 +36,14 @@ const assertAssetHeaders = (res) => {
 }
 
 before(async () => {
-  dir = await fs.mkdtemp(path.join(os.tmpdir(), 'markitright-'))
+  dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rightmd-'))
   await fs.writeFile(path.join(dir, 'a.md'), '# Title\n\n* one\n* two\n')
   await fs.writeFile(path.join(dir, 'secret.txt'), 'plain text fixture\n')
   await fs.symlink('secret.txt', path.join(dir, 'a-link.md'))
   await fs.symlink('secret.txt', path.join(dir, 'a-link.png'))
-  child = spawn(process.execPath, [path.join(HERE, 'index.mjs')], { env: { ...process.env, MARKITRIGHT_PORT: String(PORT), MARKITRIGHT_ROOT: dir, MARKITRIGHT_TOKEN: TOKEN, HOME: dir } })
+  child = spawn(process.execPath, [path.join(HERE, 'index.mjs')], { env: { ...process.env, RIGHTMD_PORT: String(PORT), RIGHTMD_ROOT: dir, RIGHTMD_TOKEN: TOKEN, HOME: dir } })
   await new Promise((res, rej) => {
-    child.stdout.on('data', (d) => String(d).includes('MARKITRIGHT_READY') && res())
+    child.stdout.on('data', (d) => String(d).includes('RIGHTMD_READY') && res())
     child.on('exit', rej)
   })
 })
@@ -403,7 +403,7 @@ test('concurrent PUTs on one path are serialized: one wins, the other gets 409, 
   const { body: after } = await j('/api/file?path=c.md')
   assert.equal(after.hash, ok[0].body.hash)
   assert.match(disk, /^writer [1-4]\n$/)
-  const leftovers = (await fs.readdir(dir)).filter((n) => n.includes('.markitright-'))
+  const leftovers = (await fs.readdir(dir)).filter((n) => n.includes('.rightmd-'))
   assert.deepEqual(leftovers, [])
 })
 
@@ -417,11 +417,11 @@ test('locate refuses an empty passage and accepts text or a line range', async (
 test('api calls without the session token, or with a wrong one, are refused', async () => {
   const none = await fetch(B + '/api/state')
   assert.equal(none.status, 401)
-  const wrong = await fetch(B + '/api/state', { headers: { 'x-markitright-token': 'nope' } })
+  const wrong = await fetch(B + '/api/state', { headers: { 'x-rightmd-token': 'nope' } })
   assert.equal(wrong.status, 401)
   const sse = await fetch(B + '/api/events')
   assert.equal(sse.status, 401)
-  const write = await fetch(B + '/api/quote', { method: 'POST', headers: { 'content-type': 'application/json', 'x-markitright': '1' }, body: JSON.stringify({ text: 'x' }) })
+  const write = await fetch(B + '/api/quote', { method: 'POST', headers: { 'content-type': 'application/json', 'x-rightmd': '1' }, body: JSON.stringify({ text: 'x' }) })
   assert.equal(write.status, 401)
 })
 
@@ -440,7 +440,7 @@ test('the /?t= link trades the token for a strict HttpOnly cookie that then auth
 })
 
 test('the server writes its token to a 0600 file under HOME', async () => {
-  const file = path.join(dir, '.markitright', `token-${PORT}`)
+  const file = path.join(dir, '.rightmd', `token-${PORT}`)
   assert.equal((await fs.readFile(file, 'utf8')).trim(), TOKEN)
   assert.equal((await fs.stat(file)).mode & 0o777, 0o600)
 })
@@ -542,13 +542,13 @@ test('the CLI starts when the entry point is reached through a symlink', async (
   await fs.symlink(path.join(HERE, 'index.mjs'), link)
   const port = PORT + 4
   const child = spawn(process.execPath, [link], {
-    env: { ...process.env, MARKITRIGHT_PORT: String(port), MARKITRIGHT_ROOT: dir, HOME: dir },
+    env: { ...process.env, RIGHTMD_PORT: String(port), RIGHTMD_ROOT: dir, HOME: dir },
   })
   try {
     await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('no MARKITRIGHT_READY')), 5000)
+      const timer = setTimeout(() => reject(new Error('no RIGHTMD_READY')), 5000)
       child.stdout.on('data', (d) => {
-        if (String(d).includes('MARKITRIGHT_READY')) {
+        if (String(d).includes('RIGHTMD_READY')) {
           clearTimeout(timer)
           resolve()
         }
@@ -566,11 +566,11 @@ test('the CLI starts when the entry point is reached through a symlink', async (
 test('keep-alive relay on an assigned preview port gates access and forwards quotes to the primary bridge', async () => {
   const relayPort = PORT + 1
   const relay = spawn(process.execPath, [path.join(HERE, 'index.mjs'), '--keep-alive'], {
-    env: { ...process.env, PORT: String(relayPort), MARKITRIGHT_PORT: String(PORT), MARKITRIGHT_ROOT: dir, HOME: dir },
+    env: { ...process.env, PORT: String(relayPort), RIGHTMD_PORT: String(PORT), RIGHTMD_ROOT: dir, HOME: dir },
   })
   try {
     await new Promise((res, rej) => {
-      relay.stdout.on('data', (d) => String(d).includes('MARKITRIGHT_RELAY') && res())
+      relay.stdout.on('data', (d) => String(d).includes('RIGHTMD_RELAY') && res())
       relay.on('exit', rej)
     })
     assert.equal((await fetch(`http://127.0.0.1:${relayPort}/api/state`)).status, 401)
@@ -585,7 +585,7 @@ test('keep-alive relay on an assigned preview port gates access and forwards quo
     const cookie = claim.cookie.split(';')[0]
     const q = await fetch(`http://127.0.0.1:${relayPort}/api/quote`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-markitright': '1', cookie },
+      headers: { 'content-type': 'application/json', 'x-rightmd': '1', cookie },
       body: JSON.stringify({ source: 'a.md', text: 'relayed quote', prompt: 'via preview' }),
     })
     assert.equal(q.status, 200)
@@ -610,7 +610,7 @@ test('saving keeps the original file permissions', async () => {
 
 test('SSE reports an edit made through the real path of a symlinked file', async () => {
   // Outside the root, so no watcher on the root directory can see it by accident.
-  const elsewhere = await fs.mkdtemp(path.join(os.tmpdir(), 'markitright-target-'))
+  const elsewhere = await fs.mkdtemp(path.join(os.tmpdir(), 'rightmd-target-'))
   await fs.writeFile(path.join(elsewhere, 'real.md'), 'one\n')
   await fs.symlink(path.join(elsewhere, 'real.md'), path.join(dir, 'via-link.md'))
   await j('/api/file?path=via-link.md')
@@ -668,11 +668,14 @@ test('/api/locate refuses line 0 and reversed ranges', async () => {
 test('bridge configuration reads legacy environment variables only when the new names are absent', () => {
   const config = fileURLToPath(new URL('./config.mjs', import.meta.url))
   const args = ['--input-type=module', '-e', 'const { PORT, ROOT, TOKEN } = await import(process.argv[1]); console.log(JSON.stringify({ PORT, ROOT, TOKEN }))', config]
-  const legacy = { EDIT_IN_CLAUDE_PORT: '4581', EDIT_IN_CLAUDE_ROOT: '/legacy', EDIT_IN_CLAUDE_TOKEN: 'old' }
-  const current = { MARKITRIGHT_PORT: '4582', MARKITRIGHT_ROOT: '/current', MARKITRIGHT_TOKEN: '' }
+  const oldest = { EDIT_IN_CLAUDE_PORT: '4581', EDIT_IN_CLAUDE_ROOT: '/oldest', EDIT_IN_CLAUDE_TOKEN: 'oldest' }
+  const older = { MARKITRIGHT_PORT: '4583', MARKITRIGHT_ROOT: '/older', MARKITRIGHT_TOKEN: 'older' }
+  const current = { RIGHTMD_PORT: '4582', RIGHTMD_ROOT: '/current', RIGHTMD_TOKEN: '' }
   const read = (env) => JSON.parse(execFileSync(process.execPath, args, { env, encoding: 'utf8' }))
-  assert.deepEqual(read(legacy), { PORT: 4581, ROOT: '/legacy', TOKEN: 'old' })
-  assert.deepEqual(read({ ...legacy, ...current }), { PORT: 4582, ROOT: '/current', TOKEN: '' })
+  assert.deepEqual(read(oldest), { PORT: 4581, ROOT: '/oldest', TOKEN: 'oldest' })
+  assert.deepEqual(read({ ...oldest, ...older }), { PORT: 4583, ROOT: '/older', TOKEN: 'older' })
+  assert.deepEqual(read({ ...oldest, ...older, ...current }), { PORT: 4582, ROOT: '/current', TOKEN: '' })
+  assert.deepEqual(read({ ...oldest, RIGHTMD_ROOT: '/current' }), { PORT: 4581, ROOT: '/current', TOKEN: 'oldest' })
 })
 
 // Collects the events of one path until stop() is called.

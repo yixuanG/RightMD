@@ -1,20 +1,20 @@
 {
-  "name": "markitright",
-  "version": "0.2.0",
+  "name": "rightmd",
+  "version": "0.3.0",
   "description": "WYSIWYG Markdown editor that lives inside your AI agent app",
   "license": "MIT",
   "author": "Yixuan Guo",
   "type": "module",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/yixuanG/markitright.git"
+    "url": "git+https://github.com/yixuanG/rightmd.git"
   },
-  "homepage": "https://github.com/yixuanG/markitright#readme",
+  "homepage": "https://github.com/yixuanG/rightmd#readme",
   "bugs": {
-    "url": "https://github.com/yixuanG/markitright/issues"
+    "url": "https://github.com/yixuanG/rightmd/issues"
   },
   "bin": {
-    "markitright": "bin/markitright.mjs"
+    "rightmd": "bin/rightmd.mjs"
   },
   "files": [
     "server",

@@ -7,12 +7,14 @@
 import fsSync from 'node:fs'
 import fsp from 'node:fs/promises'
 import http from 'node:http'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { HOST, KEEP_ALIVE, PORT, PREVIEW_ARM_MS, tokenFile } from './config.mjs'
 import { writeTokenFile } from './auth.mjs'
 import { handle } from './app.mjs'
+import { stopLegacyBridge } from './legacy-bridge.mjs'
 import { send } from './http.mjs'
 import { startRelay } from './relay.mjs'
 import { BRIDGE_ENV_PREFIX, BRIDGE_TOKEN_HEADER, BRIDGE_WRITE_HEADER } from './product.mjs'
@@ -50,8 +52,20 @@ export function start() {
       else res.end()
     })
   })
+  // A bridge under an earlier product name gets the port taken from it once; see
+  // legacy-bridge.mjs. Any other holder is left alone.
+  let triedLegacy = false
+  const listen = () => server.listen(PORT, HOST)
   server.on('error', (e) => {
     if (e.code === 'EADDRINUSE') {
+      if (!triedLegacy) {
+        triedLegacy = true
+        stopLegacyBridge(PORT, process.env.HOME || os.homedir()).then(
+          (stopped) => (stopped ? listen() : server.emit('error', e)),
+          () => server.emit('error', e),
+        )
+        return
+      }
       if (KEEP_ALIVE) {
         void attachExisting()
         return
@@ -61,7 +75,7 @@ export function start() {
     }
     throw e
   })
-  server.listen(PORT, HOST, () => {
+  server.on('listening', () => {
     if (KEEP_ALIVE) state.previewArmUntil = Date.now() + PREVIEW_ARM_MS
     // only the server that owns the port writes the token file
     writeTokenFile().then(
@@ -72,6 +86,7 @@ export function start() {
       },
     )
   })
+  listen()
   return server
 }
 

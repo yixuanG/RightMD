@@ -35,7 +35,7 @@ test('Codex appends a stdio table and keeps every existing byte', async (t) => {
   f.run('--harness', 'codex')
   const after = await fs.readFile(f.codex, 'utf8')
   assert.ok(after.startsWith(before))
-  assert.match(after, /\[mcp_servers\.markitright\]\n/)
+  assert.match(after, /\[mcp_servers\.rightmd\]\n/)
   assert.ok(after.includes(`command = ${JSON.stringify(command.command)}\nargs = ${JSON.stringify(command.args)}\n`))
   f.run('--harness', 'codex')
   assert.equal(await fs.readFile(f.codex, 'utf8'), after)
@@ -43,17 +43,21 @@ test('Codex appends a stdio table and keeps every existing byte', async (t) => {
   assert.equal(await fs.readFile(f.codex, 'utf8'), before)
 })
 
-test('Codex updates quoted and nested target tables while preserving sibling bytes and multiline strings', async (t) => {
+test('Codex updates quoted and nested target tables in place, keeping the person’s subtables, sibling bytes and multiline strings', async (t) => {
   const f = await fixture(t)
-  const top = '# Prefix\r\nnote = """\r\n[mcp_servers.markitright]\r\nThis is a multiline string.\r\n"""\r\n'
-  const managed = '[mcp_servers . "markitright"] # old\r\ncommand = "old"\r\nargs = [\r\n  "old.mjs",\r\n]\r\n'
-  const sibling = '\r\n# Another server\r\n[mcp_servers.markitright-extra]\r\ncommand = "keep this"\r\n'
-  const nested = '[mcp_servers.markitright.env]\r\nOLD = "remove"\r\n'
+  const top = '# Prefix\r\nnote = """\r\n[mcp_servers.rightmd]\r\nThis is a multiline string.\r\n"""\r\n'
+  const managed = '[mcp_servers . "rightmd"] # old\r\ncommand = "old"\r\nargs = [\r\n  "old.mjs",\r\n]\r\n'
+  const sibling = '\r\n# Another server\r\n[mcp_servers.rightmd-extra]\r\ncommand = "keep this"\r\n'
+  const nested = '[mcp_servers.rightmd.env]\r\nOLD = "kept"\r\n'
   const tail = '\r\n# Another comment\r\n[features]\r\nabc = true\r\n'
   await f.write(f.codex, top + managed + sibling + nested + tail)
   f.run('--harness', 'codex')
   const after = await fs.readFile(f.codex, 'utf8')
-  assert.equal(after, top + `[mcp_servers.markitright]\r\ncommand = ${JSON.stringify(command.command)}\r\nargs = ${JSON.stringify(command.args)}\r\n` + sibling + tail)
+  // the header and the env subtable stay as written; only command and args are the installer's
+  const table = `[mcp_servers . "rightmd"] # old\r\ncommand = ${JSON.stringify(command.command)}\r\nargs = ${JSON.stringify(command.args)}\r\n`
+  assert.equal(after, top + table + sibling + nested + tail)
+  f.run('--harness', 'codex')
+  assert.equal(await fs.readFile(f.codex, 'utf8'), after)
   f.run('--harness', 'codex', '--uninstall')
   assert.equal(await fs.readFile(f.codex, 'utf8'), top + sibling + tail)
 })
@@ -65,7 +69,7 @@ test('Antigravity uses its installed app’s JSON layout and preserves unrelated
   f.run('--harness', 'antigravity')
   const after = await fs.readFile(f.antigravity, 'utf8')
   assert.deepEqual(JSON.parse(after), {
-    ...before, mcpServers: { ...before.mcpServers, 'markitright': command },
+    ...before, mcpServers: { ...before.mcpServers, 'rightmd': command },
   })
   f.run('--harness', 'antigravity')
   assert.equal(await fs.readFile(f.antigravity, 'utf8'), after)
@@ -73,7 +77,7 @@ test('Antigravity uses its installed app’s JSON layout and preserves unrelated
   assert.deepEqual(JSON.parse(await fs.readFile(f.antigravity, 'utf8')), before)
   await f.write(f.antigravity, '')
   f.run('--harness', 'antigravity')
-  assert.deepEqual(JSON.parse(await fs.readFile(f.antigravity, 'utf8')).mcpServers['markitright'], command)
+  assert.deepEqual(JSON.parse(await fs.readFile(f.antigravity, 'utf8')).mcpServers['rightmd'], command)
 })
 
 test('dry run touches no files and auto-detect stays inside the supplied home', async (t) => {
@@ -83,7 +87,7 @@ test('dry run touches no files and auto-detect stays inside the supplied home', 
   assert.deepEqual(await fs.readdir(f.home), [])
   await f.write(f.codex, '')
   f.run()
-  assert.match(await fs.readFile(f.codex, 'utf8'), /markitright/)
+  assert.match(await fs.readFile(f.codex, 'utf8'), /rightmd/)
   await assert.rejects(fs.access(f.antigravity), { code: 'ENOENT' })
   assert.equal(f.runFailure('--harness', 'invalid').status, 1)
 })
@@ -111,7 +115,7 @@ test('Claude uninstall delegates the installed user-scoped plugin to the CLI und
   const { home, write } = await fixture(t)
   const registry = path.join(home, '.claude', 'plugins', 'installed_plugins.json')
   const { name } = JSON.parse(await fs.readFile(marketplace, 'utf8'))
-  const id = `markitright@${name}`
+  const id = `rightmd@${name}`
   await write(registry, JSON.stringify({ plugins: { [id]: [{ scope: 'user' }] } }))
   const bin = path.join(home, 'fake-claude')
   await write(bin, '#!/bin/sh\nprintf "%s\\n" "$HOME" "$CLAUDE_CONFIG_DIR" "$@"\n')
@@ -121,28 +125,136 @@ test('Claude uninstall delegates the installed user-scoped plugin to the CLI und
   assert.deepEqual(output.trimEnd().split('\n'), [home, '', 'plugin', 'uninstall', id, '--scope', 'user', '--keep-data'])
 })
 
-test('Codex replaces legacy MCP tables with one MarkItRight entry', async (t) => {
+test('Codex renames a legacy MCP table to RightMD, keeping its env subtable', async (t) => {
   const f = await fixture(t)
   const before = 'model = "keep"\n\n[mcp_servers.other]\ncommand = "keep"\n'
   await f.write(f.codex, before + '[mcp_servers.edit-in-claude]\ncommand = "old"\n[mcp_servers.edit-in-claude.env]\nROOT = "old"\n')
   f.run('--harness', 'codex')
   const after = await fs.readFile(f.codex, 'utf8')
-  assert.equal(after, before + `[mcp_servers.markitright]\ncommand = ${JSON.stringify(command.command)}\nargs = ${JSON.stringify(command.args)}\n`)
+  assert.equal(after, before + `[mcp_servers.rightmd]\ncommand = ${JSON.stringify(command.command)}\nargs = ${JSON.stringify(command.args)}\n[mcp_servers.rightmd.env]\nROOT = "old"\n`)
   f.run('--harness', 'codex', '--uninstall')
   assert.equal(await fs.readFile(f.codex, 'utf8'), before)
 })
 
-test('Antigravity removes the legacy MCP entry even if MarkItRight is already installed', async (t) => {
+test('Antigravity removes the legacy MCP entry even if RightMD is already installed', async (t) => {
   const f = await fixture(t)
   const existing = { url: 'https://example.test' }
   const old = { command: 'old' }
-  const before = { mcpServers: { existing, 'edit-in-claude': old, markitright: command } }
+  const before = { mcpServers: { existing, 'edit-in-claude': old, rightmd: command } }
   await f.write(f.antigravity, JSON.stringify(before))
   f.run('--harness', 'antigravity')
-  assert.deepEqual(JSON.parse(await fs.readFile(f.antigravity, 'utf8')), { mcpServers: { existing, markitright: command } })
+  assert.deepEqual(JSON.parse(await fs.readFile(f.antigravity, 'utf8')), { mcpServers: { existing, rightmd: command } })
   await f.write(f.antigravity, JSON.stringify(before))
   f.run('--harness', 'antigravity', '--uninstall')
   assert.deepEqual(JSON.parse(await fs.readFile(f.antigravity, 'utf8')), { mcpServers: { existing } })
+})
+
+test('Codex keeps one entry of MarkItRight and EditInClaude tables, the newest, as the RightMD table', async (t) => {
+  const f = await fixture(t)
+  const before = 'model = "keep"\n\n[mcp_servers.other]\ncommand = "keep"\n'
+  const old = [
+    '[mcp_servers.markitright]\ncommand = "old"\nargs = ["old.mjs"]\n[mcp_servers.markitright.env]\nMARKITRIGHT_PORT = "4517"\n',
+    '[mcp_servers.edit-in-claude]\ncommand = "older"\n[mcp_servers.edit-in-claude.env]\nROOT = "old"\n',
+  ]
+  const table = `[mcp_servers.rightmd]\ncommand = ${JSON.stringify(command.command)}\nargs = ${JSON.stringify(command.args)}\n`
+  const carried = table + '[mcp_servers.rightmd.env]\nRIGHTMD_PORT = "4517"\n'
+  for (const [source, expected] of [[before + old.join(''), before + carried], [before + old[0] + table + old[1], before + table]]) {
+    await f.write(f.codex, source)
+    f.run('--harness', 'codex')
+    assert.equal(await fs.readFile(f.codex, 'utf8'), expected)
+    await f.write(f.codex, source)
+    f.run('--harness', 'codex', '--uninstall')
+    assert.equal(await fs.readFile(f.codex, 'utf8'), before)
+  }
+  // an earlier name defined inline is refused, as the current one is
+  await f.write(f.codex, 'mcp_servers.markitright = { command = "old" }\n')
+  assert.match(f.runFailure('--harness', 'codex').stderr, /Define markitright in its own/)
+})
+
+test('Antigravity replaces MarkItRight and EditInClaude entries with one RightMD entry', async (t) => {
+  const f = await fixture(t)
+  const existing = { url: 'https://example.test' }
+  for (const before of [
+    { mcpServers: { markitright: { command: 'old' }, existing, 'edit-in-claude': { command: 'older' } } },
+    { mcpServers: { markitright: { command: 'old' }, rightmd: command, existing } },
+  ]) {
+    await f.write(f.antigravity, JSON.stringify(before, null, 2))
+    f.run('--harness', 'antigravity')
+    assert.deepEqual(JSON.parse(await fs.readFile(f.antigravity, 'utf8')), { mcpServers: { existing, rightmd: command } })
+    await f.write(f.antigravity, JSON.stringify(before, null, 2))
+    f.run('--harness', 'antigravity', '--uninstall')
+    assert.deepEqual(JSON.parse(await fs.readFile(f.antigravity, 'utf8')), { mcpServers: { existing } })
+  }
+  await f.write(f.antigravity, JSON.stringify({ mcpServers: { markitright: { command: 'old' } } }))
+  f.run('--harness', 'antigravity', '--uninstall')
+  assert.deepEqual(JSON.parse(await fs.readFile(f.antigravity, 'utf8')), {})
+})
+
+test('Claude upgrade from MarkItRight leaves one RightMD install and nothing of either earlier name', async (t) => {
+  const { home, write } = await fixture(t)
+  const plugins = path.join(home, '.claude', 'plugins')
+  const old = ['markitright@markitright', 'edit-in-claude@edit-in-claude']
+  const { name } = JSON.parse(await fs.readFile(marketplace, 'utf8'))
+  const current = `rightmd@${name}`
+  const registry = Object.fromEntries([...old, current, 'other@elsewhere'].map((id) => [id, [{ scope: 'user' }]]))
+  await write(path.join(plugins, 'installed_plugins.json'), JSON.stringify({ plugins: registry }))
+  await write(path.join(plugins, 'known_marketplaces.json'), JSON.stringify({ [name]: {}, markitright: {}, 'edit-in-claude': {}, elsewhere: {} }))
+  const sessions = path.join(home, '.claude', 'dev-mods')
+  for (const [session, mod] of [['a', 'markitright'], ['a', 'unrelated'], ['b', 'edit-in-claude'], ['b', 'rightmd']]) {
+    await write(path.join(sessions, session, mod, 'placeholder'), '')
+  }
+  const oldRuntime = path.join(home, '.markitright')
+  await write(path.join(oldRuntime, 'config.json'), '{"server":"/old/server/index.mjs"}')
+  await write(path.join(oldRuntime, 'token-9'), 'old token')
+
+  const bin = path.join(home, 'fake-claude')
+  await write(bin, '#!/bin/sh\nprintf "claude %s\\n" "$*"\n')
+  await fs.chmod(bin, 0o700)
+  const env = { ...process.env, CLAUDE_BIN: bin, CLAUDE_CONFIG_DIR: path.join(home, 'unused') }
+  const output = execFileSync(process.execPath, [installer, '--home', home, '--harness', 'claude'], { encoding: 'utf8', env })
+  const ran = output.split('\n').filter((line) => line.startsWith('claude '))
+  // the new plugin goes in first; the earlier names go after it
+  const installAt = ran.findIndex((line) => line.startsWith('claude plugin install rightmd --marketplace '))
+  assert.deepEqual(ran.slice(0, installAt), [`claude plugin uninstall ${current} --scope user --keep-data`])
+  assert.deepEqual(ran.slice(installAt + 1), [
+    ...old.flatMap((id) => [`claude plugin uninstall ${id} --scope user --keep-data`, `claude plugin marketplace remove ${id.split('@')[1]} --scope user`]),
+  ])
+  assert.deepEqual(await fs.readdir(path.join(sessions, 'a')), ['unrelated'])
+  assert.deepEqual(await fs.readdir(path.join(sessions, 'b')), [])
+  await assert.rejects(fs.access(oldRuntime), { code: 'ENOENT' })
+  // install-mod writes this checkout's settings, over anything carried over
+  const config = JSON.parse(await fs.readFile(path.join(home, '.rightmd', 'config.json'), 'utf8'))
+  assert.equal(config.server, fileURLToPath(new URL('../server/index.mjs', import.meta.url)))
+
+  // uninstall takes away every generation's registration
+  const uninstall = execFileSync(process.execPath, [installer, '--home', home, '--harness', 'claude', '--uninstall'], { encoding: 'utf8', env })
+  for (const id of [current, ...old]) assert.ok(uninstall.includes(`claude plugin uninstall ${id} --scope user --keep-data\n`), id)
+  for (const market of [name, 'markitright', 'edit-in-claude']) assert.ok(uninstall.includes(`claude plugin marketplace remove ${market} --scope user\n`), market)
+  assert.ok(!uninstall.includes('elsewhere'))
+})
+
+test('a failed install of the new plugin leaves the earlier registration, copies and runtime folder in place', async (t) => {
+  const { home, write } = await fixture(t)
+  const plugins = path.join(home, '.claude', 'plugins')
+  const id = 'markitright@markitright'
+  await write(path.join(plugins, 'installed_plugins.json'), JSON.stringify({ plugins: { [id]: [{ scope: 'user' }] } }))
+  await write(path.join(plugins, 'known_marketplaces.json'), JSON.stringify({ markitright: {} }))
+  const copy = path.join(home, '.claude', 'dev-mods', 'a', 'markitright', 'placeholder')
+  await write(copy, '')
+  const oldRuntime = path.join(home, '.markitright')
+  await write(path.join(oldRuntime, 'config.json'), '{"server":"/old/server/index.mjs"}')
+
+  const bin = path.join(home, 'fake-claude')
+  await write(bin, '#!/bin/sh\nprintf "claude %s\\n" "$*"\ncase "$2" in install) exit 3;; esac\n')
+  await fs.chmod(bin, 0o700)
+  const env = { ...process.env, CLAUDE_BIN: bin, CLAUDE_CONFIG_DIR: path.join(home, 'unused') }
+  const result = spawnSync(process.execPath, [installer, '--home', home, '--harness', 'claude'], { encoding: 'utf8', env })
+  assert.notEqual(result.status, 0)
+  const ran = result.stdout.split('\n').filter((line) => line.startsWith('claude '))
+  assert.equal(ran.length, 1)
+  assert.match(ran[0], /^claude plugin install rightmd --marketplace /)
+  await fs.access(copy)
+  assert.equal(await fs.readFile(path.join(oldRuntime, 'config.json'), 'utf8'), '{"server":"/old/server/index.mjs"}')
 })
 
 test('Claude upgrade removes the old plugin, marketplace, session copies and its old runtime directory', async (t) => {
@@ -158,7 +270,8 @@ test('Claude upgrade removes the old plugin, marketplace, session copies and its
 
   const oldRuntime = path.join(home, '.claude', 'edit-in-claude')
   await write(path.join(oldRuntime, 'config.json'), '{}')
-  await write(path.join(oldRuntime, 'token-4517'), 'old token')
+  // port 9 (discard): nothing to stop there, and never the editor's own port
+  await write(path.join(oldRuntime, 'token-9'), 'old token')
 
   const bin = path.join(home, 'fake-claude')
   await write(bin, '#!/bin/sh\nprintf "claude %s\\n" "$*"\n')
@@ -167,12 +280,12 @@ test('Claude upgrade removes the old plugin, marketplace, session copies and its
   const output = execFileSync(process.execPath, [installer, '--home', home, '--harness', 'claude'], { env, encoding: 'utf8' })
   assert.ok(output.includes(`claude plugin uninstall ${id} --scope user --keep-data\n`))
   assert.ok(output.includes('claude plugin marketplace remove edit-in-claude --scope user\n'))
-  assert.ok(output.includes('claude plugin install markitright --marketplace '))
+  assert.ok(output.includes('claude plugin install rightmd --marketplace '))
   assert.deepEqual(await fs.readdir(path.join(sessions, 'a')), ['unrelated'])
   assert.deepEqual(await fs.readdir(path.join(sessions, 'b')), [])
   await assert.rejects(fs.access(oldRuntime), { code: 'ENOENT' })
-  assert.equal((await fs.stat(path.join(home, '.markitright'))).mode & 0o777, 0o700)
-  const config = JSON.parse(await fs.readFile(path.join(home, '.markitright', 'config.json'), 'utf8'))
+  assert.equal((await fs.stat(path.join(home, '.rightmd'))).mode & 0o777, 0o700)
+  const config = JSON.parse(await fs.readFile(path.join(home, '.rightmd', 'config.json'), 'utf8'))
   assert.equal(config.node, process.execPath)
   assert.equal(config.server, fileURLToPath(new URL('../server/index.mjs', import.meta.url)))
 })
@@ -213,12 +326,12 @@ test('a Codex config with a malformed table header is left untouched', async () 
 test('Codex refuses malformed TOML anywhere before install or uninstall', async (t) => {
   const f = await fixture(t)
   const malformed = [
-    "[mcp_servers.markitright]\ncommand = 'unterminated\n[other]\nkeep = 42\n",
+    "[mcp_servers.rightmd]\ncommand = 'unterminated\n[other]\nkeep = 42\n",
     'a = "unfinished\nb = "also unfinished\n', 'a = """unfinished', "a = '''unfinished",
     'a = [1,\n', 'a = { x = 1\n', '[a\n', '[[x]\n',
   ]
   for (const invalid of ['command =', 'command = node', 'command = 1\ncommand = 2', '[other]']) {
-    malformed.push(`[mcp_servers.markitright]\n${invalid}\n[other]\nkeep = 42\n`)
+    malformed.push(`[mcp_servers.rightmd]\n${invalid}\n[other]\nkeep = 42\n`)
   }
   malformed.push('a.b = 1\na."b" = 2', 'a = { b = 1, b = 2 }', 'a = [1 node]')
   for (const fragment of malformed) {
@@ -281,7 +394,7 @@ test('Antigravity keeps the file’s own layout and takes back the table it adde
     await f.write(f.antigravity, before)
     f.run('--harness', 'antigravity')
     const installed = await fs.readFile(f.antigravity, 'utf8')
-    assert.deepEqual(JSON.parse(installed).mcpServers.markitright, command)
+    assert.deepEqual(JSON.parse(installed).mcpServers.rightmd, command)
     assert.equal(installed.endsWith('\n'), before.endsWith('\n'))
     if (before.includes('\r\n')) assert.doesNotMatch(installed, /(?<!\r)\n/)
     f.run('--harness', 'antigravity', '--uninstall')
@@ -291,7 +404,7 @@ test('Antigravity keeps the file’s own layout and takes back the table it adde
 
 test('Antigravity indents closing braces when installing into empty objects', async (t) => {
   const f = await fixture(t)
-  const expected = JSON.stringify({ mcpServers: { markitright: command } }, null, 2) + '\n'
+  const expected = JSON.stringify({ mcpServers: { rightmd: command } }, null, 2) + '\n'
   for (const before of ['{\n  "mcpServers": {}\n}\n', '{\n}\n', '{\n  "mcpServers": {\n  }\n}\n']) {
     await f.write(f.antigravity, before)
     f.run('--harness', 'antigravity')
@@ -333,7 +446,7 @@ test('Codex refuses control characters in comments and an array of MCP servers',
 })
 
 test('Codex uninstall takes the comments that end its own table at the end of the file', () => {
-  const source = '[other]\nx = 1\n\n[mcp_servers.markitright]\ncommand = "old"\n# trailing comment\n'
+  const source = '[other]\nx = 1\n\n[mcp_servers.rightmd]\ncommand = "old"\n# trailing comment\n'
   assert.equal(editCodexConfig(source, { command: 'node', args: [] }, true), '[other]\nx = 1\n\n')
 })
 
@@ -341,8 +454,8 @@ test('Antigravity refuses a config with duplicate keys', async () => {
   const { editAntigravityConfig } = await import('../scripts/antigravity-config.mjs')
   const entry = { command: 'node', args: [] }
   for (const source of [
-    '{"mcpServers":{"markitright":{"command":"old"}},"mcpServers":{}}',
-    '{"mcpServers":{"markitright":{"command":"a"},"markitright":{"command":"b"}}}',
+    '{"mcpServers":{"rightmd":{"command":"old"}},"mcpServers":{}}',
+    '{"mcpServers":{"rightmd":{"command":"a"},"rightmd":{"command":"b"}}}',
   ]) {
     for (const uninstall of [false, true]) assert.throws(() => editAntigravityConfig(source, entry, uninstall), /duplicate keys/)
   }
@@ -354,6 +467,49 @@ test('Codex closes a parent table once a dotted key has added to it', () => {
 })
 
 test('Codex uninstall takes the comment above a subtable it removes', () => {
-  const source = '[other]\nx = 1\n\n[mcp_servers.markitright]\ncommand = "old"\n# about env\n[mcp_servers.markitright.env]\nFOO = "1"\n\n# keep\n[z]\n'
+  const source = '[other]\nx = 1\n\n[mcp_servers.rightmd]\ncommand = "old"\n# about env\n[mcp_servers.rightmd.env]\nFOO = "1"\n\n# keep\n[z]\n'
   assert.equal(editCodexConfig(source, { command: 'node', args: [] }, true), '[other]\nx = 1\n\n\n# keep\n[z]\n')
+})
+
+test('Codex does not give an env name out twice when renaming earlier prefixes', () => {
+  const entry = { command: 'node', args: ['x'] }
+  for (const env of [
+    'env = { MARKITRIGHT_ROOT = "/old", RIGHTMD_ROOT = "/new" }\n',
+    '\n[mcp_servers.markitright.env]\nMARKITRIGHT_ROOT = "/old"\nRIGHTMD_ROOT = "/new"\n',
+    'env.MARKITRIGHT_ROOT = "/old"\nenv.RIGHTMD_ROOT = "/new"\n',
+    'env = { MARKITRIGHT_ROOT = "/a", EDIT_IN_CLAUDE_ROOT = "/b" }\n',
+  ]) {
+    const out = editCodexConfig(`[mcp_servers.markitright]\ncommand = "old"\n${env}`, entry, false)
+    // parses again (no duplicate key) and is stable
+    assert.equal(editCodexConfig(out, entry, false), out, env)
+    assert.equal(out.match(/RIGHTMD_ROOT/g).length, 1, env)
+    assert.equal(editCodexConfig(out, entry, true).trim(), '', env)
+  }
+})
+
+test('Antigravity leaves top-level members alone, keeps large numbers and odd env names', async () => {
+  const { editAntigravityConfig } = await import('../scripts/antigravity-config.mjs')
+  const entry = { command: 'node', args: [] }
+  const top = '{\n  "markitright": { "mine": true },\n  "rightmd": 1\n}\n'
+  const installed = editAntigravityConfig(top, entry, false)
+  assert.deepEqual(JSON.parse(installed).markitright, { mine: true })
+  assert.equal(JSON.parse(installed).rightmd, 1)
+  assert.equal(editAntigravityConfig(installed, entry, true).includes('"mine": true'), true)
+
+  const odd = '{"mcpServers":{"markitright":{"command":"old","big":12345678901234567890,"env":{"__proto__":"x","MARKITRIGHT_ROOT":"/r"}}}}'
+  const out = editAntigravityConfig(odd, entry, false)
+  assert.ok(out.includes('12345678901234567890'))
+  assert.ok(out.includes('"__proto__":"x"') || out.includes('"__proto__": "x"'))
+  assert.ok(out.includes('RIGHTMD_ROOT'))
+  assert.equal(editAntigravityConfig(out, entry, false), out)
+})
+
+test('Codex reads a quoted or escaped key when looking for an inline table', () => {
+  const entry = { command: 'node', args: ['x'] }
+  for (const line of ['"comm\\u0061nd" = { custom = "keep" }', '"\\u0061rgs" = { custom = "keep" }', "'command' = { a = 1 }"]) {
+    assert.throws(() => editCodexConfig(`[mcp_servers.markitright]\n${line}\n`, entry, false), /must be a plain value/, line)
+  }
+  // a key that is not a pattern, and a value that only looks like a table
+  const odd = '[mcp_servers.markitright]\ncommand = "a={"\n"(" = "keep"\n'
+  assert.ok(editCodexConfig(odd, entry, false).includes('"(" = "keep"'))
 })

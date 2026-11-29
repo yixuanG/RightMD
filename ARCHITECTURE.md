@@ -51,7 +51,8 @@ scrolls, and flashes the passage.
 |---|---|
 | `server/index.mjs` | CLI entry: listen, token file, attach/relay on EADDRINUSE |
 | `server/config.mjs` | bridge runtime settings and limits |
-| `server/product.mjs` | shared product slug, config directory, environment and HTTP names |
+| `server/product.mjs` | shared product slug, config directory, environment and HTTP names, and the earlier names |
+| `server/legacy-bridge.mjs` | stops a bridge still running under an earlier product name |
 | `server/app.mjs` | request pipeline: static files, token handshake, auth, routes |
 | `server/routes.mjs` | the HTTP API as a table — add a route here |
 | `server/store.mjs` | quote history, delivery state, recent files, locks, SSE clients |
@@ -72,6 +73,8 @@ scrolls, and flashes the passage.
 | `adapters/mcp/tools.mjs` | editor tools, schemas, and selection formatting |
 | `scripts/install.mjs` | harness detection and config updates |
 | `scripts/codex-config.mjs` | targeted Codex TOML edits that preserve surrounding bytes |
+| `scripts/antigravity-config.mjs` | targeted Antigravity JSON edits that keep the file's layout |
+| `scripts/legacy-runtime.mjs` | carries settings over from earlier runtime folders, then removes them |
 
 See [harness setup](docs/harnesses.md) for configuration paths.
 
@@ -101,8 +104,8 @@ factory, so `files.js` can call `ctx.tabs.add(file)` without a dependency edge.
 | `mod/types/index.d.ts` | atom shapes |
 | `mod/.claude-plugin/plugin.json` | manifest |
 
-`register.tsx` resolves the server at runtime (`MARKITRIGHT_SERVER`, else
-`~/.markitright/config.json`, written by `npm run install-mod`) so a
+`register.tsx` resolves the server at runtime (`RIGHTMD_SERVER`, else
+`~/.rightmd/config.json`, written by `npm run install-mod`) so a
 checkout can live anywhere.
 
 ## Adding things

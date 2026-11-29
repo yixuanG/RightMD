@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { CLAUDE_HOME_DIR, PRODUCT_SLUG } from '../server/product.mjs'
 import { editAntigravityConfig } from './antigravity-config.mjs'
 import { editCodexConfig } from './codex-config.mjs'
-import { removeLegacyRuntime } from './legacy-runtime.mjs'
+import { migrateLegacyRuntime } from './legacy-runtime.mjs'
 
 const repo = fileURLToPath(new URL('..', import.meta.url))
 const modInstaller = path.join(repo, 'scripts', 'install-mod.mjs')
@@ -179,7 +179,7 @@ async function main() {
     else await updateMcp(name, config[name], options, plans[name])
   }
   if (!options.dryRun && !process.exitCode && targets.some((name) => name !== 'claude')) {
-    await removeLegacyRuntime(options.home)
+    await migrateLegacyRuntime(options.home, { uninstall: options.uninstall })
   }
 }
 
