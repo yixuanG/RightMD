@@ -6,6 +6,15 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- The demo is a video now: `npm run demo` (`demo/`, a Remotion project outside the
+  npm package) records the real editor beside a generic chat, frame-stepped at 60 fps,
+  adds camera push-ins, a pointer and keycaps, and writes `site/assets/demo.{en,zh}.mp4`
+  and their posters for the landing page, and `docs/demo.gif` for the README. The
+  Chinese cut has its own Chinese document. It replaces `scripts/record-demo.mjs`.
+- The landing page plays the video; its GIF fallback and placeholder still are gone.
+
 ## [0.3.0] - 2026-11-29
 
 Renamed MarkItRight to **RightMD** (直改). The package, command, Claude plugin and
