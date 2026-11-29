@@ -6,144 +6,162 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D22.12-brightgreen.svg)](package.json)
 
-面向 Claude Code（CLI 与 Desktop）的本地优先、所见即所得 Markdown 侧栏编辑器：在聊天旁边直接编辑 `.md` 文件，选中文字按 `⌘L` 附上一句指令引用进对话，并随时跳回 Agent 改过的每一处位置。
+一个跑在本机的所见即所得 Markdown 编辑器，就放在 AI Agent 应用的对话旁边。选中一段文字、写一句要求交给 Agent，改完再一键跳到它改的地方。
 
-![MarkItRight 操作演示](docs/demo.gif)
+> 项目原名 **EditInClaude**。0.2.0 起改名，并且不再只支持 Claude Code；旧版装好的配置由安装脚本自动迁移。
+
+![MarkItRight 演示](docs/demo.gif)
+
+*把一段文字引用进对话，再跳回 Agent 改过的位置。录制于改名之前。*
 
 ## 解决什么问题
 
-和 coding agent 一起写规格书、设计文档或笔记时，经常要在 Claude Code 和 VS Code / Typora 之间反复切换、来回复制片段，还要手动核对 Agent 在磁盘上改了哪里。MarkItRight 把实时 Markdown 编辑器放到对话旁边，让你和 Claude 基于同一份文件协作——同步过程防冲突，选段引用带结构化上下文，改动位置一键跳回高亮。
+跟 coding agent 一起写方案、写设计文档，文件在一个应用里，对话在另一个应用里。你得把段落复制过去，再说明它在哪；Agent 改完，你还得自己去文件里找改了哪儿。MarkItRight 把编辑器挪到对话旁边：你直接指给 Agent 看，Agent 改完也直接指回给你看。
 
 ## 功能
 
-- **所见即所得 Markdown 编辑**：基于 [Milkdown Crepe](https://milkdown.dev/)，支持多文件标签页（切换前自动保存）、`⌘P` 模糊快搜与新建文件、「大纲」标题导航、只读「查看源码」、Mermaid 图表实时预览、LaTeX 数学公式、浅色/深色主题，以及 1.2 秒自动保存。
-- **选段引用进对话（`⌘L` /「AI 编辑」）**：选中任意段落并写一句修改要求，「加入对话」只在输入框里放一个短引用（如 `‹docs/plan.md:12-14›`）和你的要求，原文连同文件路径、所属标题、行号在发送时作为上下文附给 Claude；「直接发送」会把完整引用立即发出；如果 Desktop 输入框拒绝直接填充，引用会暂存下来，随你的下一条消息一并附上。
-- **从对话跳回编辑器定位**：通过 `/md-locate` 命令或 `md_locate` 工具，按需自动打开目标文件，滚动到对应原文或行号范围并就地闪烁高亮。
-- **未改动块逐字节保留**：未编辑的 Markdown 块与 YAML frontmatter 按原字节写回，只重新序列化修改过的块，保持 diff 最小。
-- **改动不会互相覆盖**：每次写入在单文件路径锁下校验 `baseHash`，外部修改通过 SSE 实时推送；遇到并发改动时弹出冲突条，可「看差异」、选「载入磁盘版本」或「用我的覆盖」，不会静默覆盖你的编辑。
-- **Claude Code Desktop 集成**：提供 `/md` 侧栏面板、在已完成的 `Write` 与 `Edit` 工具调用下方插入「在 Markdown 编辑器打开」链接，以及用于左右分屏编辑的 `--keep-alive` Preview 中继。
+- **所见即所得编辑**：基于 [Milkdown Crepe](https://milkdown.dev/)。多标签页、`⌘P` 快速打开或新建、标题大纲、只读源码视图、Mermaid 和 LaTeX 预览，停笔 1.2 秒自动保存。
+- **引用进对话（`⌘L`）**：选中文字，写一句要求。Agent 拿到的是原文本身，带文件路径、所属标题和行号。
+- **跳回改动处**：Agent 改完调用 `md_locate`，编辑器打开对应文件，滚到那一段并闪烁高亮。
+- **diff 尽量小**：没动过的块和 YAML frontmatter 按原字节写回，只重新生成改过的块。
+- **不会悄悄覆盖**：每次保存都校验 hash。磁盘上的文件被别人改过，会弹出冲突条并给出差异，而不是直接盖掉。
+- **配色方案**：中性、Claude、Codex 三套，各有浅色和深色。默认「自动」，按所在应用选配色，认不出来就用中性。
+- **中英文界面**，默认跟随浏览器语言，也可以手动切换。
 
-> 说明：MarkItRight 0.2.0 仅支持 Markdown 与纯文本文件（`.md`、`.markdown`、`.mdx`、`.txt`）。编辑器界面支持中文和英文，默认跟随浏览器语言。
+支持的文件：`.md`、`.markdown`、`.mdx`、`.txt`。
+
+## 各个应用分别能用什么
+
+| 应用 | 接入方式 | 引用怎么交给 Agent |
+| --- | --- | --- |
+| Claude Code（CLI 与 Desktop） | mod：`/md`、`/md-locate`、`md_locate`、`md_status` | 输入框里出现一个「Ⓣ 文字选区」标签，发送时原文作为上下文附上 |
+| Codex（CLI 与桌面版） | MCP 服务：`md_open`、`md_locate`、`md_status`、`md_selection` | `⌘L` 复制一行引用，你粘贴进对话，Agent 调 `md_selection` 取原文 |
+| Antigravity | MCP 服务，同样四个工具 | 同 Codex |
+| T3 Code | 跟着运行该对话的 provider 走（见 [docs/harnesses.md](docs/harnesses.md)） | 同对应的 provider |
+| 其他 MCP 客户端 | 手动注册 stdio 服务 | 同 Codex |
+
+上表是安装脚本会写入的接入方式，并非每个应用都做过完整的实机验证。各应用的具体配置见 [docs/harnesses.md](docs/harnesses.md)。
 
 ## 快速开始
 
 ### 环境要求
 
-- **Node.js >= 22.12**（`.nvmrc` 指定为 `24`）
-- **Claude Code**（CLI 或 Desktop），用于集成 mod；仅独立运行编辑器时可选
+- Node.js 22.12 及以上（`.nvmrc` 指定 24）
+- 上表里至少装了一个应用
 
-### 从源码安装
+MarkItRight 还没有发布到 npm，目前只能从源码安装。
 
-克隆仓库、构建前端页面，然后安装 Claude Code mod：
+### 安装
 
 ```bash
 git clone https://github.com/yixuanG/markitright.git
 cd markitright
-npm install
+npm ci
 npm run build
-npm run install-mod
+npm run install-harness
 ```
 
-`npm run install-mod` 会在 Claude Code 的用户范围内安装 MarkItRight 插件，并生成 `~/.markitright/config.json`，写入当前仓库的 `server/index.mjs` 和 `node` 路径。
-
-如需安装到指定会话：
+`install-harness` 会检测本机装了哪些应用，逐个配置好。常用参数：
 
 ```bash
-npm run install-mod -- --list
-npm run install-mod -- --session <session-id>
+npm run install-harness -- --harness codex   # claude | codex | antigravity | all
+npm run install-harness -- --dry-run         # 只打印会改什么，不真改
+npm run install-harness -- --uninstall       # 移除所选应用的接入
 ```
 
-### 在 Claude Code 中首次使用
+写进去的配置指向当前这份代码和当前的 Node。两者任何一个挪了位置，重新运行一次安装脚本即可。
 
-1. 重载当前 Claude Code 会话（或等待当前轮次结束）以加载 mod。mod 会在 `127.0.0.1:4517` 启动本地桥接服务，并以会话的工作目录作为根目录。
-2. 在对话中输入 `/md`（或 `/md path/to/file.md`）打开侧栏面板，点击「打开编辑器」链接。
-3. 可选 — **Claude Code Desktop 右侧 Preview 分屏**：将 `.claude/launch.example.json` 复制为 `.claude/launch.json`，在 Preview 面板中启动 `md-editor` 配置。它会运行 `node server/index.mjs --keep-alive`，附着到 `4517` 端口的桥接服务（若 Preview 分配了其他端口则自动中继），并通过 15 秒窗口的 `preview-arm` / `preview-claim` 握手完成 cookie 认证。
+**从 EditInClaude 升级**：直接运行安装脚本。它会替换旧的 `edit-in-claude` 注册项；旧的运行时目录里如果只有本项目的文件，也会一并删掉。0.2 版本里 `EDIT_IN_CLAUDE_*` 环境变量仍然有效，作为兜底。
 
-### 独立运行（不装 mod）
+### 在 Claude Code 里第一次用
+
+1. 新开一个会话，或在已开的会话里运行 `/reload-plugins`。
+2. 运行 `/md path/to/file.md`。Desktop 上文件会在右侧面板打开；终端里会打开一个状态面板，里面有编辑器链接。
+3. 选中文字按 `⌘L`，写一句要求，按 `Enter`。输入框里会出现一个「Ⓣ 文字选区」标签，输入框上方一行列出所有标签。Desktop 上鼠标移到标签上会弹出卡片，显示文件名、原文、「⌖ 定位」按钮和删除按钮。
+4. 发送。原文会作为上下文随消息一起发出；发送前删掉标签，原文就不会附上。
+
+### 在 Codex、Antigravity 等 MCP 应用里第一次用
+
+1. 新开一个 Agent 会话。
+2. 让 Agent 打开文件，比如「用 Markdown 编辑器打开 docs/plan.md」。它会调用 `md_open` 并返回一个链接，在应用自带的浏览器面板或你自己的浏览器里打开。
+3. 选中文字按 `⌘L`，写一句要求，按 `Enter`。剪贴板里会得到这样一行：
+
+   ```text
+   ‹docs/plan.md:12-14› 精简这一段，并补上回滚步骤。
+   ```
+
+4. 粘贴进对话。Agent 会用这个引用调用 `md_selection`，拿到原文。
+
+### 单独运行
 
 ```bash
 MARKITRIGHT_ROOT=~/notes npm start
-```
-
-服务监听 `127.0.0.1:4517`，并将本次运行的 token 写入 `~/.markitright/token-4517`（权限 `0600`）。用带 token 的链接打开一次，即可换取 `HttpOnly` 会话 cookie：
-
-```bash
 echo "http://127.0.0.1:4517/?t=$(cat ~/.markitright/token-4517)"
 ```
 
+打开打印出来的链接一次，token 会换成会话 cookie。
+
 ## 用法
 
-### 命令、快捷键与工具
+### 命令与工具
 
-| 入口 | 触发方式 | 作用 |
+| 在哪用 | 命令或工具 | 作用 |
 | --- | --- | --- |
-| Slash 命令 | `/md` | 打开侧栏面板（查看桥接状态、当前文件、最近引用及编辑器链接） |
-| Slash 命令 | `/md <path>` | 选中已有文件并打开侧栏面板 |
-| Slash 命令 | `/md --new <path>` | 新建文件并打开侧栏面板 |
-| Slash 命令 | `/md-locate <excerpt>` | 在当前打开的文件里滚动到指定原文并闪烁高亮 |
-| Slash 命令 | `/md-locate <file>:12-14` | 打开 `<file>` 并高亮第 12–14 行（路径含空格时加双引号） |
-| Slash 命令 | `/md-locate <file> <excerpt>` | 打开 `<file>` 并高亮指定原文 |
-| Agent 工具 | `md_locate` | 供 Claude 调用：打开文件并闪烁高亮改动段落或行号范围 |
-| Agent 工具 | `md_status` | 只读诊断：查看 mod 构建版本、暂存引用与投递报告 |
-| 编辑器快捷键 | `⌘L` / `Ctrl+L` | 为当前选区打开「AI 编辑」引用浮窗（也可点击工具栏的「AI 编辑」） |
-| 引用浮窗 | `Enter` / `⌘Enter`（`Ctrl+Enter`） | 「加入对话」填入输入框 /「直接发送」（直接发送需填写修改要求） |
-| 引用浮窗 | `Shift+Enter` / `Esc` | 换行 / 关闭浮窗 |
-| 编辑器快捷键 | `⌘P` / `Ctrl+P` | 模糊搜索打开或新建文件 |
-| 编辑器快捷键 | `⌘S` / `Ctrl+S` | 立即保存（编辑停止 1.2 秒后也会自动保存） |
-| 编辑器设置 | 右上角齿轮 | 切换主题（跟随系统 / 浅色 / 深色）和界面语言（中文 / English），只保存在当前浏览器 |
+| Claude Code | `/md` | 打开编辑器，显示上次的文件 |
+| Claude Code | `/md <path>` · `/md --new <path>` | 打开文件 · 新建文件 |
+| Claude Code | `/md --status` | 状态面板：桥接服务、当前文件、最近的引用 |
+| Claude Code | `/md-locate <原文>` | 在当前文件里闪烁高亮这段原文 |
+| Claude Code | `/md-locate <file>:12-14` · `/md-locate <file> <原文>` | 打开文件并高亮指定行或原文（路径有空格时加引号） |
+| MCP | `md_open` | 打开文件（可指定行号或新建），返回链接 |
+| MCP 与 Claude Code | `md_locate` | 显示并闪烁高亮一段原文或行号范围 |
+| MCP 与 Claude Code | `md_status` | 桥接状态、工作区、已连接的编辑器、待取的引用 |
+| MCP | `md_selection` | 把 `‹file:lines›` 引用还原成原文 |
+| 命令行 | `npm run install-harness` | 配置应用接入（参数见上） |
+| 命令行 | `npm start` · `npm run mcp` | 启动桥接服务 · 以 stdio 方式运行 MCP 服务 |
 
-输入框里只显示引用和你的要求：
+### 编辑器快捷键
 
-```text
-‹docs/plan.md:12-14› 精简这一段，并补上回滚步骤。
-```
+| 快捷键 | 作用 |
+| --- | --- |
+| `⌘L` / `Ctrl+L` | 引用选中的文字 |
+| `Enter` / `⌘Enter` | 在引用浮窗里：加入对话（或复制引用）/ 直接发送 |
+| `Shift+Enter` / `Esc` | 换行 / 关闭浮窗 |
+| `⌘P` / `Ctrl+P` | 快速打开或新建文件 |
+| `⌘S` / `Ctrl+S` | 立即保存 |
 
-发送时，原文作为上下文一起交给 Claude；发送前删掉引用，原文就不会附上：
-
-```xml
-<selection_quote source="docs/plan.md" heading="## Rollout" lines="12-14" ref="‹docs/plan.md:12-14›">
-从编辑器里选中的段落
-</selection_quote>
-```
+「直接发送」只在连上了 Claude Code 输入框时出现。外观（跟随系统、浅色、深色）、配色和语言都在右上角的齿轮菜单里，只保存在当前浏览器。
 
 ## 配置
 
-| 环境变量 | 默认值 | 说明 |
+| 环境变量 | 默认值 | 作用 |
 | --- | --- | --- |
-| `MARKITRIGHT_ROOT` | `cwd` | 工作区目录，用于解析相对路径和扫描文件列表 |
-| `MARKITRIGHT_PORT` | `4517` | `127.0.0.1` 监听端口（用于独立服务；mod 目前固定连接 `4517`） |
-| `MARKITRIGHT_TOKEN` | 每次启动随机生成 | 固定会话 token（仍会写入 `~/.markitright/token-<port>`） |
-| `MARKITRIGHT_SERVER` | `~/.markitright/config.json` | 覆盖 mod 使用的 `server/index.mjs` 路径 |
-| `MARKITRIGHT_NODE` | `config.json`（或 `node`） | 覆盖 mod 使用的 `node` 可执行文件路径 |
+| `MARKITRIGHT_ROOT` | 当前工作目录 | 工作区根目录，用来解析相对路径和列出文件 |
+| `MARKITRIGHT_PORT` | `4517` | 桥接服务在 `127.0.0.1` 上的端口（Claude Code mod 固定用 4517） |
+| `MARKITRIGHT_TOKEN` | 每次启动随机生成 | 固定的会话 token |
+| `MARKITRIGHT_SERVER` | 读 `config.json` | Claude Code mod 用的 `server/index.mjs` 路径 |
+| `MARKITRIGHT_NODE` | 读 `config.json`，没有就用 `node` | Claude Code mod 用的 Node |
 
-运行时文件保存在 `~/.markitright/`（包含 `config.json` 和按端口区分的 `token-<port>`）。
+运行时文件放在 `~/.markitright/`：`config.json`（安装脚本写入）和 `token-<port>`（权限 `0600`）。
 
 ## 工作原理
 
-MarkItRight 完全运行在本机，由三层组成：
+- **`server/`**：Node 写的 HTTP + SSE 桥接服务，监听 `127.0.0.1:4517`。负责托管编辑器页面、带 hash 校验的读写、文件监听和引用队列。本机所有会话共用一个桥接服务。
+- **`web/`**：编辑器本身（Vite + Milkdown Crepe），包括块级字节保留和 `⌘L` 引用浮窗。
+- **`mod/`**：Claude Code 的 mod。负责启动桥接服务，把引用以标签形式放进输入框，发送时附上原文。
+- **`adapters/mcp/`**：给其他应用用的 MCP 服务，第一次调用工具时启动桥接服务。
 
-- **`mod/`**（`mod/hooks/register.tsx`）— 以当前会话的 `cwd` 为根目录启动 `server/index.mjs`，每 600ms 轮询 `/api/quotes` 将引用投递进对话，并注册 `/md`、`/md-locate`、`md_locate` 与 `md_status`。
-- **`server/`**（`server/index.mjs`）— 监听 `127.0.0.1:4517` 的 Node.js HTTP + SSE 桥接服务，托管 `web/dist`，负责带 hash 校验的文件读写、文件监听与引用队列。
-- **`web/`**（Vite + Milkdown Crepe）— 浏览器端编辑器，提供块级字节保留写回（`web/src/preserve.js`）、Mermaid / LaTeX 预览与 `⌘L` 引用浮窗。
-
-模块边界与数据流见 [ARCHITECTURE.md](ARCHITECTURE.md)（英文），HTTP / SSE 接口约定见 [docs/http-api.md](docs/http-api.md)（英文），mod 细节见 [mod/README.md](mod/README.md)（英文）。
+更多细节：[ARCHITECTURE.md](ARCHITECTURE.md)、[docs/http-api.md](docs/http-api.md)、[mod/README.md](mod/README.md)（均为英文）。
 
 ## 安全
 
-MarkItRight 是单用户本地服务，切勿暴露到回环地址之外。
-
-- **回环绑定 + Host 校验**：仅绑定 `127.0.0.1`，拒绝 `Host` 头不是 `127.0.0.1:<port>` 或 `localhost:<port>` 的请求。
-- **单次运行 token + CSRF 请求头**：API 路由要求提供 `~/.markitright/token-<port>`（`0600` 权限）中的 token，通过 `/?t=<token>` 一次性换取 `HttpOnly; SameSite=Strict` cookie（或经由 15 秒窗口的同源 `preview-arm` / `preview-claim` 握手领取）；所有写操作路由还必须携带 `x-markitright: 1`。
-- **扩展名校验 + 沙箱渲染**：文件读写在解析符号链接后仅允许 `.md`、`.markdown`、`.mdx`、`.txt`（对于绝对路径，访问边界是 token 而非 `MARKITRIGHT_ROOT`）。`/api/asset` 返回的图片附带 `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox` 与 `nosniff`；Mermaid 以 `securityLevel: 'strict'` 运行并作为 `<img>` 渲染。
-
-完整威胁模型、已知边界与漏洞上报方式见 [SECURITY.md](SECURITY.md)（英文）。
+这是单用户的本地服务。只绑定 `127.0.0.1`，校验 `Host` 请求头；需要每次启动生成的 token（换成 `HttpOnly` cookie），写操作还要带 CSRF 请求头；解析符号链接后，只读写上面四种文本扩展名。不要把它暴露到本机以外。威胁模型、已知边界和漏洞上报方式见 [SECURITY.md](SECURITY.md)（英文）。
 
 ## 参与贡献
 
-欢迎提交贡献。本地开发（`npm start` + `npm run dev`）、测试套件（`npm test`、`npm run check`、`npm run smoke`、`claude plugin test mod`）及 PR 规范见 [CONTRIBUTING.md](CONTRIBUTING.md)（英文），社区行为准则见 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)（英文）。
+本地开发和测试（`npm test`、`npm run check`、`npm run smoke`、`claude plugin test mod`）见 [CONTRIBUTING.md](CONTRIBUTING.md)，行为准则见 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)（均为英文）。
 
 ## 许可证
 
 [MIT](LICENSE)
 
-> MarkItRight 是独立的开源项目，与 Anthropic 无隶属或背书关系。
+> MarkItRight 是独立的开源项目，与 Anthropic、OpenAI 没有隶属关系，也未获其背书。

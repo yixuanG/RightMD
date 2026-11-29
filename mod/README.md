@@ -1,16 +1,20 @@
-# MarkItRight (mod)
+# MarkItRight mod for Claude Code
 
-The Claude Code desktop mod behind the Markdown side editor. Select a passage in
-the editor, write one instruction, and the quote plus the instruction land in the
-main conversation.
+The Claude Code integration (CLI and Desktop). Other harnesses use the MCP server
+in `adapters/mcp/` instead; see [docs/harnesses.md](../docs/harnesses.md).
 
-> The editor UI is in Chinese for now. The code and the protocol are
-> language-neutral; strings live in `mod/hooks/register.tsx` and `web/src/`.
+Select a passage in the editor, write one instruction, and it lands in the prompt
+box as a chip; the passage is attached when the prompt is sent.
+
+> The editor has English and Chinese. The mod's own strings (chip label, band,
+> pane, toasts) are Chinese only for now; they live in `mod/hooks/register.tsx`.
 
 | Part | What it does |
 |---|---|
 | Local server | Starts `server/index.mjs` at session start (listens on 127.0.0.1:4517 only); the workspace root is the session's working directory |
-| Quote delivery | Reads the quote queue every 600ms. If the composer accepts it, the quote is written in; if the desktop composer refuses, the quote rides along with your next message as context |
+| Quote delivery | Reads the quote queue every 600ms. If the prompt box accepts it, a chip `Ⓣ 文字选区` (numbered when several wait) and the instruction are written in; if the desktop box refuses, the quote rides along with your next message as context |
+| Chips | Painted as a pill; a key that cuts into one deletes the whole chip |
+| Band above the prompt | Lists the chips in the box. In the terminal, one line each: file, lines, passage, "⌖ 定位", ✕. On Desktop, hovering a chip opens a card with the file name, the passage, "⌖ 定位" (scroll the editor to the passage and flash it) and ✕ (drop the quote) |
 | Default Markdown editor on Desktop | On Claude Desktop the editor is the right-hand pane's Markdown editor, shown in the app's built-in browser: a click on a `.md` link in a reply, `/md`, and Claude showing a `.md` file in the file pane all open it there (at the linked line). Other file links in those replies still open in the app's file pane, and so does a `.md` file while the editor cannot be reached |
 | Right-pane preview (`md-editor`) | Optional: starts `md-editor` in Claude Desktop's right Preview pane from a launch configuration, attaches to the 4517 bridge and completes local session auth |
 | Status pane | `/md --status` opens it: bridge status, current file, recent quotes. Where there is no built-in browser (the terminal), `/md` opens it with a link to the editor |
@@ -24,20 +28,20 @@ main conversation.
 
 ## Quote format
 
-The prompt box gets a reference and the instruction:
+The prompt box gets a chip and the instruction:
 
 ```
-‹docs/plan.md:12-14› your instruction
+Ⓣ 文字选区 your instruction
 ```
 
 The quote is kept in session state (`staged`) and attached as context by the
-mod's `prompt.submit` hook when a prompt still containing the reference is
-sent (a deleted reference drops it; a quote older than 24 hours is dropped too).
+mod's `prompt.submit` hook when a prompt still containing the chip is
+sent (a deleted chip drops it; a quote older than 24 hours is dropped too).
 "Send now" submits the whole `<selection_quote>` block directly, because a
 mod's own `$.prompt.submit` does not pass through its own `prompt.submit` hook:
 
 ```
-<selection_quote source="docs/plan.md" heading="## Approach" lines="12-14" ref="‹docs/plan.md:12-14›">
+<selection_quote source="docs/plan.md" heading="## Approach" lines="12-14">
 the selected text
 </selection_quote>
 ```
@@ -46,17 +50,17 @@ the selected text
 
 | Action | Shortcut |
 |---|---|
-| Quote the selection (AI edit) | ⌘L, or "AI 编辑" on the selection toolbar |
+| Quote the selection | ⌘L, or "AI edit" on the selection toolbar |
 | Insert into chat / send directly | ↵ inserts, ⌘↵ sends, ⇧↵ newline, Esc closes |
 | Search, switch, create files | Click the file name, or ⌘P |
 | Save | ⌘S (autosave every 1.2s) |
-| Outline | "大纲" in the toolbar, then click a heading. Slides in from the left on a narrow pane |
+| Outline | "Outline" in the toolbar, then click a heading. Slides in from the left on a narrow pane |
 
 ## Mermaid
 
 Write the diagram in a Markdown code block tagged `mermaid`. The editor shows a
-preview under the source and redraws as you type. "仅看图表" hides the source,
-"编辑源码" brings it back. Saving keeps the original Mermaid block.
+preview under the source and redraws as you type. "Diagram only" hides the source,
+"Edit source" brings it back. Saving keeps the original Mermaid block.
 
 ````markdown
 ```mermaid
@@ -79,7 +83,7 @@ flowchart LR
 
 ```bash
 npm run build
-npm run install-mod        # copies mod/ into the newest session and writes the server config
+npm run install-mod        # installs the plugin at user scope and writes the server config
 npm test                   # server + preserve tests
 claude plugin test mod     # mod hook tests
 ```

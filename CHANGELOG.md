@@ -11,14 +11,32 @@ registrations and remove the old runtime directory when it contains only product
 files. Browser preferences migrate on first load, and legacy environment variable
 names remain silent fallbacks for this release.
 
+### Added
+
+- Works in any MCP harness, not only Claude Code: a dependency-free stdio MCP server
+  (`md_open`, `md_locate`, `md_status`, `md_selection`) that starts the bridge on
+  first use, and one installer for Claude Code, Codex and Antigravity
+  (`npm run install-harness`).
+- Outside Claude Code, ⌘L copies a short reference (`‹docs/plan.md:12-14›`) and the
+  instruction to the clipboard; the agent reads the passage with `md_selection`.
+- Colour schemes: Neutral, Claude and Codex, each light and dark. "Auto" follows the
+  app the editor sits in. Settings also hold appearance and interface language
+  (English or Chinese).
+- A `markitright` command (`start`, `mcp`, `install`), and a package with no runtime
+  dependencies.
+
 ### Changed
 
-- Quotes no longer paste a `<selection_quote>` block into the prompt box. The box
-  shows a short reference (`‹docs/plan.md:12-14›`) with the instruction, and the
-  passage is attached as context when that prompt is sent.
+- In Claude Code a quote is a chip in the prompt box (`Ⓣ 文字选区`) instead of a pasted
+  `<selection_quote>` block: drawn as a pill, deleted as one unit. A row above the
+  prompt lists the chips; on the desktop a card opens over a chip with the file, the
+  passage, a locate button and a remove button. The passage is attached as context
+  when the prompt is sent.
 - Headings use the system sans font instead of a serif stack.
 - Theme changes (including the system switching light/dark) redraw code blocks
   and Mermaid diagrams in place instead of reloading the page.
+- Interface polish: larger hit targets, consistent focus rings, narrow-pane layout,
+  shorter wording.
 
 ### Fixed
 
@@ -29,10 +47,7 @@ names remain silent fallbacks for this release.
   switching to the server's own working directory.
 - `POST /api/locate` refuses line 0 and reversed ranges.
 - Code-block buttons ("Copy", language search) follow the UI language.
-
-### Added
-
-- Settings menu (theme, language), English UI, Claude-aligned palette.
+- The file picker printed "nullnull" under its results.
 
 ### Added (Claude Desktop)
 
