@@ -20,8 +20,11 @@ export type Delivered = {
   at: number
 }
 
-// A quote shown in the prompt box as `ref`, attached as `quote` when sent.
+// A quote shown in the prompt box as `ref`, attached as `quote` when sent. A chip is
+// known by its number `n` (the label's language does not matter); entries written
+// before build v16 have no `n` and are read as the number their label carries.
 export type Staged = {
+  n?: number
   ref: string
   quote: string
   at: number
@@ -33,7 +36,7 @@ export type Staged = {
 
 declare module 'claude-code' {
   interface PluginState {
-    'rightmd': { status: Shaped<BridgeStatus>; delivered: Shaped<Delivered[]>; staged: Shaped<Staged[]>; shown: Shaped<string[] | null>; carried: Shaped<boolean> }
+    'rightmd': { status: Shaped<BridgeStatus>; delivered: Shaped<Delivered[]>; staged: Shaped<Staged[]>; shown: Shaped<number[] | null>; carried: Shaped<boolean> }
     // read once at start, to take over chips staged under the earlier names
     'markitright': { staged: Shaped<Staged[]> }
     'edit-in-claude': { staged: Shaped<Staged[]> }

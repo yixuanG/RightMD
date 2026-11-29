@@ -32,7 +32,7 @@ const PORT = 4517
 const BASE = `http://127.0.0.1:${PORT}`
 const H = { 'content-type': 'application/json', [WRITE_HEADER]: '1' }
 const POLL_MS = 600
-const BUILD = 'v15'
+const BUILD = 'v16'
 const TOOL = 'md_status'
 const EDITABLE_FILE = /\.(md|markdown|mdx|txt)$/i
 // Files this editor opens in place of the desktop app's own file pane. Plain text stays there.
@@ -183,9 +183,9 @@ const delivered = atom({ plugin: 'rightmd', key: 'delivered' } as const, [] as D
 // References put in the prompt box, waiting for the prompt that carries them.
 // Kept in session state so a mod reload does not lose a quote already shown.
 const staged = atom({ plugin: 'rightmd', key: 'staged' } as const, [] as Staged[], { shape: 'staged-2' })
-// The chips now standing in the prompt box, in the order they appear; null until the
-// box has been seen (then the band shows every staged quote).
-const shown = atom({ plugin: 'rightmd', key: 'shown' } as const, null as string[] | null, { shape: 'shown-1' })
+// The numbers of the chips now standing in the prompt box, in the order they appear;
+// null until the box has been seen (then the band shows every staged quote).
+const shown = atom({ plugin: 'rightmd', key: 'shown' } as const, null as number[] | null, { shape: 'shown-2' })
 const STAGED_MAX = 20
 const STAGED_TTL = 24 * 60 * 60 * 1000
 
@@ -231,57 +231,74 @@ export function formatQuote(q: Quote, ref?: string): string {
   return q.prompt ? `${body}\n${q.prompt}` : `${body}\n`
 }
 
-// What the prompt box shows for a quote: a short chip label in the current language,
-// numbered when another chip is already waiting. The passage, its file and lines stay
-// out of the box: the band above the prompt shows them, and the quote is attached when
-// the prompt is sent. A number taken under either label is taken.
-export function quoteRef(taken: readonly string[] = [], lang: Lang = currentLang()): string {
-  const used = new Set(taken.map(chipNumber))
-  let n = 1
-  while (used.has(n)) n++
-  return n === 1 ? CHIP_LABELS[lang] : `${CHIP_LABELS[lang]} ${n}`
-}
+// A chip is known by its NUMBER, not its text: `Ⓣ Selection 2` and `Ⓣ 文字选区 2` are the
+// same chip, and a staged quote is kept under its number. One tokenizer reads every
+// chip in a draft, for painting, numbering, removal and the submit alike:
+//
+//   a label, then optionally one space and a number (1, 2, …, no leading zero);
+//   the number must not run on into a digit or an ASCII letter (`… 1a` is no chip);
+//   a label followed directly by an ASCII letter or digit is no chip (`Ⓣ Selections`);
+//   a label with no number is chip 1 (what builds before v16 wrote for the first
+//   chip), unless a space and a digit follow it (`Ⓣ Selection 0`, `Ⓣ Selection 1a`).
+//
+// Text in another script (Chinese) may follow a chip directly.
+export type Span = { ref: string; n: number; start: number; end: number }
 
-// The chip labels standing in a draft, staged or not: what holds a number. A label
-// left in the text after its quote was dropped still holds it, so a new chip never
-// shares a label with text already in the box.
-const LABEL_RUN = new RegExp(`(?:${Object.values(CHIP_LABELS).join('|')})(?: [1-9]\\d*)?`, 'g')
-export function chipsInDraft(text: string, staged: readonly string[] = []): string[] {
-  const found = new Set(chipSpans(text, staged).map((c) => c.ref))
-  for (const m of text.matchAll(LABEL_RUN)) found.add(m[0])
-  return [...found]
-}
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const TOKEN = new RegExp(`(?:${Object.values(CHIP_LABELS).map(escapeRe).join('|')})(?: ([1-9]\\d*))?`, 'g')
 
-// The number a chip label carries (the first chip has none), or 0 for any other text.
-export function chipNumber(ref: string): number {
-  for (const label of Object.values(CHIP_LABELS)) {
-    if (ref === label) return 1
-    const n = ref.startsWith(`${label} `) ? ref.slice(label.length + 1) : ''
-    if (/^[1-9]\d*$/.test(n)) return Number(n)
-  }
-  return 0
-}
-
-export type Span = { ref: string; start: number; end: number }
-
-// Where each chip stands in `text`. A longer label wins over one it starts with
-// ("Ⓣ 文字选区 2" over "Ⓣ 文字选区"), and a label running on into a digit is not that chip.
-export function chipSpans(text: string, refs: readonly string[]): Span[] {
+export function chipTokens(text: string): Span[] {
   const spans: Span[] = []
   if (!text.includes('Ⓣ')) return spans
-  const byLength = [...new Set(refs)].sort((a, b) => b.length - a.length)
-  for (let i = text.indexOf('Ⓣ'); i >= 0; i = text.indexOf('Ⓣ', i + 1)) {
-    const ref = byLength.find((r) => text.startsWith(r, i) && !/\d/.test(text[i + r.length] ?? ''))
-    if (!ref) continue
-    spans.push({ ref, start: i, end: i + ref.length })
-    i += ref.length - 1
+  for (const m of text.matchAll(TOKEN)) {
+    const start = m.index ?? 0
+    const end = start + m[0].length
+    if (/[0-9A-Za-z]/.test(text[end] ?? '')) continue
+    if (!m[1] && text[end] === ' ' && /\d/.test(text[end + 1] ?? '')) continue
+    spans.push({ ref: m[0], n: m[1] ? Number(m[1]) : 1, start, end })
   }
   return spans
 }
 
+// The number a chip label carries, or 0 for any other text.
+export function chipNumber(ref: string): number {
+  const [t, ...more] = chipTokens(ref)
+  return t && !more.length && t.start === 0 && t.end === ref.length ? t.n : 0
+}
+
+// What the prompt box shows for a quote: a chip label in the current language with
+// the lowest number not already standing in the draft. The passage, its file and lines
+// stay out of the box: the band above the prompt shows them, and the quote is attached
+// when the prompt is sent. A number taken under either label is taken.
+export function quoteRef(taken: readonly string[] = [], lang: Lang = currentLang()): string {
+  return chipLabel(freeNumber(taken.map(chipNumber)), lang)
+}
+export const chipLabel = (n: number, lang: Lang = currentLang()) => `${CHIP_LABELS[lang]} ${n}`
+const freeNumber = (used: readonly number[]) => {
+  const set = new Set(used)
+  let n = 1
+  while (set.has(n)) n++
+  return n
+}
+
+// The chip labels standing in a draft, staged or not: what holds a number. A label
+// left in the text after its quote was dropped still holds it, so a new chip never
+// shares a number with a label already in the box. (The second argument is not used:
+// earlier builds needed the staged labels here.)
+export function chipsInDraft(text: string, _staged?: readonly unknown[]): string[] {
+  return [...new Set(chipTokens(text).map((c) => c.ref))]
+}
+
+// The chips of `text` whose number is among `refs` (labels or numbers): the ones with
+// a staged quote behind them.
+export function chipSpans(text: string, refs: readonly (string | number)[]): Span[] {
+  const nums = new Set(refs.map((r) => (typeof r === 'number' ? r : chipNumber(r))))
+  return chipTokens(text).filter((c) => nums.has(c.n))
+}
+
 // The runs that draw each chip as a pill: a tinted label with a cell of padding on
 // either side (virtual: not in the draft, so offsets and the sent text are unchanged).
-export function chipRuns(text: string, refs: readonly string[]): PromptDecoration[] {
+export function chipRuns(text: string, refs: readonly (string | number)[]): PromptDecoration[] {
   return chipSpans(text, refs).flatMap(({ start, end }) => [
     { start, end: start, virtualText: ' ', backgroundColor: PILL },
     { start, end, bold: true, backgroundColor: PILL },
@@ -291,7 +308,7 @@ export function chipRuns(text: string, refs: readonly string[]): PromptDecoratio
 const PILL = 'promptBorder'
 
 // A deletion that cuts into a chip takes the whole chip, as one key would a pill.
-export function deleteWhole(text: string, start: number, end: number, refs: readonly string[]): { start: number; end: number } | null {
+export function deleteWhole(text: string, start: number, end: number, refs: readonly (string | number)[]): { start: number; end: number } | null {
   if (end <= start) return null
   const cut = chipSpans(text, refs).filter((c) => start < c.end && end > c.start && !(start <= c.start && end >= c.end))
   if (!cut.length) return null
@@ -339,50 +356,73 @@ const carried = atom({ plugin: 'rightmd', key: 'carried' } as const, false, { sh
 export async function carryEarlierStaged($: EngineInterface): Promise<void> {
   if (await read($, carried)) return
   const now = Date.now()
-  const earlier: Staged[] = []
+  const earlier: Chip[] = []
   const lists = [
     await read($, markitrightStaged).catch(() => [] as Staged[]),
     await read($, editInClaudeStaged).catch(() => [] as Staged[]),
   ]
-  for (const list of lists) {
-    if (Array.isArray(list)) earlier.push(...live(list.filter((s) => typeof s?.ref === 'string' && typeof s?.quote === 'string' && typeof s?.at === 'number'), now))
-  }
+  for (const list of lists) earlier.push(...live(list, now))
   if (earlier.length) {
     const list = await update($, staged, (list) => {
-      // an expired entry of the current name does not stand in the way of a live one
-      const merged = list.filter((s) => now - s.at < STAGED_TTL || !earlier.some((entry) => entry.ref === s.ref))
-      for (const entry of earlier) if (!merged.some((s) => s.ref === entry.ref)) merged.push(entry)
+      // the current name wins a number both hold; an expired entry of it does not
+      // stand in the way of a live one
+      const merged = live(list, now)
+      for (const entry of earlier) if (!merged.some((s) => s.n === entry.n)) merged.push(entry)
       return merged.sort((a, b) => a.at - b.at).slice(-STAGED_MAX)
     })
-    chipRefs = live(list).map((s) => s.ref)
+    chipNums = live(list).map((s) => s.n)
   }
   await update($, carried, () => true)
 }
 
-// The staged labels, kept beside the atom so the hook on every keystroke reads no state.
-let chipRefs: string[] = []
-const live = (list: readonly Staged[], now = Date.now()) => list.filter((s) => now - s.at < STAGED_TTL)
+// A staged quote with the number it is kept under. Builds before v16 stored the label
+// alone: it is read as its number (a bare label is 1).
+type Chip = Staged & { n: number }
 
-// A label reused for a new quote replaces the entry it had: the quote dropped from the
-// draft earlier must not ride along in its place.
-async function stage($: EngineInterface, entry: Omit<Staged, 'at'>) {
+// The live entries of a stored list, one a number (of two, the later staged), in the
+// order they were staged. Anything malformed or expired is left out.
+export function live(list: unknown, now = Date.now()): Chip[] {
+  if (!Array.isArray(list)) return []
+  const byNumber = new Map<number, Chip>()
+  for (const s of list as Staged[]) {
+    if (typeof s?.ref !== 'string' || typeof s?.quote !== 'string' || typeof s?.at !== 'number') continue
+    if (!(now - s.at < STAGED_TTL)) continue
+    const n = typeof s.n === 'number' && Number.isInteger(s.n) && s.n > 0 ? s.n : chipNumber(s.ref)
+    if (!n) continue
+    const prev = byNumber.get(n)
+    if (!prev || prev.at <= s.at) byNumber.set(n, { ...s, n })
+  }
+  return [...byNumber.values()].sort((a, b) => a.at - b.at)
+}
+
+// The staged numbers, kept beside the atom so the hook on every keystroke reads no state.
+let chipNums: number[] = []
+
+// A number reused for a new quote replaces the entry it had, whatever the language it
+// was staged under: the quote dropped from the draft earlier must not ride along.
+async function stage($: EngineInterface, entry: Omit<Chip, 'at'>) {
   const now = Date.now()
-  const list = await update($, staged, (list) => [...live(list, now).filter((s) => s.ref !== entry.ref), { ...entry, at: now }].slice(-STAGED_MAX))
-  chipRefs = list.map((s) => s.ref)
+  const list = await update($, staged, (list) => [...live(list, now).filter((s) => s.n !== entry.n), { ...entry, at: now }].slice(-STAGED_MAX))
+  chipNums = live(list).map((s) => s.n)
 }
 
-async function unstage($: EngineInterface, refs: readonly string[]) {
-  if (!refs.length) return
-  const list = await update($, staged, (list) => list.filter((s) => !refs.includes(s.ref)))
-  chipRefs = list.map((s) => s.ref)
+async function unstage($: EngineInterface, nums: readonly number[]) {
+  if (!nums.length) return
+  const list = await update($, staged, (list) => live(list).filter((s) => !nums.includes(s.n)))
+  chipNums = list.map((s) => s.n)
 }
 
-// Remembers which chips the box holds, for the band; writes only on a change.
+// Remembers which chips the box holds (their numbers, in order), for the band; writes
+// only on a change.
 async function see($: EngineInterface, text: string) {
-  const refs = chipSpans(text, chipRefs).map((c) => c.ref)
+  const nums = chipSpans(text, chipNums).map((c) => c.n)
   const prev = await read($, shown)
-  if (!prev || prev.join('\n') !== refs.join('\n')) await update($, shown, () => refs)
+  if (!prev || prev.join(',') !== nums.join(',')) await update($, shown, () => nums)
 }
+
+// The quote as sent: its `ref` names the chip as the draft spells it.
+const withRef = (quote: string, from: string, to: string) =>
+  from === to ? quote : quote.replace(` ref="${attr(from)}">`, ` ref="${attr(to)}">`)
 
 function errText(text: string): string {
   try {
@@ -563,6 +603,24 @@ async function ensureServer($: EngineInterface, cwd: string) {
   })()
 }
 
+// The language the slash commands were last registered in.
+let commandLang: Lang | null = null
+async function registerCommands($: EngineInterface) {
+  const lang = currentLang()
+  if (lang === commandLang) return
+  commandLang = lang
+  await $.command.register({ name: 'md', description: say(lang).mdCommand })
+  await $.command.register({ name: 'md-locate', description: say(lang).locateCommand })
+}
+
+const readLang = (st: { lang?: unknown }): Lang | null => (st.lang === 'en' || st.lang === 'zh' ? st.lang : null)
+async function askLang($: EngineInterface) {
+  try {
+    const r = await bridge($, '/api/state')
+    if (r.ok) editorLang = readLang(JSON.parse(r.text))
+  } catch {}
+}
+
 async function poll($: EngineInterface, cwd: string) {
   if (polling) return
   polling = true
@@ -576,7 +634,8 @@ async function poll($: EngineInterface, cwd: string) {
       lang?: string | null
     }
     // an older bridge does not report it: the locale decides
-    editorLang = st.lang === 'en' || st.lang === 'zh' ? st.lang : null
+    editorLang = readLang(st)
+    await registerCommands($).catch(() => {})
     // Other sessions poll the same queue: take only the quotes made for this folder.
     const quotes = (JSON.parse(qr.text) as { quotes: Quote[] }).quotes.filter((q) => holds(cwd, q.root ?? st.root))
     failures = 0
@@ -604,12 +663,13 @@ async function poll($: EngineInterface, cwd: string) {
         }
       } else {
         void report($, { kind: 'try', id: q.id, build: BUILD })
-        const taken = live(await read($, staged)).map((s) => s.ref)
+        const taken = live(await read($, staged)).map((s) => s.n)
         const box = await $.prompt.read()
         // The lowest number free in the draft as it is now: a chip removed from it (with
         // its ✕ or by deleting its text) gives its number back, and an empty box starts
         // again from the first.
-        const ref = quoteRef(chipsInDraft(box.text, taken))
+        const n = freeNumber(chipTokens(box.text).map((c) => c.n))
+        const ref = chipLabel(n)
         const text = q.prompt ? `${ref} ${q.prompt}` : `${ref} `
         // The whole draft goes back in one write, so one list of runs paints every chip:
         // an insert would paint the new chip alone and leave the others bare.
@@ -618,10 +678,10 @@ async function poll($: EngineInterface, cwd: string) {
           text: draft,
           mode: 'replace',
           cursor,
-          decorations: chipRuns(draft, [...taken.filter((r) => r !== ref), ref]),
+          decorations: chipRuns(draft, [...taken, n]),
         })
         if (filled.isFilled) {
-          await stage($, { ref, quote: formatQuote(q, ref), source: q.source, lines: q.lines, text: q.text })
+          await stage($, { n, ref, quote: formatQuote(q, ref), source: q.source, lines: q.lines, text: q.text })
           await see($, filled.text || draft)
         }
         void report($, { kind: 'fill', id: q.id, isFilled: filled.isFilled, refusal: filled.refusal ?? null, boxLen: filled.text.length })
@@ -963,16 +1023,17 @@ export const register: Register = (on) => {
       },
       isDeferred: true,
     })
-    // the descriptions are registered before the bridge is asked: the last language
-    // this session saw, else the locale
+    // The descriptions follow the editor's language: the bridge is asked once now (one
+    // bridge serves every session, so it is usually up), else the last language this
+    // session saw, else the locale. A later switch registers them again (see poll).
     systemLang = await readSystemLang($)
     const before = (await read($, status).catch(() => null))?.lang
     if (before === 'en' || before === 'zh') editorLang ??= before
-    await $.command.register({ name: 'md', description: say().mdCommand })
-    await $.command.register({ name: 'md-locate', description: say().locateCommand })
+    await askLang($)
+    await registerCommands($)
     sessionCwd = e.cwd
     await carryEarlierStaged($).catch(() => {})
-    chipRefs = live(await read($, staged)).map((s) => s.ref)
+    chipNums = live(await read($, staged)).map((s) => s.n)
     homeDir = await getHome($)
     await ensureServer($, e.cwd)
     $.clock.every(POLL_MS, () => poll($, e.cwd))
@@ -996,12 +1057,16 @@ export const register: Register = (on) => {
     // References the person kept in the prompt bring their quote along, unless
     // the quote has expired. Chips staged under an earlier name count too.
     await carryEarlierStaged($).catch(() => {})
+    // A chip is matched by its number alone: one with no live quote behind it attaches
+    // nothing, never another chip's quote.
     const fresh = live(await read($, staged))
-    const inText = new Set(chipSpans(e.text, fresh.map((s) => s.ref)).map((c) => c.ref))
-    const hits = fresh.filter((s) => inText.has(s.ref))
-    const withRefs = hits.length ? { ...e, context: [...(e.context ?? []), ...hits.map((s) => s.quote)] } : e
+    const inText = new Map<number, string>()
+    for (const c of chipTokens(e.text)) if (!inText.has(c.n)) inText.set(c.n, c.ref)
+    const hits = fresh.filter((s) => inText.has(s.n))
+    const attached = hits.map((s) => withRef(s.quote, s.ref, inText.get(s.n) ?? s.ref))
+    const withRefs = hits.length ? { ...e, context: [...(e.context ?? []), ...attached] } : e
     const sent = async () => {
-      await unstage($, hits.map((h) => h.ref))
+      await unstage($, hits.map((h) => h.n))
       await see($, '')
     }
 
@@ -1034,12 +1099,12 @@ export const register: Register = (on) => {
 
   // Typing in the box: the chips stay painted, and a key that cuts into one takes it whole.
   on('prompt.edit', async ($, e, next) => {
-    if (!chipRefs.length) return next(e)
-    const whole = deleteWhole(e.text, e.start, e.end, chipRefs)
+    if (!chipNums.length) return next(e)
+    const whole = deleteWhole(e.text, e.start, e.end, chipNums)
     const r = await next(e)
     const box = whole && !e.inputText ? { ...r, text: e.text.slice(0, whole.start) + e.text.slice(whole.end), cursor: whole.start } : r
     void see($, box.text).catch(() => {})
-    const runs = chipRuns(box.text, chipRefs)
+    const runs = chipRuns(box.text, chipNums)
     return runs.length ? { ...box, decorations: [...(r.decorations ?? []), ...runs] } : box
   })
 
@@ -1048,7 +1113,7 @@ export const register: Register = (on) => {
   // here would stack on those and double each chip's padding.
   on('prompt.change', async ($, e, next) => {
     const r = await next(e)
-    if (chipRefs.length) void see($, e.text).catch(() => {})
+    if (chipNums.length) void see($, e.text).catch(() => {})
     return r
   })
 
@@ -1059,26 +1124,30 @@ export const register: Register = (on) => {
     if (e.props.hasSurvey) return next(e)
     const inBox = await read($, shown)
     const all = live(await read($, staged))
-    const chips = inBox ? inBox.flatMap((ref) => all.filter((s) => s.ref === ref)) : all
+    // an older build kept labels here: those read as their numbers
+    const chips = Array.isArray(inBox)
+      ? [...new Set(inBox.map((v) => (typeof v === 'number' ? v : chipNumber(String(v)))))].flatMap((n) => all.filter((s) => s.n === n))
+      : all
     if (!chips.length) return next(e)
     const { Box, Text, Button } = $.ui.resolve(e)
     const L = say((await read($, status)).lang ?? currentLang())
 
-    const locate = async (c: Staged) => {
+    const locate = async (c: Chip) => {
       const r = await locateIn($, { path: c.source ?? '', text: c.text ?? '', lines: c.lines }).catch(() => null)
       if (!r?.ok) $.ui.toast(r ? L.locateFailed(errText(r.text)) : L.locateNoService)
     }
-    const drop = async (c: Staged) => {
-      await unstage($, [c.ref])
+    // the exact span of that chip's token: removing chip 1 leaves `… 2` whole
+    const drop = async (c: Chip) => {
+      await unstage($, [c.n])
       const box = await $.prompt.read()
-      const at = chipSpans(box.text, [c.ref])[0]
+      const at = chipTokens(box.text).find((t) => t.n === c.n)
       if (!at) return see($, box.text)
       const { text, cursor } = dropChip(box.text, at)
-      await $.prompt.fill({ text, mode: 'replace', cursor, decorations: chipRuns(text, chipRefs) })
+      await $.prompt.fill({ text, mode: 'replace', cursor, decorations: chipRuns(text, chipNums) })
       await see($, text)
     }
-    const name = (c: Staged) => (c.source ?? '').split('/').pop() || c.source || ''
-    const excerpt = (c: Staged) => (c.text ?? '').replace(/\s+/g, ' ').trim()
+    const name = (c: Chip) => (c.source ?? '').split('/').pop() || c.source || ''
+    const excerpt = (c: Chip) => (c.text ?? '').replace(/\s+/g, ' ').trim()
 
     if (e.surface !== 'desktop') {
       // no pointer to open a card with: one line a chip, everything on it
@@ -1104,7 +1173,7 @@ export const register: Register = (on) => {
     // itself) is under the pointer: the band grows upward, the chips stay where they are.
     const width = Math.min(56, Math.max(24, e.props.bodyColumns - 2))
     // one hover scope a chip, whichever label it carries
-    const group = (c: Staged) => `quote-${chips.indexOf(c)}`
+    const group = (c: Chip) => `quote-${chips.indexOf(c)}`
     return (
       <Box flexDirection="column">
         {chips.map((c) => (
