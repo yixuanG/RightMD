@@ -32,7 +32,7 @@ const PORT = 4517
 const BASE = `http://127.0.0.1:${PORT}`
 const H = { 'content-type': 'application/json', [WRITE_HEADER]: '1' }
 const POLL_MS = 600
-const BUILD = 'v16'
+const BUILD = 'v17'
 const TOOL = 'md_status'
 const EDITABLE_FILE = /\.(md|markdown|mdx|txt)$/i
 // Files this editor opens in place of the desktop app's own file pane. Plain text stays there.
@@ -1158,6 +1158,8 @@ export const register: Register = (on) => {
       await see($, text)
     }
     const name = (c: Chip) => (c.source ?? '').split('/').pop() || c.source || ''
+    // The band is tight: the mark and the number say which chip, the prompt box spells it out.
+    const pill = (c: Chip) => `Ⓣ ${c.n}`
     const excerpt = (c: Chip) => (c.text ?? '').replace(/\s+/g, ' ').trim()
 
     if (e.surface !== 'desktop') {
@@ -1167,7 +1169,7 @@ export const register: Register = (on) => {
         <Box flexDirection="column">
           {chips.map((c) => (
             <Box key={c.ref} flexDirection="row" gap={1}>
-              <Text bold backgroundColor={PILL}>{` ${c.ref} `}</Text>
+              <Text bold backgroundColor={PILL}>{` ${pill(c)} `}</Text>
               <Text dimColor wrap="truncate-end">
                 {name(c)}
                 {c.lines ? `:${c.lines}` : ''} · {excerpt(c).slice(0, room)}
@@ -1212,7 +1214,7 @@ export const register: Register = (on) => {
         <Box flexDirection="row" gap={1}>
           {chips.map((c) => (
             <Box key={c.ref} hover={{ scope: group(c), backgroundColor: 'subtle' }}>
-              <Text bold backgroundColor={PILL}>{` ${c.ref} `}</Text>
+              <Text bold backgroundColor={PILL}>{` ${pill(c)} `}</Text>
             </Box>
           ))}
         </Box>
