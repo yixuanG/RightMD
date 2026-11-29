@@ -10,6 +10,10 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 - Text size and page width settings for both the editor and the Markdown source view.
 
+### Changed
+
+- Claude Desktop: the quote card no longer keeps four empty rows above the chips. It is drawn only while a chip or the card is under the pointer, with the file name, a two-line excerpt, and locate and remove at the bottom right.
+
 ## [0.2.0] - 2026-11-29
 
 Renamed EditInClaude to **MarkItRight**. The installers replace legacy harness

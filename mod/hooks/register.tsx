@@ -32,7 +32,7 @@ const PORT = 4517
 const BASE = `http://127.0.0.1:${PORT}`
 const H = { 'content-type': 'application/json', [WRITE_HEADER]: '1' }
 const POLL_MS = 600
-const BUILD = 'v11'
+const BUILD = 'v12'
 const TOOL = 'md_status'
 const EDITABLE_FILE = /\.(md|markdown|mdx|txt)$/i
 // Files this editor opens in place of the desktop app's own file pane. Plain text stays there.
@@ -139,9 +139,6 @@ export function chipRuns(text: string, refs: readonly string[]): PromptDecoratio
   ])
 }
 const PILL = 'promptBorder'
-// Rows the desktop band keeps clear above its chips for the hover card: its two lines
-// and the border's two edges.
-const CARD_ROWS = 4
 
 // A deletion that cuts into a chip takes the whole chip, as one key would a pill.
 export function deleteWhole(text: string, start: number, end: number, refs: readonly string[]): { start: number; end: number } | null {
@@ -880,39 +877,39 @@ export const register: Register = (on) => {
         </Box>
       )
     }
-    const width = Math.min(46, Math.max(24, e.props.bodyColumns - 2))
+    // The band clips what floats out of it, so a card cannot hang over the transcript.
+    // It is drawn as a row of the band that only exists while its chip (or the card
+    // itself) is under the pointer: the band grows upward, the chips stay where they are.
+    const width = Math.min(56, Math.max(24, e.props.bodyColumns - 2))
+    const group = (c: Staged) => `quote-${c.ref.match(/\d+$/)?.[0] ?? '1'}`
     return (
       <Box flexDirection="column">
-        {/* two rows the card opens into */}
-        <Box height={CARD_ROWS} />
+        {chips.map((c) => (
+          <Box
+            key={`card-${c.ref}`}
+            display="none"
+            hover={{ scope: group(c), display: 'flex' }}
+            flexDirection="column"
+            width={width}
+            paddingX={1}
+            borderStyle="round"
+            borderColor={PILL}
+          >
+            <Box flexDirection="row" gap={1}>
+              <Text bold wrap="truncate-end">▤ {name(c)}</Text>
+              {c.lines ? <Text dimColor>{`第 ${c.lines} 行`}</Text> : null}
+            </Box>
+            <Text maxLines={2}>{excerpt(c).slice(0, 240)}</Text>
+            <Box flexDirection="row" justifyContent="flex-end" gap={2}>
+              <Button key={`drop-${c.ref}`} plain onPress={() => drop(c)}>✕ 移除</Button>
+              <Button key={`locate-${c.ref}`} plain onPress={() => locate(c)}>⌖ 定位</Button>
+            </Box>
+          </Box>
+        ))}
         <Box flexDirection="row" gap={1}>
           {chips.map((c) => (
-            <Box key={c.ref} flexDirection="row" hover={{ backgroundColor: 'subtle' }}>
+            <Box key={c.ref} hover={{ scope: group(c), backgroundColor: 'subtle' }}>
               <Text bold backgroundColor={PILL}>{` ${c.ref} `}</Text>
-              <Box
-                position="absolute"
-                top={-CARD_ROWS}
-                left={0}
-                width={width}
-                display="none"
-                hover={{ display: 'flex' }}
-                flexDirection="column"
-                paddingX={1}
-                borderStyle="round"
-                borderColor={PILL}
-              >
-                <Text dimColor wrap="truncate-end">
-                  ▤ {name(c)}
-                  {c.lines ? ` · ${c.lines} 行` : ''}
-                </Text>
-                <Box flexDirection="row" justifyContent="space-between" gap={1}>
-                  <Text wrap="truncate-end">{excerpt(c).slice(0, 200)}</Text>
-                  <Box flexDirection="row" flexShrink={0} gap={1}>
-                    <Button key={`locate-${c.ref}`} plain onPress={() => locate(c)}>⌖ 定位</Button>
-                    <Button key={`drop-${c.ref}`} plain onPress={() => drop(c)}>✕</Button>
-                  </Box>
-                </Box>
-              </Box>
             </Box>
           ))}
         </Box>
