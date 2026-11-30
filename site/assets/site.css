@@ -971,3 +971,18 @@ p code, li code, dd code, .faq code {
   :lang(zh) .hero h1 strong { font-size: 1.5em; }
   .term .prompt-body { padding: 14px 16px 12px; font-size: 13.5px; }
 }
+
+/* ---------- round 4: supported apps inside the first screen ---------- */
+.hosts-note { margin-top: 12px; font-size: 13.5px; color: var(--fg-3); }
+.host { flex-direction: row; align-items: center; justify-content: flex-start; gap: 14px; }
+.host .ht { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.host .hi { flex: none; width: 34px; height: 34px; border-radius: 8px; object-fit: contain; }
+@media (min-width: 1080px) {
+  .hero .wrap { padding-block: 10px 22px; }
+  .hero h1 { margin-top: 18px; }
+  .hero-demo, :lang(zh) .hero-demo { margin-top: 52px; }
+  .inst { margin-top: 24px; }
+  .badges { margin-top: 22px; }
+  .host { min-height: 82px; padding-block: 12px; }
+}
+@media (max-width: 640px) { .host { gap: 10px; } .host .hi { width: 28px; height: 28px; border-radius: 7px; } }
