@@ -113,6 +113,13 @@ Review delivery success rates, signature mismatch counts, and retry queue drain 
 Confirm alert routing triggers within two minutes of any threshold breach before retiring the legacy worker pool.
 `,
     typed: ' Failed events go to a DLQ.',
+    // the first ⌘L: one paragraph of the retry policy
+    retry: {
+      instruction: 'Also retry 408 timeouts',
+      before: 'Responses returning `4xx` (except `429`) are marked permanent failures and archived for replay without retrying.',
+      after: 'Responses returning `4xx` are marked permanent failures and archived for replay, except `408` and `429`, which retry on the normal backoff.',
+    },
+    // the second ⌘L: the checklist
     instruction: 'Tighten this and add a rollback step',
     before: [
       '- Enable circuit breakers for endpoints exceeding five consecutive delivery timeouts.',
@@ -127,6 +134,9 @@ Confirm alert routing triggers within two minutes of any threshold breach before
     find: {
       title: 'Webhook Delivery Rollout Plan',
       overview: 'per-endpoint concurrency limits.',
+      retryHeading: 'Retry Policy',
+      retry: 'Responses returning',
+      retryChanged: 'which retry on the normal backoff',
       checklist: 'Rollout Checklist',
       first: 'Enable circuit breakers',
       last: 'Keep legacy synchronous retries',
@@ -172,8 +182,14 @@ Confirm alert routing triggers within two minutes of any threshold breach before
 
 确认任一阈值被突破后两分钟内告警能送达，再下线旧的 worker 池。
 `,
-    typed: '失败事件转入死信队列。',
-    instruction: '精简一下，再加一条回滚步骤',
+    // typed through an input method: a word at a time
+    typed: ['失败', '事件', '转入', '死信', '队列', '。'],
+    retry: {
+      instruction: ['4', '0', '8', ' ', '超时', '也要', '重试'],
+      before: '返回 `4xx`（`429` 除外）的请求记为永久失败，归档待重放，不再重试。',
+      after: '返回 `4xx` 的请求记为永久失败，归档待重放；`408` 和 `429` 除外，按正常退避重试。',
+    },
+    instruction: ['精简', '一下', '，', '再加', '一条', '回滚', '步骤'],
     before: [
       '- 端点连续五次投递超时，即对该端点启用熔断。',
       '- 扩大到金丝雀以外之前，先上线队列深度和 p95 延迟看板。',
@@ -187,6 +203,9 @@ Confirm alert routing triggers within two minutes of any threshold breach before
     find: {
       title: 'Webhook 投递上线计划',
       overview: '并按端点限制并发。',
+      retryHeading: '重试策略',
+      retry: '的请求记为永久失败',
+      retryChanged: '按正常退避重试',
       checklist: '上线检查清单',
       first: '端点连续五次投递超时',
       last: '保留旧的同步重试',
@@ -195,7 +214,9 @@ Confirm alert routing triggers within two minutes of any threshold breach before
   },
 }[LANG]
 const INITIAL_DOC = CONTENT.doc
+const text = (t) => (Array.isArray(t) ? t.join('') : t)
 const TYPED_SENTENCE = CONTENT.typed
+const RETRY = CONTENT.retry
 const INSTRUCTION = CONTENT.instruction
 const CHECKLIST_BEFORE = CONTENT.before
 const CHECKLIST_AFTER = CONTENT.after
@@ -319,10 +340,60 @@ const PAGE_HELPERS = String.raw`(() => {
       }
       // the editor's toasts on this frame, so the step caption can make room for them
       const o = frame().getBoundingClientRect()
-      return [...ed().document.querySelectorAll('#toasts .toast:not(.out)')].map((el) => {
+      const toasts = [...ed().document.querySelectorAll('#toasts .toast:not(.out)')].map((el) => {
         const r = el.getBoundingClientRect()
         return [+(r.left + o.left).toFixed(1), +(r.top + o.top).toFixed(1), +r.width.toFixed(1), +r.height.toFixed(1)]
       })
+      return { toasts, caret: __demo.caret() }
+    },
+    // Where the editor's text caret stands on this frame, [x, y, h] in stage px, or null
+    // when there is none (no focus, a selection, the chat has the keys). The browser's
+    // own caret blinks on the wall clock, which the stepped frames would turn into
+    // flicker; the recorder hides it and the composition draws this one.
+    caret() {
+      const w = ed()
+      const d = w.document
+      if (!document.hasFocus() || document.activeElement !== frame()) return null
+      const a = d.activeElement
+      const o = frame().getBoundingClientRect()
+      const out = (x, y, h) => [+(x + o.left).toFixed(2), +(y + o.top).toFixed(2), +h.toFixed(2)]
+      if (a && a.tagName === 'TEXTAREA') {
+        if (a.selectionStart !== a.selectionEnd) return null
+        // a hidden copy of the textarea, laid out alike, with a marker at the caret
+        const cs = w.getComputedStyle(a)
+        const m = d.createElement('div')
+        for (const k of ['boxSizing', 'width', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth', 'borderStyle', 'fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'letterSpacing', 'lineHeight', 'textTransform', 'wordSpacing', 'textIndent', 'tabSize', 'fontFeatureSettings'])
+          m.style[k] = cs[k]
+        Object.assign(m.style, { position: 'absolute', visibility: 'hidden', whiteSpace: 'pre-wrap', overflowWrap: 'break-word', top: '0', left: '-9999px', height: 'auto' })
+        m.textContent = a.value.slice(0, a.selectionStart)
+        const mk = d.createElement('span')
+        mk.textContent = '\u200b'
+        m.append(mk)
+        d.body.append(m)
+        const r = a.getBoundingClientRect()
+        const x = r.left + parseFloat(cs.borderLeftWidth) + mk.offsetLeft - a.scrollLeft
+        const y = r.top + parseFloat(cs.borderTopWidth) + mk.offsetTop - a.scrollTop
+        const fs = parseFloat(cs.fontSize)
+        const lh = mk.offsetHeight
+        m.remove()
+        return out(x, y + (lh - fs * 1.2) / 2, fs * 1.2)
+      }
+      if (!a || !a.classList.contains('ProseMirror')) return null
+      const sel = w.getSelection()
+      if (!sel.rangeCount || !sel.isCollapsed) return null
+      const rg = sel.getRangeAt(0)
+      let rc = [...rg.getClientRects()].find((r) => r.height > 0)
+      let x = rc ? rc.left : 0
+      if (!rc && rg.startContainer.nodeType === 3 && rg.startOffset > 0) {
+        // at the very end of a text node: the right edge of the character before it
+        const prev = d.createRange()
+        prev.setStart(rg.startContainer, rg.startOffset - 1)
+        prev.setEnd(rg.startContainer, rg.startOffset)
+        rc = [...prev.getClientRects()].pop()
+        x = rc ? rc.right : 0
+      }
+      if (!rc || !rc.height) return null
+      return out(x, rc.top, rc.height)
     },
     busy: () => tweens.length > 0,
     // Everything on screen an edge of the picture must not cut: each line of text,
@@ -691,6 +762,11 @@ async function main() {
     await evaluate(`__demo.patchScroll()`)
     // no spellcheck squiggles in the picture
     await inEditor(`(d.body.spellcheck = false, d.querySelector('.ProseMirror').spellcheck = false, true)`)
+    // The browser's caret blinks on the wall clock: hidden here, drawn by the composition
+    // from the position logged each frame (__demo.caret).
+    await inEditor(`(d.head.append(Object.assign(d.createElement('style'), { textContent: '.ProseMirror, .qp textarea { caret-color: transparent !important; }' })), true)`)
+    await send('Emulation.setFocusEmulationEnabled', { enabled: true })
+    const caretColor = await inEditor(`w.getComputedStyle(d.querySelector('.ProseMirror')).color`)
     await sleep(400)
 
     if (STILL) {
@@ -719,6 +795,9 @@ async function main() {
       markers: {},
       poses: {}, // per hold: the camera pose picked by frameHold()
       toasts: [], // [frame, x, y, w, h] for each editor toast on screen
+      caret: [], // per frame: [x, y, h] of the editor's text caret in stage px, or null
+      caretColor,
+      quotes: [], // the quotes as the chat staged them: { n, lines }
       rects: {},
     }
     const cursor = { x: STAGE.width * 0.9, y: STAGE.height + 40, down: false, shown: true }
@@ -747,8 +826,9 @@ async function main() {
       dbg("clock")
       await evaluate(`__clock.advance(${FRAME_MS}); __demo.ed().__clock.advance(${FRAME_MS})`)
       dbg("tick")
-      const toasts = await evaluate(`__demo.tick(${(f * FRAME_MS).toFixed(3)})`)
+      const { toasts, caret } = await evaluate(`__demo.tick(${(f * FRAME_MS).toFixed(3)})`)
       for (const r of toasts) timeline.toasts.push([f, ...r])
+      timeline.caret.push(caret)
       dbg("shot")
       const { data } = await send('Page.captureScreenshot', { format: 'jpeg', quality: 93, optimizeForSpeed: true })
       const hash = createHash('sha1').update(data).digest('hex')
@@ -774,7 +854,9 @@ async function main() {
       throw new Error(`timed out waiting for ${label}`)
     }
     const mark = (name) => (timeline.markers[name] = f)
-    const caption = (n) => timeline.captions.push({ f, n })
+    // `side`: clear a toast by stepping left rather than rising (when what would sit
+    // under a risen caption matters more than the chat's prompt box)
+    const caption = (n, side = false) => timeline.captions.push({ f, n, ...(side ? { side: true } : {}) })
 
     const mouse = (type, extra = {}) =>
       input('Input.dispatchMouseEvent', {
@@ -832,14 +914,23 @@ async function main() {
       input('Input.dispatchKeyEvent', { type: 'keyUp', ...key(k) })
       await frame()
     }
-    // Key by key at a human rhythm: a little variation, a beat longer after a space.
-    const type = async (text, base = 3.2) => {
-      for (const ch of text) {
+    // Key by key at a human rhythm: a little variation, a beat longer after a space or
+    // a stop, now and then a short hesitation. An array is typed through an input
+    // method: each item is one commit (a word), with the pause a word takes.
+    const type = async (what, base = 5) => {
+      const parts = Array.isArray(what) ? what : [...what]
+      for (const ch of parts) {
         input('Input.insertText', { text: ch })
-        const n = Math.max(2, Math.round(base + (rand() - 0.5) * 2.4 + (ch === ' ' ? 1.2 : 0)))
-        await hold(n)
+        const word = Array.isArray(what) && ch.length > 1
+        let n = base * (word ? 2.4 : 1) + (rand() - 0.5) * base * 0.5
+        if (ch === ' ') n += base * 0.35
+        if (/[.,;:!?，。；：]$/.test(ch)) n += base * 0.9
+        if (rand() < 0.06) n += base * 0.8
+        await hold(Math.max(2, Math.round(n)))
       }
     }
+    const CMD_L = { key: 'l', code: 'KeyL', vk: 76, modifiers: 4 }
+    const ENTER = { key: 'Enter', code: 'Enter', vk: 13 }
     const editorRect = (sel, pick = '') =>
       inEditor(`(() => { const el = ${pick || `d.querySelector(${JSON.stringify(sel)})`}; return el ? __demo.rect(el.getBoundingClientRect()) : null })()`)
     const hostRect = (sel) => evaluate(`__demo.rect(document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(), false)`)
@@ -877,15 +968,16 @@ async function main() {
     // ======================================================================
     caption(1)
     mark('beat1')
-    await hold(40)
+    await hold(30)
     const overviewP = `[...d.querySelectorAll('.milkdown .ProseMirror p')].find((el) => el.textContent.includes(${JSON.stringify(FIND.overview)}))`
     const pEnd = await inEditor(`__demo.textEdge(${overviewP}, true)`)
     mark('enter')
-    await moveTo(pEnd.x, pEnd.y, 46)
-    await hold(12)
+    await moveTo(pEnd.x, pEnd.y, 44)
+    await hold(8)
 
     // ======================================================================
-    // Beat 2: click into the paragraph, push in, type, autosave, pull back.
+    // Beat 2: click into the paragraph, push in, type at a person's pace; the unsaved
+    // dot comes up by the file name, then the real autosave: Saving…, Saved.
     // ======================================================================
     mark('beat2')
     mark('typingPush')
@@ -894,163 +986,190 @@ async function main() {
     await moveTo(pEnd.x + 30, pEnd.y + 46, 26)
     // typing starts as the push lands
     await hold(Math.max(0, CAM.pushFrames - 5 - 26))
-    await type(TYPED_SENTENCE, LANG === 'zh' ? 4.2 : 2.2)
+    await type(TYPED_SENTENCE, LANG === 'zh' ? 6 : 5)
     mark('typed')
-    // the real autosave: on disk, nothing left unsaved, the status says so
     await until('autosave', async () =>
-      (await fs.readFile(docPath, 'utf8')).includes(TYPED_SENTENCE.trim()) &&
+      (await fs.readFile(docPath, 'utf8')).includes(text(TYPED_SENTENCE).trim()) &&
       (await inEditor(`!w.__mir.hasLocalEdits() && d.querySelector('#dirty').hidden && d.querySelector('#status').classList.contains('ok')`)),
     )
     mark('saved')
     timeline.rects.typing = await inEditor(`__demo.union([__demo.rect(${overviewP}.getBoundingClientRect()), __demo.rect(d.querySelector('#status').parentElement.getBoundingClientRect())])`)
     await poseFor('typing', timeline.rects.typing, EDITOR, CAM.editorZoom)
-    await hold(26)
+    await hold(44)
     mark('typingPull')
-    await hold(6)
 
     // ======================================================================
-    // Beat 3: select the checklist, ⌘L, one instruction, then to the chat.
+    // Beat 3: two rounds of select, ⌘L, an instruction, ↵. Each quote becomes a chip
+    // in the chat; the second waits beside the first, and both go in one message.
     // ======================================================================
-    mark('beat3')
-    caption(2)
     const items = `[...d.querySelectorAll('.milkdown .ProseMirror li p')]`
     const firstItem = `${items}.find((el) => el.textContent.includes(${JSON.stringify(FIND.first)}))`
     const lastItem = `${items}.find((el) => el.textContent.includes(${JSON.stringify(FIND.last)}))`
-    // scroll so the checklist sits in the upper part, with room for the popover under
-    // it; the page scrolls while the camera pulls back
-    await inEditor(`(() => {
-      const h = [...d.querySelectorAll('.milkdown .ProseMirror h2')].find((el) => el.textContent.includes(${JSON.stringify(FIND.checklist)}))
-      const sc = d.querySelector('#scroller')
-      __demo.scroll(sc, h.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop - 150, 760)
-    })()`)
-    await hold(40)
-    const dragFrom = await inEditor(`__demo.textEdge(${firstItem}, false)`)
-    const dragTo = await inEditor(`__demo.textEdge(${lastItem}, true)`)
-    dragFrom.x -= 1
-    // the camera pushes in while the pointer travels to the first item
-    mark('climaxPush')
-    await moveTo(dragFrom.x, dragFrom.y, CAM.pushFrames)
-    await hold(6)
-
-    // a real drag: press, travel, release
-    timeline.clicks.push({ f, x: cursor.x, y: cursor.y, drag: true })
-    cursor.down = true
-    mouse('mousePressed', { clickCount: 1 })
-    await hold(3)
-    {
-      const x0 = cursor.x
-      const y0 = cursor.y
-      const n = 50
-      for (let i = 1; i <= n; i++) {
-        const p = easeInOut(i / n)
-        cursor.x = x0 + (dragTo.x - x0) * p
-        cursor.y = y0 + (dragTo.y - y0) * p
-        mouse('mouseMoved')
-        await frame()
+    const retryP = `[...d.querySelectorAll('.milkdown .ProseMirror p')].find((el) => el.textContent.includes(${JSON.stringify(FIND.retry)}))`
+    // scroll so a heading sits in the upper part, with room for the popover under its
+    // passage; the page scrolls while the camera pulls back
+    const scrollToHeading = (heading, dur) =>
+      inEditor(`(() => {
+        const h = [...d.querySelectorAll('.milkdown .ProseMirror h2')].find((el) => el.textContent.includes(${JSON.stringify(heading)}))
+        const sc = d.querySelector('#scroller')
+        __demo.scroll(sc, h.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop - 150, ${dur})
+      })()`)
+    const quoteRound = async (n, fromEl, toEl, instruction, dragFrames) => {
+      const dragFrom = await inEditor(`__demo.textEdge(${fromEl}, false)`)
+      const dragTo = await inEditor(`__demo.textEdge(${toEl}, true)`)
+      dragFrom.x -= 1
+      // the camera pushes in while the pointer travels to the passage
+      mark(`push${n}`)
+      await moveTo(dragFrom.x, dragFrom.y, CAM.pushFrames)
+      await hold(6)
+      // a real drag: press, travel, release
+      timeline.clicks.push({ f, x: cursor.x, y: cursor.y, drag: true })
+      cursor.down = true
+      mouse('mousePressed', { clickCount: 1 })
+      await hold(3)
+      {
+        const x0 = cursor.x
+        const y0 = cursor.y
+        for (let i = 1; i <= dragFrames; i++) {
+          const p = easeInOut(i / dragFrames)
+          cursor.x = x0 + (dragTo.x - x0) * p
+          cursor.y = y0 + (dragTo.y - y0) * p
+          mouse('mouseMoved')
+          await frame()
+        }
       }
+      await hold(3)
+      cursor.down = false
+      mouse('mouseReleased', { clickCount: 1 })
+      mark(`selected${n}`)
+      await hold(16)
+      // the selection toolbar is up now; the framing must hold it too
+      const toolbarInk = (await evaluate('__demo.ink()')).filter((r) => r.y < dragFrom.y)
+      await press(CMD_L, ['⌘', 'L'])
+      await until('quote popover', () => inEditor(`!!d.querySelector('.qp textarea')`))
+      mark(`popover${n}`)
+      await hold(14)
+      await type(instruction, LANG === 'zh' ? 4.6 : 3.6)
+      timeline.rects[`sel${n}`] = await inEditor(`__demo.union([__demo.rect(${fromEl}.getBoundingClientRect()), __demo.rect(${toEl}.getBoundingClientRect()), __demo.rect(d.querySelector('.qp').getBoundingClientRect())])`)
+      await poseFor(`sel${n}`, timeline.rects[`sel${n}`], EDITOR, CAM.editorZoom, [...toolbarInk, await toastZone()])
+      mark(`typed${n}`)
+      await hold(32)
+      await press(ENTER, ['↵'])
+      mark(`enter${n}`)
+      await until('quote sent', () => inEditor(`!d.querySelector('.qp') && !!d.querySelector('#toasts .toast')`))
+      const prompt = text(instruction)
+      const queued = await (async () => {
+        for (let i = 0; i < 120; i++) {
+          const q = await apiFetch('/api/quotes?mod=demo')
+          const hit = q.quotes.find((x) => x.prompt === prompt)
+          if (hit) return { all: q.quotes, hit }
+          await frame()
+        }
+        throw new Error('quote never reached the queue')
+      })()
+      // Play the mod: take the quote, write the chip into the box, acknowledge it.
+      await hold(8)
+      const q = queued.hit
+      const num = await evaluate(`chat.stage(${JSON.stringify({ name: path.basename(q.source || docPath), lines: q.lines || '', text: q.text || '', prompt: q.prompt })})`)
+      if (num !== n) throw new Error(`chip ${n} came out as ${num}`)
+      mark(`chip${n}`)
+      await apiFetch('/api/quotes/ack', 'POST', { ids: queued.all.map((x) => x.id) })
+      timeline.quotes.push({ n, lines: q.lines, source: path.basename(q.source || docPath) })
     }
-    await hold(3)
-    cursor.down = false
-    mouse('mouseReleased', { clickCount: 1 })
-    mark('selected')
-    await hold(16)
-    // the selection toolbar is up now; the climax framing must hold it too
-    const toolbarInk = (await evaluate('__demo.ink()')).filter((r) => r.y < dragFrom.y)
 
-    await press({ key: 'l', code: 'KeyL', vk: 76, modifiers: 4 }, ['⌘', 'L'])
-    await until('quote popover', () => inEditor(`!!d.querySelector('.qp textarea')`))
-    mark('popover')
-    await hold(16)
-    await type(INSTRUCTION, LANG === 'zh' ? 4 : 2.3)
-    timeline.rects.climax = await inEditor(`__demo.union([__demo.rect(${firstItem}.getBoundingClientRect()), __demo.rect(${lastItem}.getBoundingClientRect()), __demo.rect(d.querySelector('.qp').getBoundingClientRect())])`)
-    await poseFor('climax', timeline.rects.climax, EDITOR, CAM.editorZoom, [...toolbarInk, await toastZone()])
-    await hold(42)
-    await press({ key: 'Enter', code: 'Enter', vk: 13 }, ['↵'])
-    await until('quote sent', () => inEditor(`!d.querySelector('.qp') && !!d.querySelector('#toasts .toast')`))
-    const queued = await (async () => {
-      for (let i = 0; i < 120; i++) {
-        const q = await apiFetch('/api/quotes?mod=demo')
-        const hit = q.quotes.find((x) => x.prompt === INSTRUCTION)
-        if (hit) return { all: q.quotes, hit }
-        await frame()
-      }
-      throw new Error('quote never reached the queue')
-    })()
-    // Play the mod: take the quote, write the chip into the box, acknowledge it.
-    await hold(10)
-    const q = queued.hit
-    await evaluate(`chat.stage(${JSON.stringify({ name: path.basename(q.source || docPath), lines: q.lines || '', text: q.text || '', prompt: q.prompt })})`)
-    mark('chip')
-    await apiFetch('/api/quotes/ack', 'POST', { ids: queued.all.map((x) => x.id) })
-    timeline.quote = { lines: q.lines, source: path.basename(q.source || docPath) }
-    await hold(20)
+    mark('beat3')
+    caption(2)
+    await scrollToHeading(FIND.retryHeading, 700)
+    await hold(36)
+    await quoteRound(1, retryP, retryP, RETRY.instruction, 34)
+    // Out to the whole frame as chip 1 lands in the chat, and down to the checklist.
+    mark('pull1')
+    caption(3)
+    await hold(8)
+    await scrollToHeading(FIND.checklist, 820)
+    await hold(40)
+    await quoteRound(2, firstItem, lastItem, INSTRUCTION, 50)
+    await hold(18)
 
-    // pan to the chat, the pointer goes with it to the chip on the band
+    // pan to the chat, the pointer goes with it to the band: one pill, then the other
     mark('pan')
-    const pill = await hostRect('#band .pill')
-    await moveTo(pill.x + pill.w * 0.55, pill.y + pill.h * 0.6, CAM.panFrames + 2)
-    await evaluate(`chat.hover(true)`)
+    caption(4)
+    const pills = await evaluate(`[...document.querySelectorAll('#band .pill')].map((el) => __demo.rect(el.getBoundingClientRect(), false))`)
+    const at = (r) => [r.x + r.w * 0.55, r.y + r.h * 0.6]
+    await moveTo(...at(pills[0]), CAM.panFrames + 2)
+    await evaluate(`chat.hover(1)`)
     await frame()
-    mark('hover')
+    mark('hover1')
+    await hold(46)
+    await moveTo(...at(pills[1]), 16)
+    await evaluate(`chat.hover(2)`)
+    await frame()
+    mark('hover2')
     await hold(6)
     timeline.rects.chat = await evaluate(`__demo.union([__demo.rect(document.querySelector('#band').getBoundingClientRect(), false), __demo.rect(document.querySelector('#box').getBoundingClientRect(), false)])`)
     await poseFor('chat', timeline.rects.chat, CHAT, 1)
-    await hold(76)
+    await hold(46)
     const sendBtn = await hostRect('#send')
-    await evaluate(`chat.hover(false)`)
-    await moveTo(sendBtn.x + sendBtn.w / 2, sendBtn.y + sendBtn.h / 2, 30)
+    await evaluate(`chat.hover(0)`)
+    await moveTo(sendBtn.x + sendBtn.w / 2, sendBtn.y + sendBtn.h / 2, 28)
     await hold(6)
     await click()
     await until('sent', () => evaluate(`chat.sent`), 5)
     mark('sent')
-    // The quote has left the editor; its selection would otherwise sit over whatever
+    // The quotes have left the editor; a selection would otherwise sit over whatever
     // text the agent's edit puts there.
     await inEditor(`(w.getSelection()?.removeAllRanges(), true)`)
 
     // ======================================================================
-    // Beat 4: while the agent works, the person scrolls back to the top; the edit
-    // lands live, and md_locate brings them back to it.
+    // Beat 4: the agent edits both places; the edit lands live, and md_locate takes
+    // the person to each change in turn.
     // ======================================================================
     await hold(4)
     mark('beat4')
-    caption(3)
+    // the prompt box is empty now; the edits landing in the editor are what to see
+    caption(5, true)
     await evaluate(`chat.typing()`)
-    // over the editor, low and to the right: clear of the passage the locate will show
-    await moveTo(1150, 740, 36)
-    await hold(4)
-    const top = await inEditor(`d.querySelector('#scroller').scrollTop`)
-    await wheel(-Math.ceil(top), 40)
-    await until('scrolled to the top', () => inEditor(`d.querySelector('#scroller').scrollTop < 1`), 20)
-    await hold(6)
+    // over the editor, low and to the right: clear of the passages the locates will show
+    await moveTo(1150, 744, 36)
+    await hold(12)
     // the agent's edit: the file on disk changes, the editor follows
     const before = await fs.readFile(docPath, 'utf8')
     if (!before.includes(CHECKLIST_BEFORE.join('\n'))) throw new Error('expected checklist block not found in saved file')
-    const after = before.replace(CHECKLIST_BEFORE.join('\n'), CHECKLIST_AFTER.join('\n'))
+    if (!before.includes(RETRY.before)) throw new Error('expected retry paragraph not found in saved file')
+    const after = before.replace(RETRY.before, RETRY.after).replace(CHECKLIST_BEFORE.join('\n'), CHECKLIST_AFTER.join('\n'))
     await fs.writeFile(docPath, after, 'utf8')
     const lines = after.split('\n')
+    const retryLine = String(lines.indexOf(RETRY.after) + 1)
     const start = lines.indexOf(CHECKLIST_AFTER[0]) + 1
     const range = `${start}-${start + CHECKLIST_AFTER.length - 1}`
-    await until('live update', () => inEditor(`d.querySelector('.milkdown').innerText.includes('webhook.async_delivery=false')`), 300)
+    await until('live update', () => inEditor(`d.querySelector('.milkdown').innerText.includes('webhook.async_delivery=false') && d.querySelector('.milkdown').innerText.includes(${JSON.stringify(FIND.retryChanged)})`), 300)
     mark('updated')
-    await evaluate(`chat.reply(${JSON.stringify(range)})`)
+    await evaluate(`chat.reply(${JSON.stringify([retryLine, range])})`)
     await hold(50)
-    caption(4)
-    await apiFetch('/api/locate', 'POST', { path: docPath, lines: range })
-    await until('locate flash', () => inEditor(`!!d.querySelector('.mir-flash-block')`), 120)
-    mark('locate')
-    await until('locate scroll', async () => !(await evaluate('__demo.busy()')), 120)
-    // the camera starts in as the scroll eases out, so the flash plays on the hold
-    timeline.markers.locatePush = Math.max(timeline.markers.locate, f - 8)
-    mark('settled')
+    // md_locate, once a change. Each call scrolls its change to the middle of the
+    // editor and flashes it. The first plays on the whole frame; the camera pushes in on
+    // the second as its scroll eases out.
+    const locate = async (n, lines, flashed) => {
+      await apiFetch('/api/locate', 'POST', { path: docPath, lines })
+      // the flash on this change (the last one may still be fading elsewhere)
+      await until('locate flash', () => inEditor(`[...d.querySelectorAll('.mir-flash-block')].some((el) => el.textContent.includes(${JSON.stringify(flashed)}))`), 120)
+      mark(`locate${n}`)
+      await until('locate scroll', async () => !(await evaluate('__demo.busy()')), 120)
+      mark(`settled${n}`)
+    }
+    await locate(1, retryLine, FIND.retryChanged)
+    await hold(62)
+    await locate(2, range, FIND.changed[0])
+    timeline.markers.locatePush = Math.max(timeline.markers.locate2, f - 8)
     // a hand at rest still moves a pixel or two; the editor re-reads what is under it
     cursor.x += 2
     cursor.y += 1
     mouse('mouseMoved')
     const changed = `[...d.querySelectorAll('.milkdown .ProseMirror li')].filter((el) => ${JSON.stringify(FIND.changed)}.some((s) => el.textContent.includes(s)))`
-    timeline.rects.rollback = await inEditor(`__demo.union(${changed}.map((el) => __demo.rect(el.getBoundingClientRect())))`)
-    if (timeline.rects.rollback.x == null) throw new Error('changed items not found after the edit')
-    await poseFor('locate', timeline.rects.rollback, EDITOR, CAM.editorZoom, [await toastZone()])
-    await hold(CAM.pushFrames - 8 + 56)
+    timeline.rects.locate = await inEditor(`__demo.union(${changed}.map((el) => __demo.rect(el.getBoundingClientRect())))`)
+    if (timeline.rects.locate.x == null) throw new Error('changed items not found after the edit')
+    await poseFor('locate', timeline.rects.locate, EDITOR, CAM.editorZoom, [await toastZone()])
+    await hold(CAM.pushFrames - 8 + 60)
     mark('end')
 
     process.stdout.write('\n')

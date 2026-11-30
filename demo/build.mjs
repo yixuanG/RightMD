@@ -6,12 +6,12 @@
 //   1. builds the web UI (web/dist) the footage is recorded from;
 //   2. records the footage for each language (demo/record/footage.mjs);
 //   3. renders the Remotion composition (demo/src) to a 1920x1200 60 fps master;
-//   4. encodes site/assets/demo.<lang>.mp4 (H.264, yuv420p, faststart, <= 5 MB), where
-//      the landing page plays it, and site/assets/demo.<lang>.jpg, its poster (a frame
-//      of the Beat 3 hold), and docs/demo.gif from the English cut (860 px wide,
-//      <= 6 MB) for the README;
-//   5. with --review, writes stills at each hold, a contact sheet, frame strips of the
-//      pan and the locate, and a 480p preview there.
+//   4. encodes site/assets/demo.<lang>.mp4 (H.264, yuv420p, faststart, < 7 MB), where
+//      the landing page plays it, and site/assets/demo.<lang>.jpg, its poster (the
+//      second instruction typed into the quote popover), and docs/demo.gif from the
+//      English cut (860 px wide or narrower, < 6 MB) for the README;
+//   5. with --review, writes stills at every beat, a contact sheet per language, frame
+//      strips of the pan and the locates, and a 480p preview there.
 //
 // Intermediate files (frames, masters) stay in demo/public and demo/out, both ignored.
 import { execFileSync } from 'node:child_process'
@@ -28,7 +28,7 @@ const OUT = path.join(DEMO, 'out')
 const SITE = path.join(REPO, 'site/assets')
 const GIF = path.join(REPO, 'docs/demo.gif')
 // decimal megabytes, the stricter reading of the limits
-const MP4_LIMIT = 5_000_000
+const MP4_LIMIT = 7_000_000
 const GIF_LIMIT = 6_000_000
 
 const argv = process.argv.slice(2)
@@ -54,7 +54,7 @@ const mb = (n) => `${(n / 1e6).toFixed(2)} MB`
 const log = (m) => console.log(`build: ${m}`)
 
 const timelineOf = async (lang) => JSON.parse(await fs.readFile(path.join(DEMO, 'public', lang, 'timeline.json'), 'utf8'))
-// The frame that stands for the climax: the instruction typed into the popover.
+// The frame that stands for the climax: the second instruction typed into the popover.
 const posterFrame = (t) => t.keys[t.keys.length - 1].f - 8
 
 async function main() {
@@ -106,8 +106,8 @@ async function main() {
     let crf = 20
     for (;;) {
       ffmpeg(['-i', master, '-an', '-c:v', 'libx264', '-preset', 'slower', '-tune', 'animation', '-crf', String(crf), '-pix_fmt', 'yuv420p', '-profile:v', 'high', '-movflags', '+faststart', mp4])
-      if ((await size(mp4)) <= MP4_LIMIT || crf >= 34) break
-      crf += 2
+      if ((await size(mp4)) < MP4_LIMIT || crf >= 34) break
+      crf += 1
     }
     const t = await timelineOf(lang)
     const poster = path.join(SITE, `demo.${lang}.jpg`)
@@ -117,17 +117,18 @@ async function main() {
     if (lang === 'en') {
       // README GIF: same cut, 860 px wide (GitHub's README column is about 900).
       // 128 colours keep the green status dots and the soft shadows; a light ordered
-      // dither keeps the shadows from banding. Fewer frames before fewer colours.
+      // dither keeps the shadows from banding. Fewer frames before fewer colours, and
+      // fewer colours before a narrower picture.
       let gif
-      for (const [fps, colors] of [[12, 128], [10, 128], [10, 96]]) {
+      for (const [fps, colors, width] of [[12, 128, 860], [10, 128, 860], [10, 96, 860], [10, 96, 800], [10, 96, 760], [10, 96, 720], [8, 96, 720]]) {
         ffmpeg([
           '-i', master,
-          '-vf', `fps=${fps},scale=860:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=${colors}:stats_mode=full[p];[b][p]paletteuse=dither=bayer:bayer_scale=3:diff_mode=rectangle`,
+          '-vf', `fps=${fps},scale=${width}:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=${colors}:stats_mode=full[p];[b][p]paletteuse=dither=bayer:bayer_scale=3:diff_mode=rectangle`,
           '-loop', '0', GIF,
         ])
         if (GIFSICLE) execFileSync(GIFSICLE, ['-O3', '--lossy=30', '-b', GIF])
-        gif = { gif: GIF, fps, colors, size: await size(GIF) }
-        if (gif.size <= GIF_LIMIT) break
+        gif = { gif: GIF, fps, colors, width, size: await size(GIF) }
+        if (gif.size < GIF_LIMIT) break
       }
       results.push(gif)
     }
@@ -135,47 +136,77 @@ async function main() {
   }
 
   for (const r of results) {
-    if (r.gif) log(`${path.relative(REPO, r.gif)}  ${mb(r.size)}  ${r.fps} fps, ${r.colors} colours`)
+    if (r.gif) log(`${path.relative(REPO, r.gif)}  ${mb(r.size)}  ${r.width} px, ${r.fps} fps, ${r.colors} colours`)
     else log(`${path.relative(REPO, r.mp4)}  ${mb(r.size)}  crf ${r.crf}  ${(r.frames / story.fps).toFixed(2)} s  (poster ${(r.poster / 1024).toFixed(0)} KB)`)
   }
-  if (results.some((r) => r.size > (r.gif ? GIF_LIMIT : MP4_LIMIT))) throw new Error('an output is over its size limit')
+  if (results.some((r) => r.size >= (r.gif ? GIF_LIMIT : MP4_LIMIT))) throw new Error('an output is over its size limit')
 }
 
-// Stills at each hold, a contact sheet (one frame per 0.5 s), 60 fps strips of the
-// pan and of the locate (scroll, then the push), a 480p preview.
+// Stills at every beat (each click, each ⌘L, each move's start, middle and end, the two
+// chips, the send, each change landing, the end card), a contact sheet per language (one
+// frame per 0.5 s), 60 fps strips of the pan and of the locates, a 480p preview.
 async function review(lang, master, t) {
   await fs.mkdir(REVIEW, { recursive: true })
   const m = t.markers
   const c = story.camera
   const end = t.frames.length
+  const keys = t.keys.map((k) => k.f)
+  const move = (name, at, dur) => ({ [`${name}-start`]: at, [`${name}-mid`]: at + Math.round(dur / 2), [`${name}-end`]: at + dur })
   const stills = {
-    '1-whole-frame': m.enter - 6,
-    '2-typing-saved': m.saved + 24,
-    '3a-selected': m.selected + 14,
-    '3b-instruction': posterFrame(t),
-    '3c-chip-hover': m.hover + 60,
-    '4a-reply': m.updated + 30,
-    '4b-locate-flash': m.locatePush + c.pushFrames + 4,
-    '4c-locate-late': end - 24,
-    '5-end-card': end + story.endCardFrames - 20,
+    '00-whole-frame': m.enter - 4,
+    ...move('01-typing-push', m.typingPush, c.pushFrames),
+    '02-click-into-text': t.clicks[0].f + 3,
+    '03-typing-mid': Math.round((m.typingPush + c.pushFrames + m.typed) / 2),
+    '04-typed-unsaved-dot': m.typed + 30,
+    '05-saved': m.saved + 10,
+    ...move('06-typing-pull', m.typingPull, c.pullFrames),
+    ...move('07-push1', m.push1, c.pushFrames),
+    '08-drag1': t.clicks[1].f + 3,
+    '09-selected1': m.selected1 + 12,
+    '10-cmdL1': keys[0] + 2,
+    '11-instruction1': m.typed1 + 8,
+    '12-enter1': keys[1] + 2,
+    ...move('13-pull1', m.enter1 + 4, c.pullFrames),
+    '14-chip1-landed': m.chip1 + 30,
+    ...move('15-push2', m.push2, c.pushFrames),
+    '16-drag2': t.clicks[2].f + 3,
+    '17-selected2': m.selected2 + 12,
+    '18-cmdL2': keys[2] + 2,
+    '19-instruction2': m.typed2 + 8,
+    '20-enter2': keys[3] + 2,
+    ...move('21-pan', m.pan, c.panFrames),
+    '22-two-chips-card1': m.hover1 + 30,
+    '23-two-chips-card2': m.hover2 + 40,
+    '24-send-click': t.clicks[3].f + 3,
+    '25-sent': m.sent + 12,
+    ...move('26-reply-pull', m.beat4, c.replyPullFrames),
+    '27-edits-landed': m.updated + 12,
+    '28-reply': m.updated + 46,
+    '29-locate1-jump': m.locate1 + 8,
+    '30-locate1-flash': m.settled1 + 20,
+    '31-locate2-jump': m.locate2 + 6,
+    ...move('32-locate2-push', m.locatePush, c.pushFrames),
+    '33-locate2-flash': m.locatePush + c.pushFrames + 4,
+    '34-locate2-late': end - 24,
+    '35-crossfade': end - Math.round(story.crossfadeFrames / 2),
+    '36-end-card': end + story.endCardFrames - 20,
   }
   for (const [name, n] of Object.entries(stills)) {
     ffmpeg(['-i', master, '-vf', `select=eq(n\\,${n})`, '-frames:v', '1', path.join(REVIEW, `${lang}-${name}.png`)])
   }
-  if (lang !== 'en') return
   const total = end + story.endCardFrames
   const shots = Math.ceil(total / 30)
-  ffmpeg(['-i', master, '-vf', `select=not(mod(n\\,30)),scale=384:240,tile=6x${Math.ceil(shots / 6)}:padding=4:color=white`, '-frames:v', '1', path.join(REVIEW, 'contact-0.5s.png')])
+  ffmpeg(['-i', master, '-vf', `select=not(mod(n\\,30)),scale=384:240,tile=6x${Math.ceil(shots / 6)}:padding=4:color=white`, '-frames:v', '1', path.join(REVIEW, `${lang}-contact-0.5s.png`)])
   // every frame of a move, 8 across, 240 px wide
   const strip = (name, from, to) =>
     ffmpeg([
       '-i', master,
       '-vf', `select=between(n\\,${from}\\,${to}),scale=240:150,tile=8x${Math.ceil((to - from + 1) / 8)}:padding=3:color=white`,
-      '-frames:v', '1', path.join(REVIEW, name),
+      '-frames:v', '1', path.join(REVIEW, `${lang}-${name}`),
     ])
   strip('strip-pan-60fps.png', m.pan - 2, m.pan + c.panFrames + 2)
-  strip('strip-locate-60fps.png', m.locate - 2, m.locatePush + c.pushFrames + 6)
-  ffmpeg(['-i', master, '-an', '-vf', 'scale=-2:480', '-c:v', 'libx264', '-preset', 'slow', '-crf', '24', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', path.join(REVIEW, 'preview-480p.mp4')])
+  strip('strip-locates-60fps.png', m.locate2 - 2, m.locatePush + c.pushFrames + 6)
+  ffmpeg(['-i', master, '-an', '-vf', 'scale=-2:480', '-c:v', 'libx264', '-preset', 'slow', '-crf', '24', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', path.join(REVIEW, `${lang}-preview-480p.mp4`)])
 }
 
 main().catch((e) => {
