@@ -2,9 +2,12 @@
 // recording. It is no particular app: no vendor name, logo, colours or layout.
 //
 // Only what RightMD itself puts into a chat is modelled on the product, with the
-// mod's own labels (mod/hooks/register.tsx): the chip `Ⓣ Selection 1` in the prompt
-// box, the band above the prompt with `Ⓣ 1`, and the card that opens over the band's
-// chip on hover (file name, line range, a two-line passage, "✕ Remove", "⌖ Locate").
+// mod's own labels and rules (mod/hooks/register.tsx): each quote becomes a numbered
+// chip `Ⓣ Selection 1`, `Ⓣ Selection 2`, … in the prompt box, the lowest number free,
+// and a chip that arrives while text stands before the cursor starts a line of its own
+// (placeChip); the band above the prompt shows one pill per chip, `Ⓣ 1 Ⓣ 2`, and the
+// card that opens over the pill under the pointer (file name, line range, a two-line
+// passage, "✕ Remove", "⌖ Locate"). Sending carries every chip in one message.
 //
 // The page is served at the bridge's origin (the recorder answers the request itself),
 // so the editor in the iframe is same-origin and the recorder reads both documents
@@ -28,7 +31,7 @@ export const CHAT_TEXT = {
     locate: '⌖ Locate',
     toolEdit: ['Edited', 'rollout-plan.md'],
     toolLocate: 'md_locate rollout-plan.md',
-    agentDone: 'Tightened the three checklist items and added a rollback step.',
+    agentDone: '408s are retried now. Tightened the checklist and added a rollback step.',
   },
   zh: {
     title: 'Webhook 上线',
@@ -47,7 +50,7 @@ export const CHAT_TEXT = {
     locate: '⌖ 定位',
     toolEdit: ['已编辑', 'rollout-plan.md'],
     toolLocate: 'md_locate rollout-plan.md',
-    agentDone: '三条清单都精简了，另加了一条回滚步骤。',
+    agentDone: '408 现在也会重试；清单精简了，另加了一条回滚步骤。',
   },
 }
 
@@ -91,6 +94,8 @@ export function chatHtml(lang, editorSrc, stage) {
   #composer { flex: none; padding: 0 16px 18px; }
   #band { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 0 4px 8px; }
   #band:empty { display: none; }
+  .cards { display: grid; width: 100%; }
+  .cards > .card { grid-area: 1 / 1; }
   .card { display: flex; visibility: hidden; flex-direction: column; gap: 4px; width: 100%; border: 1.5px solid var(--pill); border-radius: 10px; background: var(--card); padding: 8px 11px; font-size: 13px; line-height: 1.45; box-shadow: 0 6px 18px rgba(36,35,31,0.08); }
   .card .top { display: flex; gap: 8px; align-items: baseline; }
   .card .top b { font-weight: 600; } .card .top span { color: var(--ink-3); }
@@ -100,10 +105,12 @@ export function chatHtml(lang, editorSrc, stage) {
   .pill { font-size: 12px; font-weight: 600; background: var(--pill); border-radius: 6px; padding: 2px 8px; transition: background-color 0.12s; }
   /* the hover card: the recorder says when the pointer is over the chip (see chat.hover) */
   /* the card keeps its room when hidden, so the messages above never jump */
-  #band.hover .card { visibility: visible; animation: rise 0.18s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
-  #band.hover .pill { background: #dbd7cd; }
+  .card.on { visibility: visible; animation: rise 0.18s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+  .pill.on { background: #dbd7cd; }
   #box { background: var(--card); border: 1px solid var(--line-2); border-radius: 16px; padding: 12px 14px 10px; box-shadow: 0 1px 2px rgba(36,35,31,0.04); }
   #draft { min-height: 44px; font-size: 14px; line-height: 1.55; }
+  #draft .ln + .ln { margin-top: 3px; }
+  .me .ln + .ln { margin-top: 3px; }
   #draft:empty::before { content: attr(data-placeholder); color: var(--ink-3); }
   #box .row { display: flex; justify-content: space-between; align-items: center; margin-top: 6px; }
   #box .row span { font-size: 18px; color: var(--ink-3); line-height: 1; }
@@ -147,7 +154,9 @@ export function chatHtml(lang, editorSrc, stage) {
     t.append(el('code', '', name)); return t
   }
   const chipText = (n) => T.chip + ' ' + n
-  let staged = null
+  // the staged quotes, in the order their chips stand in the box
+  const staged = []
+  const line = (n, prompt) => { const d = el('div', 'ln'); d.append(el('span', 'chip', chipText(n)), document.createTextNode(' ' + prompt)); return d }
   window.chat = {
     seed() {
       say(el('div', 'me', T.userDraft))
@@ -155,36 +164,47 @@ export function chatHtml(lang, editorSrc, stage) {
       say(el('div', 'me', T.userOpen))
       const a = el('div', 'ai'); a.append(tool(T.toolOpen), el('div', '', T.agentOpen)); say(a)
     },
-    // What the mod does when a quote arrives: the chip and the instruction in the box,
-    // and the band above it lists the chip.
+    // What the mod does when a quote arrives: the next chip and its instruction go into
+    // the box (on a line of their own when text is already there), and the band above
+    // the box gets a pill and a card for it.
     stage(q) {
-      staged = q
-      const draft = $('#draft'); draft.textContent = ''
-      draft.append(el('span', 'chip', chipText(1)), document.createTextNode(' ' + q.prompt))
-      draft.classList.add('in')
-      const band = $('#band'); band.textContent = ''
+      const n = staged.length + 1
+      staged.push({ ...q, n })
+      const ln = line(n, q.prompt); ln.classList.add('in')
+      $('#draft').append(ln)
+      const band = $('#band')
+      if (!band.firstChild) {
+        band.append(el('div', 'cards'), el('div', 'pills'))
+        band.classList.add('in')
+      }
       const card = el('div', 'card')
       const top = el('div', 'top'); top.append(el('b', '', '▤ ' + q.name), el('span', '', LINES(q.lines)))
       const acts = el('div', 'acts'); acts.append(el('span', '', T.remove), el('span', '', T.locate))
       card.append(top, el('div', 'ex', q.text.replace(/\\s+/g, ' ').trim()), acts)
-      const pills = el('div', 'pills'); pills.append(el('span', 'pill', 'Ⓣ 1'))
-      band.append(card, pills)
-      band.classList.add('in')
+      band.querySelector('.cards').append(card)
+      const pill = el('span', 'pill', 'Ⓣ ' + n); pill.dataset.n = n
+      band.querySelector('.pills').append(pill)
       $('#send').disabled = false
+      return n
     },
-    hover(on) { $('#band').classList.toggle('hover', on) },
+    // the card over the pill under the pointer (0: none)
+    hover(n) {
+      document.querySelectorAll('#band .card').forEach((c, i) => c.classList.toggle('on', i + 1 === n))
+      document.querySelectorAll('#band .pill').forEach((p, i) => p.classList.toggle('on', i + 1 === n))
+    },
     sent: false,
     typing() { const a = el('div', 'ai'); const d = el('span', 'typing'); d.append(el('i'), el('i'), el('i')); a.append(d); a.id = 'typing'; say(a, true) },
-    reply(lines) {
+    // ranges: the line range md_locate was called with, one per place the agent changed
+    reply(ranges) {
       $('#typing')?.remove()
-      const a = el('div', 'ai'); a.append(tool(T.toolEdit), tool(['', T.toolLocate + ':' + lines]), el('div', '', T.agentDone)); say(a, true)
+      const a = el('div', 'ai'); a.append(tool(T.toolEdit), ...ranges.map((r) => tool(['', T.toolLocate + ':' + r])), el('div', '', T.agentDone)); say(a, true)
     },
   }
   $('#send').addEventListener('click', () => {
-    if (!staged) return
-    const me = el('div', 'me'); me.append(el('span', 'chip', chipText(1)), document.createTextNode(' ' + staged.prompt)); say(me, true)
+    if (!staged.length) return
+    const me = el('div', 'me'); me.append(...staged.map((q) => line(q.n, q.prompt))); say(me, true)
     $('#draft').textContent = ''; $('#band').textContent = ''; $('#send').disabled = true
-    staged = null
+    staged.length = 0
     window.chat.sent = true
   })
   window.chat.seed()
