@@ -893,7 +893,7 @@ p code, li code, dd code, .faq code {
 .hero h1 em { font-size: 1.24em; line-height: 0.8; letter-spacing: -0.01em; padding-right: 0.04em; }
 :lang(zh) .hero h1 { font-size: clamp(30px, 2.9vw, 42px); line-height: 1.2; letter-spacing: 0; }
 :lang(zh) .hero h1 .l1 { display: flex; align-items: baseline; gap: 0.36em; white-space: nowrap; font-weight: 500; font-size: clamp(40px, 4.3vw, 64px); line-height: 1.15; }
-:lang(zh) .hero h1 strong { font-weight: 900; color: var(--accent); -webkit-text-stroke: 0.028em currentColor; paint-order: stroke fill; margin-left: 0.04em; }
+:lang(zh) .hero h1 strong { font-weight: 900; color: var(--accent); -webkit-text-stroke: 0.028em currentColor; paint-order: stroke fill; margin-left: 0.04em; font-size: 1.06em; }
 :lang(zh) .hero h1 .l2 {
   display: flex; align-items: center; gap: 0.45em;
   margin-top: 0.42em;
@@ -975,3 +975,6 @@ p code, li code, dd code, .faq code {
   .host { min-height: 82px; padding-block: 12px; }
 }
 @media (max-width: 640px) { .host { gap: 10px; } .host .hi { width: 28px; height: 28px; border-radius: 7px; } }
+
+.hero .tip { display: flex; align-items: center; gap: 0.5em; margin-top: 12px; font-size: clamp(17px, 1.45vw, 20px); color: var(--fg); }
+.hero .tip kbd { font-size: 0.82em; }
