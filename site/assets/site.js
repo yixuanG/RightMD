@@ -44,6 +44,39 @@
     });
   });
 
+  /* ---- install tabs: prompt (default) or command; every group on the page switches together ---- */
+  var tabGroups = doc.querySelectorAll('[data-tabs]');
+  var selectTab = function (name) {
+    Array.prototype.forEach.call(tabGroups, function (g) {
+      var active = null;
+      Array.prototype.forEach.call(g.querySelectorAll('[role="tab"]'), function (t) {
+        var on = t.getAttribute('data-tab') === name;
+        t.setAttribute('aria-selected', on ? 'true' : 'false');
+        t.tabIndex = on ? 0 : -1;
+      });
+      Array.prototype.forEach.call(g.querySelectorAll('[data-panel]'), function (p) {
+        var on = p.getAttribute('data-panel') === name;
+        p.hidden = !on;
+        if (on && p.hasAttribute('data-copy-text')) active = p;
+      });
+      var sync = g.querySelector('[data-copy-sync]');
+      if (sync && active) sync.setAttribute('data-copy', active.getAttribute('data-copy-text'));
+    });
+  };
+  Array.prototype.forEach.call(tabGroups, function (g) {
+    var tabs = g.querySelectorAll('[role="tab"]');
+    Array.prototype.forEach.call(tabs, function (t, i) {
+      t.addEventListener('click', function () { selectTab(t.getAttribute('data-tab')); });
+      t.addEventListener('keydown', function (e) {
+        if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+        var next = tabs[(i + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length];
+        selectTab(next.getAttribute('data-tab'));
+        next.focus();
+        e.preventDefault();
+      });
+    });
+  });
+
   /* ---- phones: fold the terminal's global command and flags, and the open FAQ item (both stay open without JS) ---- */
   if (window.matchMedia && window.matchMedia('(max-width: 640px)').matches) {
     Array.prototype.forEach.call(doc.querySelectorAll('.term .more'), function (d) { d.open = false; });
