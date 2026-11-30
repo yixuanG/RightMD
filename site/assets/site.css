@@ -976,5 +976,5 @@ p code, li code, dd code, .faq code {
 }
 @media (max-width: 640px) { .host { gap: 10px; } .host .hi { width: 28px; height: 28px; border-radius: 7px; } }
 
-.hero .tip { display: flex; align-items: center; gap: 0.5em; margin-top: 12px; font-size: clamp(15px, 1.2vw, 17px); color: var(--fg-2); }
+.hero .tip { display: flex; align-items: center; gap: 0.5em; margin-top: 12px; font-size: clamp(17px, 1.45vw, 20px); color: var(--fg); }
 .hero .tip kbd { font-size: 0.82em; }
