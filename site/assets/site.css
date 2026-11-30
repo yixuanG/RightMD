@@ -890,25 +890,14 @@ p code, li code, dd code, .faq code {
 @media (min-width: 1080px) { .hero h1 .line { white-space: nowrap; } }
 
 /* ---------- round 3: headline, install tabs ---------- */
-@font-face {
-  font-family: "RightMD Fangsong"; /* Zhuque Fangsong (OFL 1.1), subset to the headline's five characters */
-  src: url("fonts/zhuque-fangsong-subset.woff2") format("woff2");
-  font-display: swap;
-  unicode-range: U+54EA, U+91CC, U+4E0D, U+5BF9, U+70B9;
-}
 .hero h1 em { font-size: 1.24em; line-height: 0.8; letter-spacing: -0.01em; padding-right: 0.04em; }
 :lang(zh) .hero h1 { font-size: clamp(30px, 2.9vw, 42px); line-height: 1.2; letter-spacing: 0; }
-:lang(zh) .hero h1 .l1 { display: flex; align-items: baseline; gap: 0.6em; white-space: nowrap; font-weight: 600; }
-:lang(zh) .hero h1 strong {
-  font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Source Han Sans SC", sans-serif;
-  font-size: 1.62em; font-weight: 800; letter-spacing: 0.02em; color: var(--accent);
-  margin-left: 0.06em;
-}
+:lang(zh) .hero h1 .l1 { display: flex; align-items: baseline; gap: 0.36em; white-space: nowrap; font-weight: 700; font-size: clamp(40px, 4.3vw, 64px); line-height: 1.15; }
+:lang(zh) .hero h1 strong { font-weight: 800; color: var(--accent); }
 :lang(zh) .hero h1 .l2 {
   display: flex; align-items: center; gap: 0.45em;
   margin-top: 0.42em;
-  font-family: "RightMD Fangsong", "FangSong", "STFangsong", "FangSong_GB2312", var(--serif-zh);
-  font-size: 1.02em; font-weight: 400; letter-spacing: 0.06em; white-space: nowrap;
+  font-size: 1.02em; font-weight: 500; letter-spacing: 0.04em; white-space: nowrap;
 }
 .hero h1 kbd {
   font-family: var(--mono); font-size: 0.56em; font-weight: 600; letter-spacing: 0;
@@ -968,7 +957,7 @@ p code, li code, dd code, .faq code {
 @media (max-width: 640px) {
   .inst { margin-top: 20px; }
   :lang(zh) .hero h1 { font-size: 27px; }
-  :lang(zh) .hero h1 strong { font-size: 1.5em; }
+  :lang(zh) .hero h1 .l1 { font-size: min(11.2vw, 46px); }
   .term .prompt-body { padding: 14px 16px 12px; font-size: 13.5px; }
 }
 
