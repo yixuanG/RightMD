@@ -53,7 +53,7 @@ function machine(on: On, m: Machine) {
 // The bridge on 4517 and Claude Desktop's browser and pane tools, as a session in /workspace
 // sees them. `editors` is how many editor pages a switch of file reaches. A test registers
 // its own hooks, then calls `start`.
-function desktopMocks(on: On, opts: { tabs?: { tabId: string; origin: string }[]; editors?: number; lang?: string | null; env?: Record<string, string>; commands?: boolean } = {}) {
+function desktopMocks(on: On, opts: { tabs?: { tabId: string; origin: string }[]; editors?: number; lang?: string | null; env?: Record<string, string>; commands?: boolean; t3?: boolean } = {}) {
   const calls: McpCall[] = []
   const posted: { path: string; body: Record<string, unknown> }[] = []
   const bridge = { editors: opts.editors ?? 0, lang: opts.lang ?? null }
@@ -78,6 +78,8 @@ function desktopMocks(on: On, opts: { tabs?: { tabId: string; origin: string }[]
   })
   on('mcp.call', (_, e) => {
     calls.push({ server: e.server, tool: e.tool, args: e.args })
+    // In T3 Code there is no Claude Desktop browser or pane, only the thread's t3-code server.
+    if (opts.t3 && e.server !== 't3-code') return { value: { content: [{ type: 'text', text: `No MCP server named ${e.server}` }], isError: true } }
     const text =
       e.tool === 'tabs_context'
         ? `${JSON.stringify({ browserOpen: !!opts.tabs?.length, tabs: opts.tabs ?? [] }, null, 2)}\nThe Browser pane isn't open yet. Call preview_start or navigate with {"url": "https://…"} to open it.`
@@ -174,6 +176,20 @@ test('a live editor tab is brought to the front; a stale one is reloaded', async
   const r = await md('docs/b.md')
   expect(calls.map((c) => c.tool)).toEqual(['tabs_context', 'tabs_select', 'show_pane'])
   expect(r.text).toBe('Opened docs/b.md in the editor on the right')
+})
+
+test('in T3 Code, /md opens the editor in the thread preview browser', async ($, on) => {
+  const { calls, start } = desktopMocks(on, { t3: true })
+  await start($)
+  const r = await $.command.run({ command: 'md', args: 'docs/a.md', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } })
+  expect(r.text).toBe('Opened docs/a.md in the editor on the right')
+  const open = calls.at(-1)
+  expect(open?.server).toBe('t3-code')
+  expect(open?.tool).toBe('preview_open')
+  expect(open?.args.open).toBe(true)
+  const url = new URL(String(open?.args.url))
+  expect(url.searchParams.get('file')).toBe('/workspace/docs/a.md')
+  expect(url.searchParams.get('t')).toBe('test-token')
 })
 
 test('Claude showing a Markdown file in the file pane gets the editor instead', async ($, on) => {
