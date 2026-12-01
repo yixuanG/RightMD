@@ -19,6 +19,11 @@ MCP tools can use the new routes.
 | Antigravity | `--harness antigravity` | The four MCP tools, configured in `~/.gemini/config/mcp_config.json` in Antigravity 2.36 |
 | T3 Code | Set up the provider that runs the thread | Codex threads load the server from the provider's Codex home. For Claude threads, register the MCP server with that Claude Code provider. |
 
+In a T3 Code Claude thread with the Claude Code mod installed, `/md <file>` opens
+the editor in the thread's preview browser. Clicking a file in T3's Files panel
+still opens T3's own preview: T3 Code has no setting to send a file type to
+another editor.
+
 T3 Code's default managed Codex provider uses `~/.codex`. If your provider
 has a custom Codex home, set `CODEX_HOME` to that location when installing.
 For a T3 Claude thread or another Claude Code setup where you want the MCP

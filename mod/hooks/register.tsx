@@ -41,6 +41,8 @@ const MD_FILE = /\.(md|markdown|mdx)$/i
 // and the session's side panes.
 const BROWSER = 'Claude_Browser'
 const VIEW = 'ccd_view'
+// T3 Code gives a Claude thread its own MCP server, with a preview browser beside the chat.
+const T3 = 't3-code'
 const EDITOR_ORIGIN = new RegExp(`^http://(localhost|127\\.0\\.0\\.1):${PORT}$`)
 
 // ---- What the mod says, in English and Chinese ----
@@ -804,6 +806,21 @@ let paneToken = ''
 // editor pages already switched to it on their own. The pane keeps one editor tab: a live
 // one comes to the front, a stale one is reloaded, and the first is opened.
 async function showEditor($: EngineInterface, abs: string, lines: string | undefined, editors: number) {
+  try {
+    await showInDesktop($, abs, lines, editors)
+  } catch (err) {
+    // Not Claude Desktop. In T3 Code the editor opens in the thread's preview browser;
+    // anywhere else the first error stands.
+    try {
+      await desktop($, T3, 'preview_open', { url: editorUrl(abs, lines), open: true })
+    } catch {
+      throw err
+    }
+    paneToken = token
+  }
+}
+
+async function showInDesktop($: EngineInterface, abs: string, lines: string | undefined, editors: number) {
   const context = leadingJson(await desktop($, BROWSER, 'tabs_context', {})) as {
     tabs?: { tabId: string; origin: string }[]
   } | null
