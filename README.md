@@ -19,6 +19,8 @@ A local-first WYSIWYG Markdown editor that sits beside the chat in your AI agent
 
 *Edit by hand, select a passage and press `⌘L` with one instruction, watch the agent's edit arrive, and jump back to it. The recording shows the editor alone; in Claude Code the passage lands in the prompt box beside it as a chip.*
 
+> **Sister project: [RightHTML](https://github.com/yixuanG/RightHTML)** brings the same workflow to HTML — the page your agent wrote renders live beside the chat; click an element to select it, double-click to edit its text in place, or press `⌘L` to hand the agent its exact source lines. Same bridge, installer and harnesses; install both and they run side by side (ports 4517 and 4527).
+
 ## What it solves
 
 When you write a spec or design doc with a coding agent, the file lives in one app and the conversation in another. You copy passages back and forth, describe where they are, and then search the file for what the agent changed. RightMD puts the editor next to the chat: you point at text instead of describing it, and the agent points back at its edits.
