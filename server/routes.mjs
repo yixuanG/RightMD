@@ -29,6 +29,7 @@ import {
   state,
   touchRecent,
 } from './store.mjs'
+import { sendToThread, threadMessage, validThread } from './t3.mjs'
 import { broadcast, watchFile } from './watch.mjs'
 import { holdsRoot } from './workspace.mjs'
 
@@ -217,6 +218,21 @@ export const routes = [
     handler: async ({ res, body }) => {
       const b = await body()
       if (typeof b.text !== 'string' || !b.text.trim()) throw httpError(400, 'text required')
+      // From the editor in a T3 Code thread's preview: straight to that thread.
+      if (b.thread !== undefined) {
+        if (!validThread(b.thread)) throw httpError(400, 'invalid thread')
+        const q = enqueueQuote({
+          source: b.source ? rel(resolvePath(b.source)) : 'untitled.md',
+          text: b.text,
+          prompt: typeof b.prompt === 'string' ? b.prompt : '',
+          lines: typeof b.lines === 'string' ? b.lines : undefined,
+          heading: typeof b.heading === 'string' ? b.heading : undefined,
+          mode: 'clipboard',
+        }, { waiting: false })
+        const label = (b.lang ?? state.lang) === 'zh' ? 'Ⓣ 文字选区' : 'Ⓣ Selection'
+        await sendToThread(b.thread, threadMessage({ label, ...q }))
+        return send(res, 200, { id: q.id, ref: q.ref, thread: b.thread })
+      }
       const mode = ['send', 'clipboard'].includes(b.mode) ? b.mode : 'insert'
       if (mode !== 'clipboard' && composerQueueFull()) throw httpError(429, 'too many selections are waiting for the chat; send or clear them first')
       const q = enqueueQuote({
