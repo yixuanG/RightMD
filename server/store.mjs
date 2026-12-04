@@ -101,7 +101,10 @@ function pruneQuoteHistory(now = Date.now()) {
 export function enqueueQuote(quote, { waiting = true } = {}) {
   const now = Date.now()
   pruneQuoteHistory(now)
-  const base = quote.lines ? `${quote.source}:${quote.lines}` : quote.source
+  // A file outside the workspace keeps its full path in the quote, but its reference
+  // names only the file: the person reads and may paste it, the agent looks it up.
+  const name = path.isAbsolute(quote.source) ? path.basename(quote.source) : quote.source
+  const base = quote.lines ? `${name}:${quote.lines}` : name
   const ref = nextRef(base)
   const q = { id: ++state.quoteSeq, at: now, ...quote, root: getRoot(), ref }
   quoteHistory.set(ref, { quote: q, pending: waiting })

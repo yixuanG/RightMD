@@ -292,6 +292,17 @@ test('a reference is never handed to a second passage, even after its quote left
   assert.equal(store.quoteByRef(again.ref, store.getRoot()).text, 'new')
 })
 
+test('a file outside the workspace is referenced by its name, not its full path', async () => {
+  const store = await import('./store.mjs')
+  const outside = '/private/tmp/elsewhere/deep/notes-outside.md'
+  const q = store.enqueueQuote({ source: outside, lines: '7', text: '苹果', mode: 'clipboard' })
+  assert.equal(q.ref, '‹notes-outside.md:7›')
+  assert.equal(q.source, outside)
+  assert.equal(store.quoteByRef(q.ref, store.getRoot()).source, outside)
+  const twin = store.enqueueQuote({ source: '/private/tmp/other/notes-outside.md', lines: '7', text: 'x', mode: 'clipboard' })
+  assert.equal(twin.ref, '‹notes-outside.md:7 #2›')
+})
+
 test('only our latest write is an echo, and only until someone else writes', async () => {
   const store = await import('./store.mjs')
   store.rememberSelfWrite('/tmp/self.md', 'hash-a')
