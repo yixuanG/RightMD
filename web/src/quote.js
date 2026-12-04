@@ -47,9 +47,10 @@ export function createQuote(ctx) {
     // Shown when no chat is listening for quotes (any harness without the composer
     // bridge): the reference is copied instead, for the person to paste.
     // In a T3 Code thread's preview, Send posts the quote to that thread as a message and
-    // the other button copies the reference: T3 has no way to fill its prompt box.
+    // the other button copies the reference: T3 has no way to fill its prompt box. Send
+    // is then the main action (↵) and copying the secondary one (${MOD}↵).
     const thread = t3Thread()
-    const fallback = h('div', { class: 'qp-fallback', hidden: true }, t(thread ? 'quote.threadHint' : 'quote.copyFallbackHint'))
+    const fallback = h('div', { class: 'qp-fallback', hidden: true }, t(thread ? 'quote.threadHint' : 'quote.copyFallbackHint', { mod: MOD }))
     const addBtn = h('button', { class: 'primary', title: `${t('quote.add')} (↵)`, onclick: () => submit('insert') }, t('quote.add'))
     const sendBtn = h(
       'button',
@@ -118,7 +119,9 @@ export function createQuote(ctx) {
       }
       if (e.target !== input || e.key !== 'Enter' || e.shiftKey) return
       e.preventDefault()
-      void submit(e.metaKey || e.ctrlKey ? 'send' : 'insert')
+      const mod = e.metaKey || e.ctrlKey
+      if (threadFirst()) void submit(mod ? 'insert' : 'send')
+      else void submit(mod ? 'send' : 'insert')
     })
     addEventListener('pointerdown', (e) => { if (!box.contains(e.target)) close() }, { capture: true, signal })
     $('#scroller').addEventListener('scroll', place, { passive: true, signal })
@@ -128,12 +131,20 @@ export function createQuote(ctx) {
     input.focus({ preventScroll: true })
 
     let composer = true
+    const threadFirst = () => !!thread && !composer
     function setComposer(on) {
       composer = on
       fallback.hidden = on
       sendBtn.hidden = !on && !thread
       addBtn.textContent = t(on ? 'quote.add' : 'quote.copy')
-      addBtn.title = `${addBtn.textContent} (↵)`
+      const first = threadFirst()
+      addBtn.className = first ? 'ghost' : 'primary'
+      sendBtn.className = first ? 'primary' : 'ghost'
+      addBtn.title = `${addBtn.textContent} (${first ? `${MOD}↵` : '↵'})`
+      sendBtn.title = `${t('quote.send')} (${first ? '↵' : `${MOD}↵`})`
+      // the main action sits on the right
+      if (first) addBtn.after(sendBtn)
+      else sendBtn.after(addBtn)
       if (box.isConnected) place()
     }
     const hasComposer = () =>
@@ -150,7 +161,7 @@ export function createQuote(ctx) {
       if (addBtn.disabled) return
       const prompt = input.value.trim()
       if (mode === 'send' && !prompt) {
-        showError(t('quote.needInstruction'))
+        showError(t(thread ? 'quote.needInstructionThread' : 'quote.needInstruction'))
         input.focus()
         return
       }
