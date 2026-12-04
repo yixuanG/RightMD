@@ -6,6 +6,15 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- In T3 Code, a selection sent from the editor in a thread's preview browser goes to
+  that thread as a visible message (**Send now**), or is copied as a reference to
+  paste (**Copy reference**). Before, T3's headless Claude sessions took it from the
+  queue and attached it unseen to the next prompt of whichever session polled first.
+- A page opened by a harness other than Claude Code always copies the reference,
+  so a Claude Code window working in the same folder no longer takes its quotes.
+
 ### Changed
 
 - The demo is a video now: `npm run demo` (`demo/`, a Remotion project outside the
