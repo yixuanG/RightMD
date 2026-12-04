@@ -228,7 +228,7 @@ export const routes = [
           lines: typeof b.lines === 'string' ? b.lines : undefined,
           heading: typeof b.heading === 'string' ? b.heading : undefined,
           mode: 'clipboard',
-        })
+        }, { waiting: false })
         const label = (b.lang ?? state.lang) === 'zh' ? 'Ⓣ 文字选区' : 'Ⓣ Selection'
         await sendToThread(b.thread, threadMessage({ label, ...q }))
         return send(res, 200, { id: q.id, ref: q.ref, thread: b.thread })
