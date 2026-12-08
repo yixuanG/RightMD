@@ -194,7 +194,7 @@ test('in T3 Code, /md opens the editor in the thread preview browser', async ($,
   expect(url.searchParams.get('t')).toBe('test-token')
 })
 
-test('a T3 Code session opens the editor for its thread and leaves the quote queue alone', async ($, on) => {
+test('a T3 Code session opens the editor for its thread and skips gateway polling', async ($, on) => {
   const { calls, fetched, start, clock } = desktopMocks(on, { t3: true, env: { CLAUDE_CODE_ENTRYPOINT: 't3-code', T3CODE_THREAD_ID: 'mcp:abc-123' } })
   await start($)
   await $.command.run({ command: 'md', args: 'docs/a.md', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } })
@@ -202,17 +202,16 @@ test('a T3 Code session opens the editor for its thread and leaves the quote que
   expect(url.searchParams.get('thread')).toBe('mcp:abc-123')
   await clock.advance(2000)
   const polls = fetched.filter((u) => new URL(u).pathname === '/api/quotes')
-  expect(polls.length > 0).toBe(true)
-  expect(polls.some((u) => new URL(u).searchParams.has('mod'))).toBe(false)
+  expect(polls.length).toBe(0)
 })
 
-test('a T3 Code session without a usable thread id still leaves the queue alone', async ($, on) => {
+test('a T3 Code session without a usable thread id still skips gateway polling', async ($, on) => {
   const { calls, fetched, start, clock } = desktopMocks(on, { t3: true, env: { CLAUDE_CODE_ENTRYPOINT: 't3-code', T3CODE_THREAD_ID: '-bad' } })
   await start($)
   await $.command.run({ command: 'md', args: 'docs/a.md', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } })
   expect(new URL(String(calls.at(-1)?.args.url)).searchParams.has('thread')).toBe(false)
   await clock.advance(2000)
-  expect(fetched.some((u) => new URL(u).pathname === '/api/quotes' && new URL(u).searchParams.has('mod'))).toBe(false)
+  expect(fetched.some((u) => new URL(u).pathname === '/api/quotes')).toBe(false)
 })
 
 test('a T3 thread id from another entrypoint is ignored', async ($, on) => {

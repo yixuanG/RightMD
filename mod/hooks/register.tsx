@@ -765,7 +765,12 @@ function locateIn($: EngineInterface, t: LocateTarget) {
 // their root, so they still go to the session they were made for.
 async function claim($: EngineInterface): Promise<void> {
   if (!sessionCwd) return
-  const r = await bridge($, `/api/state`)
+  let r = await bridge($, `/api/state`)
+  if (!r.ok && t3Session) {
+    // Lazy-start fallback only if /md or md_locate is explicitly invoked without the T3 extension
+    await ensureServer($, sessionCwd)
+    r = await bridge($, `/api/state`)
+  }
   if (!r.ok) throw new Error(errText(r.text))
   if (holds(sessionCwd, (JSON.parse(r.text) as { root: string }).root)) return
   const moved = await bridge($, `/api/root`, { method: 'POST', headers: H, body: JSON.stringify({ root: sessionCwd }) })
@@ -1073,14 +1078,18 @@ export const register: Register = (on) => {
     await readT3Thread($)
     const before = (await read($, status).catch(() => null))?.lang
     if (before === 'en' || before === 'zh') editorLang ??= before
-    await askLang($)
+    if (!t3Session) await askLang($)
     await registerCommands($)
     sessionCwd = e.cwd
     await carryEarlierStaged($).catch(() => {})
     chipNums = live(await read($, staged)).map((s) => s.n)
     homeDir = await getHome($)
-    await ensureServer($, e.cwd)
-    $.clock.every(POLL_MS, () => poll($, e.cwd))
+    // Inside T3 Code, the native RightMD T3 extension handles editing and quoting
+    // without a port-4517 gateway or 600ms polling loop.
+    if (!t3Session) {
+      await ensureServer($, e.cwd)
+      $.clock.every(POLL_MS, () => poll($, e.cwd))
+    }
     return started
   })
 
