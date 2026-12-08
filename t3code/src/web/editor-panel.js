@@ -10,6 +10,7 @@ import { Plugin, PluginKey } from '@milkdown/kit/prose/state'
 import { Decoration, DecorationSet } from '@milkdown/kit/prose/view'
 
 import { iconClose, iconCode, iconFiles, iconOutline, iconSend, iconSettings, iconSpark } from '../../../web/src/icons.js'
+import { buildRightMdToolbar } from '../../../web/src/toolbar-blocks.js'
 import { Preserver, codeBlockLines, lineDiff, normLine, quoteLines, splitFrontmatter, tableRowLines } from '../../../web/src/preserve.js'
 import { languages } from './cm-languages.js'
 import { createMermaidRenderer } from './mermaid.js'
@@ -458,11 +459,10 @@ export function createEditorPanel({
         },
         [Crepe.Feature.Toolbar]: {
           buildToolbar: (builder) => {
-            builder.addGroup('mir-ai', 'AI').addItem('mir-quote', {
-              icon: iconSpark().outerHTML,
-              label: t('ai.edit'),
-              active: () => false,
-              onRun: () => openQuotePopover(),
+            buildRightMdToolbar(builder, {
+              t,
+              quoteIcon: iconSpark().outerHTML,
+              onQuote: () => openQuotePopover(),
             })
           },
         },

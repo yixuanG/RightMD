@@ -10,6 +10,7 @@ import { Decoration, DecorationSet } from '@milkdown/kit/prose/view'
 
 import { $ } from './dom.js'
 import { iconSpark } from './icons.js'
+import { buildRightMdToolbar } from './toolbar-blocks.js'
 import { renderMermaidPreview } from './mermaid.js'
 import { Preserver, codeBlockLines, quoteLines, tableRowLines } from './preserve.js'
 import { app } from './state.js'
@@ -88,11 +89,10 @@ export function createEditor(ctx) {
         },
         [Crepe.Feature.Toolbar]: {
           buildToolbar: (builder) => {
-            builder.addGroup('mir-ai', 'AI').addItem('mir-quote', {
-              icon: iconSpark().outerHTML,
-              label: t('ai.edit'),
-              active: () => false,
-              onRun: () => ctx.quote.open(),
+            buildRightMdToolbar(builder, {
+              t,
+              quoteIcon: iconSpark().outerHTML,
+              onQuote: () => ctx.quote.open(),
             })
           },
         },
