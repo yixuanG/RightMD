@@ -512,16 +512,38 @@ html.dark .rmd-overlay[data-scheme='t3'][data-theme='light'] {
 .rmd-overlay .mermaid-preview-error { color: var(--rmd-fg); }
 
 .rmd-overlay:has(.rmd-qp) .milkdown .milkdown-toolbar { visibility: hidden; }
+.rmd-overlay .milkdown .milkdown-toolbar {
+  max-width: calc(100% - 16px);
+  overflow-x: auto;
+  align-items: center;
+  padding: 4px 5px;
+}
+.rmd-overlay .milkdown .milkdown-toolbar .toolbar-item {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  margin: 2px;
+  padding: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.rmd-overlay .milkdown .milkdown-toolbar .toolbar-item svg {
+  width: 18px;
+  height: 18px;
+}
 .rmd-overlay .milkdown .milkdown-toolbar .toolbar-item.active {
   background: var(--rmd-accent-soft);
 }
+.rmd-overlay .milkdown .milkdown-toolbar .divider {
+  flex: none;
+  height: 18px;
+  margin: 0 5px;
+}
 .rmd-overlay .milkdown .milkdown-toolbar .toolbar-item[data-toolbar-item='mir-quote'] {
-  order: -1;
   width: auto;
-  display: inline-flex;
-  align-items: center;
   gap: 5px;
-  padding: 0 9px 0 7px;
+  padding: 0 8px 0 6px;
   background: var(--rmd-accent-soft);
   color: var(--rmd-fg);
   font-size: 12px;
