@@ -720,14 +720,14 @@ async function main() {
     await send('Emulation.setEmulatedMedia', {
       media: 'screen',
       features: [
-        { name: 'prefers-color-scheme', value: 'light' },
+        { name: 'prefers-color-scheme', value: 'dark' },
         { name: 'prefers-reduced-motion', value: 'no-preference' },
       ],
     })
     await send('Page.addScriptToEvaluateOnNewDocument', { source: CLOCK })
-    // The editor's own settings, pinned: language, light theme, the warm palette.
+    // The editor's own settings, pinned: language, T3 dark obsidian palette.
     await send('Page.addScriptToEvaluateOnNewDocument', {
-      source: `try { localStorage.setItem('mir-prefs', JSON.stringify({ theme: 'light', lang: ${JSON.stringify(LANG)}, scheme: 'claude' })) } catch {}`,
+      source: `try { localStorage.setItem('mir-prefs', JSON.stringify({ theme: 'dark', lang: ${JSON.stringify(LANG)}, scheme: 'codex' })) } catch {}`,
     })
 
     // The host page lives at the bridge's origin; the recorder answers it.
@@ -763,8 +763,60 @@ async function main() {
     // no spellcheck squiggles in the picture
     await inEditor(`(d.body.spellcheck = false, d.querySelector('.ProseMirror').spellcheck = false, true)`)
     // The browser's caret blinks on the wall clock: hidden here, drawn by the composition
-    // from the position logged each frame (__demo.caret).
-    await inEditor(`(d.head.append(Object.assign(d.createElement('style'), { textContent: '.ProseMirror, .qp textarea { caret-color: transparent !important; }' })), true)`)
+    // from the position logged each frame (__demo.caret). Also align the editor's dark
+    // surface, selection highlight and flash glow with T3 Code's obsidian dark theme.
+    const DEMO_DARK_CSS = `
+      :root[data-scheme='codex'][data-theme='dark'] {
+        --bg: #0c0d11;
+        --bg-soft: #12141b;
+        --surface-low: #101218;
+        --line: rgba(255, 255, 255, 0.08);
+        --line-strong: rgba(255, 255, 255, 0.14);
+        --fg: #eef2f8;
+        --fg-2: #9ba4b5;
+        --fg-3: #646e7f;
+        --accent: #38bdf8;
+        --accent-soft: rgba(56, 189, 248, 0.16);
+        --hover: #1d212c;
+        --selected: #284266;
+        --secondary: #1e222d;
+        --inline-code: #bae6fd;
+        --inline-area: #161b26;
+        --hl: rgba(56, 189, 248, 0.24);
+        --flash: rgba(56, 189, 248, 0.22);
+        --ok: #34d399;
+      }
+      .ProseMirror, .qp textarea { caret-color: transparent !important; }
+      .ProseMirror ::selection, .ProseMirror::selection { background: #29466e !important; color: #f8fafc !important; }
+      .milkdown .milkdown-toolbar {
+        background: #151822 !important;
+        border: 1px solid rgba(255, 255, 255, 0.13) !important;
+        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6) !important;
+      }
+      .milkdown .milkdown-toolbar .toolbar-item { color: #cbd5e1 !important; }
+      .milkdown .milkdown-toolbar .toolbar-item svg { fill: currentColor !important; }
+      .milkdown .milkdown-toolbar .toolbar-item.active {
+        background: rgba(56, 189, 248, 0.18) !important;
+        color: #7dd3fc !important;
+      }
+      .milkdown .milkdown-toolbar .toolbar-item[data-toolbar-item='mir-quote'] {
+        background: rgba(56, 189, 248, 0.18) !important;
+        color: #f1f5f9 !important;
+        border: 1px solid rgba(56, 189, 248, 0.34) !important;
+      }
+      .milkdown .milkdown-toolbar .toolbar-item[data-toolbar-item='mir-quote'] svg { color: #38bdf8 !important; fill: #38bdf8 !important; }
+      .qp {
+        background: #13161f !important;
+        border-color: rgba(56, 189, 248, 0.32) !important;
+        box-shadow: 0 16px 40px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255,255,255,0.04) inset !important;
+      }
+      .mir-flash-block {
+        outline: 1.5px solid #38bdf8 !important;
+        box-shadow: 0 0 24px rgba(56, 189, 248, 0.28), inset 0 0 0 1px rgba(125, 211, 252, 0.28) !important;
+        border-radius: 6px !important;
+      }
+    `
+    await inEditor(`(d.head.append(Object.assign(d.createElement('style'), { textContent: ${JSON.stringify(DEMO_DARK_CSS)} })), true)`)
     await send('Emulation.setFocusEmulationEnabled', { enabled: true })
     const caretColor = await inEditor(`w.getComputedStyle(d.querySelector('.ProseMirror')).color`)
     await sleep(400)
@@ -968,12 +1020,12 @@ async function main() {
     // ======================================================================
     caption(1)
     mark('beat1')
-    await hold(30)
+    await hold(22)
     const overviewP = `[...d.querySelectorAll('.milkdown .ProseMirror p')].find((el) => el.textContent.includes(${JSON.stringify(FIND.overview)}))`
     const pEnd = await inEditor(`__demo.textEdge(${overviewP}, true)`)
     mark('enter')
-    await moveTo(pEnd.x, pEnd.y, 44)
-    await hold(8)
+    await moveTo(pEnd.x, pEnd.y, 34)
+    await hold(6)
 
     // ======================================================================
     // Beat 2: click into the paragraph, push in, type at a person's pace; the unsaved
@@ -983,10 +1035,10 @@ async function main() {
     mark('typingPush')
     await click()
     // the pointer steps off the line so the words it types stay in view
-    await moveTo(pEnd.x + 30, pEnd.y + 46, 26)
+    await moveTo(pEnd.x + 30, pEnd.y + 46, 22)
     // typing starts as the push lands
-    await hold(Math.max(0, CAM.pushFrames - 5 - 26))
-    await type(TYPED_SENTENCE, LANG === 'zh' ? 6 : 5)
+    await hold(Math.max(0, CAM.pushFrames - 5 - 22))
+    await type(TYPED_SENTENCE, LANG === 'zh' ? 5 : 4)
     mark('typed')
     await until('autosave', async () =>
       (await fs.readFile(docPath, 'utf8')).includes(text(TYPED_SENTENCE).trim()) &&
@@ -995,7 +1047,7 @@ async function main() {
     mark('saved')
     timeline.rects.typing = await inEditor(`__demo.union([__demo.rect(${overviewP}.getBoundingClientRect()), __demo.rect(d.querySelector('#status').parentElement.getBoundingClientRect())])`)
     await poseFor('typing', timeline.rects.typing, EDITOR, CAM.editorZoom)
-    await hold(44)
+    await hold(28)
     mark('typingPull')
 
     // ======================================================================
@@ -1048,12 +1100,12 @@ async function main() {
       await press(CMD_L, ['⌘', 'L'])
       await until('quote popover', () => inEditor(`!!d.querySelector('.qp textarea')`))
       mark(`popover${n}`)
-      await hold(14)
-      await type(instruction, LANG === 'zh' ? 4.6 : 3.6)
+      await hold(10)
+      await type(instruction, LANG === 'zh' ? 3.8 : 3.0)
       timeline.rects[`sel${n}`] = await inEditor(`__demo.union([__demo.rect(${fromEl}.getBoundingClientRect()), __demo.rect(${toEl}.getBoundingClientRect()), __demo.rect(d.querySelector('.qp').getBoundingClientRect())])`)
       await poseFor(`sel${n}`, timeline.rects[`sel${n}`], EDITOR, CAM.editorZoom, [...toolbarInk, await toastZone()])
       mark(`typed${n}`)
-      await hold(32)
+      await hold(24)
       await press(ENTER, ['↵'])
       mark(`enter${n}`)
       await until('quote sent', () => inEditor(`!d.querySelector('.qp') && !!d.querySelector('#toasts .toast')`))
@@ -1079,17 +1131,17 @@ async function main() {
 
     mark('beat3')
     caption(2)
-    await scrollToHeading(FIND.retryHeading, 700)
-    await hold(36)
-    await quoteRound(1, retryP, retryP, RETRY.instruction, 34)
+    await scrollToHeading(FIND.retryHeading, 560)
+    await hold(28)
+    await quoteRound(1, retryP, retryP, RETRY.instruction, 28)
     // Out to the whole frame as chip 1 lands in the chat, and down to the checklist.
     mark('pull1')
     caption(3)
-    await hold(8)
-    await scrollToHeading(FIND.checklist, 820)
-    await hold(40)
-    await quoteRound(2, firstItem, lastItem, INSTRUCTION, 50)
-    await hold(18)
+    await hold(6)
+    await scrollToHeading(FIND.checklist, 660)
+    await hold(30)
+    await quoteRound(2, firstItem, lastItem, INSTRUCTION, 40)
+    await hold(14)
 
     // pan to the chat, the pointer goes with it to the band: one pill, then the other
     mark('pan')
@@ -1100,19 +1152,19 @@ async function main() {
     await evaluate(`chat.hover(1)`)
     await frame()
     mark('hover1')
-    await hold(46)
-    await moveTo(...at(pills[1]), 16)
+    await hold(34)
+    await moveTo(...at(pills[1]), 14)
     await evaluate(`chat.hover(2)`)
     await frame()
     mark('hover2')
     await hold(6)
     timeline.rects.chat = await evaluate(`__demo.union([__demo.rect(document.querySelector('#band').getBoundingClientRect(), false), __demo.rect(document.querySelector('#box').getBoundingClientRect(), false)])`)
     await poseFor('chat', timeline.rects.chat, CHAT, 1)
-    await hold(46)
+    await hold(34)
     const sendBtn = await hostRect('#send')
     await evaluate(`chat.hover(0)`)
-    await moveTo(sendBtn.x + sendBtn.w / 2, sendBtn.y + sendBtn.h / 2, 28)
-    await hold(6)
+    await moveTo(sendBtn.x + sendBtn.w / 2, sendBtn.y + sendBtn.h / 2, 22)
+    await hold(4)
     await click()
     await until('sent', () => evaluate(`chat.sent`), 5)
     mark('sent')
@@ -1145,10 +1197,8 @@ async function main() {
     await until('live update', () => inEditor(`d.querySelector('.milkdown').innerText.includes('webhook.async_delivery=false') && d.querySelector('.milkdown').innerText.includes(${JSON.stringify(FIND.retryChanged)})`), 300)
     mark('updated')
     await evaluate(`chat.reply(${JSON.stringify([retryLine, range])})`)
-    await hold(50)
-    // md_locate, once a change. Each call scrolls its change to the middle of the
-    // editor and flashes it. The first plays on the whole frame; the camera pushes in on
-    // the second as its scroll eases out.
+    await hold(34)
+    // Locate each changed passage in turn with auto-flash.
     const locate = async (n, lines, flashed) => {
       await apiFetch('/api/locate', 'POST', { path: docPath, lines })
       // the flash on this change (the last one may still be fading elsewhere)
@@ -1158,7 +1208,9 @@ async function main() {
       mark(`settled${n}`)
     }
     await locate(1, retryLine, FIND.retryChanged)
-    await hold(62)
+    const retryChangedP = `[...d.querySelectorAll('.milkdown .ProseMirror p')].find((el) => el.textContent.includes(${JSON.stringify(FIND.retryChanged)}))`
+    timeline.rects.locate1 = await inEditor(`__demo.rect(${retryChangedP}.getBoundingClientRect())`)
+    await hold(46)
     await locate(2, range, FIND.changed[0])
     timeline.markers.locatePush = Math.max(timeline.markers.locate2, f - 8)
     // a hand at rest still moves a pixel or two; the editor re-reads what is under it
@@ -1169,7 +1221,7 @@ async function main() {
     timeline.rects.locate = await inEditor(`__demo.union(${changed}.map((el) => __demo.rect(el.getBoundingClientRect())))`)
     if (timeline.rects.locate.x == null) throw new Error('changed items not found after the edit')
     await poseFor('locate', timeline.rects.locate, EDITOR, CAM.editorZoom, [await toastZone()])
-    await hold(CAM.pushFrames - 8 + 60)
+    await hold(CAM.pushFrames - 8 + 54)
     mark('end')
 
     process.stdout.write('\n')

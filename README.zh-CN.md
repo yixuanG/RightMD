@@ -17,7 +17,7 @@ Agent 侧边栏 `.md` 实时编辑器<br>
 
 ![RightMD 演示](docs/demo.gif)
 
-*手动改一句，选中一段按 `⌘L` 写一句要求，看 Agent 的改动实时出现，再跳回它改的地方。录屏只拍了编辑器本身；在 Claude Code 里，这段原文会以标签的形式出现在旁边的输入框里。*
+*RightMD 原生运行在深色 T3 Code 右侧面板中：直接编辑并自动保存，选中两段各按 `⌘L` 生成原生输入框芯片（全程免复制粘贴），发出后看 AI 改动实时同步并逐处闪烁高亮。*
 
 > **姊妹项目：[RightHTML（网页直改）](https://github.com/yixuanG/RightHTML)** 把同样的用法带到 HTML：Agent 写的网页在对话旁实时渲染，点元素选中，双击文字直接改，或按 `⌘L` 把它的源码和行号交给 Agent。共用同一套桥服务、安装器和各家 Agent 接入；两个可以一起装，互不干扰（端口分别是 4517 和 4527）。
 
@@ -41,17 +41,29 @@ Agent 侧边栏 `.md` 实时编辑器<br>
 
 | 应用 | 接入方式 | 引用怎么交给 Agent |
 | --- | --- | --- |
+| **T3 Code**（主打） | 原生插件（[`t3code/`](t3code/README.md)）：内置右侧面板、`/md`、`/md-locate`、`⌘⌥M`，无需 4517 网关 | 直接插入 T3 原生输入框芯片（`Enter` 暂存，`⌘Enter` 立即发送）与悬浮预览条，免复制粘贴 |
 | Claude Code（CLI 与 Desktop） | mod：`/md`、`/md-locate`、`md_locate`、`md_status` | 输入框里出现一个「Ⓣ 文字选区」（英文界面是「Ⓣ Selection」）标签，发送时原文作为上下文附上 |
 | Codex（CLI 与桌面版） | MCP 服务：`md_open`、`md_locate`、`md_status`、`md_selection` | `⌘L` 复制一行引用，你粘贴进对话，Agent 调 `md_selection` 取原文 |
 | Antigravity | MCP 服务，同样四个工具 | 同 Codex |
-| T3 Code | 跟着运行该对话的 provider 走（见 [docs/harnesses.md](docs/harnesses.md)） | 同对应的 provider |
 | 其他 MCP 客户端 | 手动注册 stdio 服务 | 同 Codex |
 
 上表是安装脚本会写入的接入方式，并非每个应用都做过完整的实机验证。各应用的具体配置见 [docs/harnesses.md](docs/harnesses.md)。
 
 ## 快速开始
 
-### 环境要求
+### 在 T3 Code 中安装（推荐）
+
+无需常驻 4517 后台网关，也无需单独配置 Node：
+
+1. 打开 **T3 Code Extensions.app** → **设置 → 插件 → 从 URL 安装**，粘贴地址：
+   ```text
+   https://yixuang.github.io/RightMD/extension/plugin.json
+   ```
+   或直接下载 [`rightmd-t3code.zip`](https://yixuang.github.io/RightMD/extension/rightmd-t3code.zip) 后选择**上传 ZIP**（本地源码构建见 [t3code/README.md](t3code/README.md)）。
+2. 同意插件权限（`界面`、`后台服务`、`T3 数据`）。
+3. 点击任意 `.md` 文件、按 `⌘⌥M`，或在对话里输入 `/md` 即可开始。
+
+### 环境要求（Claude Code、Codex、Antigravity）
 
 - Node.js 22.12 及以上，带 npm
 - 上表里至少装了一个应用。要用 Claude Code 插件，需要装好 Claude Code，并且 `claude` 命令在 `PATH` 里（安装脚本通过它注册插件）

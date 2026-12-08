@@ -17,7 +17,7 @@ A local-first WYSIWYG Markdown editor that sits beside the chat in your AI agent
 
 ![RightMD demo](docs/demo.gif)
 
-*Edit by hand, select a passage and press `⌘L` with one instruction, watch the agent's edit arrive, and jump back to it. The recording shows the editor alone; in Claude Code the passage lands in the prompt box beside it as a chip.*
+*Native RightMD running inside dark-mode T3 Code: edit by hand with autosave, select two passages and press `⌘L` to stage native chips straight into the composer with zero copy-paste, then watch AI edits sync and flash live.*
 
 > **Sister project: [RightHTML](https://github.com/yixuanG/RightHTML)** brings the same workflow to HTML — the page your agent wrote renders live beside the chat; click an element to select it, double-click to edit its text in place, or press `⌘L` to hand the agent its exact source lines. Same bridge, installer and harnesses; install both and they run side by side (ports 4517 and 4527).
 
@@ -41,17 +41,29 @@ Files: `.md`, `.markdown`, `.mdx`, `.txt`.
 
 | Harness | Integration | How a quote reaches the agent |
 | --- | --- | --- |
+| **T3 Code** (Flagship) | Native Extension ([`t3code/`](t3code/README.md)): right panel, `/md`, `/md-locate`, `⌘⌥M`, zero port-4517 gateway | Native T3 composer chips (`Enter` queues, `⌘Enter` sends) + hover preview bar — zero copy-paste |
 | Claude Code (CLI and Desktop) | Mod: `/md`, `/md-locate`, `md_locate`, `md_status` | A chip `Ⓣ Selection` in the prompt box; the passage is attached when you send |
 | Codex (CLI and desktop) | MCP server: `md_open`, `md_locate`, `md_status`, `md_selection` | `⌘L` copies a reference; you paste it; the agent calls `md_selection` |
 | Antigravity | MCP server, same four tools | Same as Codex |
-| T3 Code | Through the provider running the thread (see [docs/harnesses.md](docs/harnesses.md)) | Same as the provider |
 | Other MCP clients | Manual stdio registration | Same as Codex |
 
 The installer writes these integrations; not every harness has been verified end to end. Setup details per harness: [docs/harnesses.md](docs/harnesses.md).
 
 ## Quick start
 
-### Prerequisites
+### Install in T3 Code (Recommended)
+
+No background HTTP gateway on port 4517 and no Node setup required:
+
+1. Open **T3 Code Extensions.app** → **Settings → Extensions → Install from URL**, and paste:
+   ```text
+   https://yixuang.github.io/RightMD/extension/plugin.json
+   ```
+   Or download [`rightmd-t3code.zip`](https://yixuang.github.io/RightMD/extension/rightmd-t3code.zip) and click **Upload ZIP** (see [t3code/README.md](t3code/README.md) for local source builds).
+2. Approve the permissions (`UI`, `Background server`, `T3 data`).
+3. Click any `.md` file, press `⌘⌥M`, or type `/md` in chat.
+
+### Prerequisites (Claude Code, Codex, Antigravity)
 
 - Node.js 22.12 or later, with npm
 - At least one harness from the table above. For the Claude Code plugin, Claude Code itself with the `claude` command on your `PATH` (the installer registers the plugin through it)
