@@ -290,6 +290,8 @@ p code, li code, dd code, .faq code {
 }
 .btn-line { border: 1px solid var(--line-2); color: var(--fg); }
 .btn-line:hover { border-color: var(--fg-3); background: var(--accent-soft); }
+.btn-solid { background: var(--btn); color: var(--on-btn); border: 1px solid transparent; }
+.btn-solid:hover { opacity: 0.9; }
 .btn .arrow { color: var(--fg-3); font-size: 0.95em; }
 .btn svg.lead { width: 16px; height: 16px; }
 /* 404 page keeps a filled button */
@@ -313,14 +315,14 @@ p code, li code, dd code, .faq code {
 .demo {
   border: 1px solid var(--line-2);
   border-radius: 12px;
-  background: var(--surface);
+  background: #08090c;
   box-shadow: var(--shadow);
   overflow: hidden;
 }
 .demo-media {
   position: relative;
   aspect-ratio: 16 / 10;
-  background: #faf9f5;
+  background: #08090c;
 }
 .demo-media video {
   position: absolute; inset: 0;
@@ -344,8 +346,7 @@ p code, li code, dd code, .faq code {
   .hero .cmd { max-width: none; }
 }
 @media (prefers-color-scheme: dark) {
-  .demo { border-color: var(--line-2); }
-  .demo-media { filter: brightness(0.93) contrast(1.02); }
+  .demo { border-color: rgba(255, 255, 255, 0.14); }
 }
 
 /* hero entrance: short rise, staggered, CSS only */
@@ -978,3 +979,25 @@ p code, li code, dd code, .faq code {
 
 .hero .tip { display: flex; align-items: center; gap: 0.5em; margin-top: 12px; font-size: clamp(17px, 1.45vw, 20px); color: var(--fg); }
 .hero .tip kbd { font-size: 0.82em; }
+
+/* ---------- round 5: T3 Code Extension flagship ---------- */
+.cmd code.url { font-size: 12.8px; color: var(--fg); padding-inline: 14px 10px; overflow: hidden; text-overflow: ellipsis; }
+.host.primary {
+  background: var(--surface);
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+.host .wm-row { display: inline-flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.host .flag {
+  font-family: var(--mono); font-size: 10.5px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase;
+  padding: 1px 6px; border-radius: 999px;
+  background: var(--accent-soft); color: var(--accent-ink);
+}
+:lang(zh) .host .flag { font-family: var(--sans); letter-spacing: 0.02em; }
+.term .prompt-body .zip-btn {
+  display: inline-flex; align-items: center; gap: 7px;
+  margin-top: 12px; padding: 6px 13px; border-radius: 7px;
+  background: var(--char-3); border: 1px solid var(--char-line);
+  color: var(--char-fg); font-size: 13.5px; font-weight: 550;
+}
+.term .prompt-body .zip-btn:hover { background: #3a3832; color: #fff; }
+.term .prompt-body .zip-btn svg { width: 15px; height: 15px; color: var(--char-accent); }

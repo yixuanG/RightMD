@@ -22,34 +22,37 @@ export type Timeline = {
 }
 export type DemoProps = { lang: 'en' | 'zh'; timeline: Timeline | null }
 
-// The step captions, one per beat.
+// Step captions showcasing the native T3 Code Extension workflow.
 const CAPTIONS = {
   en: [
-    'Type right in the document. It saves itself.',
-    'Select a passage, press ⌘L, say what to change',
-    'Select another one. Your changes batch up.',
-    'Both go to the agent in one message',
-    'The agent edits both and shows you each one',
+    'Edit .md live inside T3 Code — autosaves automatically',
+    'Select text, press ⌘L, add an instruction',
+    'Queue multiple edits — zero copy-paste',
+    'Native chips land straight in T3 Code’s composer',
+    'AI edits sync live and flash every changed line',
   ],
-  zh: ['直接在文档里改，自动保存', '选中一段，按 ⌘L，写一句要求', '再选一段，改动先攒着', '两处要求，一条消息发出', 'Agent 两处都改好，逐一跳过去高亮'],
+  zh: [
+    '在 T3 Code 右侧直接编辑 .md，停笔自动保存',
+    '选中段落按 ⌘L，直接写修改要求',
+    '连续批注多处，无需复制粘贴',
+    '原生芯片直达 T3 Code 输入框，一次发送',
+    'AI 改完实时同步，逐处闪烁高亮定位',
+  ],
 }
 
 const W = story.output.width
 const H = story.output.height
 const S = W / story.stage.width // output px per stage px at zoom 1
-// the site's accent (site/assets/site.css --accent)
-const ACCENT = '#a64324'
-const ACCENT_RGB = '166, 67, 36'
-const INK = '#1f1e1d'
-const FONT = "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', 'PingFang SC', sans-serif"
-const SERIF = "'Iowan Old Style', Charter, 'Palatino Linotype', Palatino, Georgia, serif"
-const SERIF_ZH = "'Songti SC', 'Noto Serif CJK SC', 'Source Han Serif SC', STSong, serif"
+const CYAN = '#38bdf8'
+const CYAN_RGB = '56, 189, 248'
+const INK_LIGHT = '#eef2f8'
+const FONT = "-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'Helvetica Neue', 'PingFang SC', sans-serif"
 const MONO = "'SF Mono', ui-monospace, Menlo, monospace"
 
 const FULL: Pose = { zoom: 1, x: 0.5, y: 0.5 }
 const pose = (p: Pose) => ({ zoom: p.zoom, x: p.x, y: p.y })
 
-// Every hold's pose is picked by the recorder (frameHold in record/footage.mjs): the
+// Every hold's pose is picked by the recorder (frameHold in record/footage.mjs):
 // one panel in view, no edge cutting a line of text or a box.
 export function cameraTrack(t: Timeline): CameraMove[] {
   const m = t.markers
@@ -58,39 +61,34 @@ export function cameraTrack(t: Timeline): CameraMove[] {
     { at: m.typingPush, duration: c.pushFrames, ...pose(t.poses.typing) },
     { at: m.typingPull, duration: c.pullFrames, ...FULL },
     { at: m.push1, duration: c.pushFrames, ...pose(t.poses.sel1) },
-    // out as the first quote goes to the chat, so its chip is seen landing
+    // pull out as the first quote goes to T3 Code, so its chip lands in view
     { at: m.enter1 + 4, duration: c.pullFrames, ...FULL },
     { at: m.push2, duration: c.pushFrames, ...pose(t.poses.sel2) },
     { at: m.pan, duration: c.panFrames, pan: true, ...pose(t.poses.chat) },
-    // the longest zoom (2.6x to 1x): longer, so its centre moves no faster than the pan
     { at: m.beat4, duration: c.replyPullFrames, ...FULL },
-    // the first locate plays on the whole frame; in on the second as its scroll eases out
     { at: m.locatePush, duration: c.pushFrames, ...pose(t.poses.locate) },
   ]
 }
 
-// Press and release, eased the same way everywhere (the pointer, the keycaps): the
-// value runs toward 1 while held and back to 0 after, a fast ease-out going down
-// (about 90 ms) and a slower one coming up (about 160 ms).
 function pressCurve(held: (f: number) => boolean, frame: number, down = 0.36, up = 0.22) {
   let v = 0
   for (let f = frame - 40; f <= frame; f++) v += ((held(f) ? 1 : 0) - v) * (held(f) ? down : up)
   return v
 }
 
-// macOS-style arrow, tip at (1, 1) of its box.
+// High-contrast macOS arrow with crisp white outline for dark obsidian UI.
 const Arrow = () => (
   <svg width={17} height={25} viewBox="0 0 17 25" style={{ overflow: 'visible', display: 'block' }}>
     <defs>
       <filter id="cs" x="-50%" y="-50%" width="200%" height="200%">
-        <feDropShadow dx="0" dy="0.8" stdDeviation="0.9" floodColor="#000" floodOpacity="0.35" />
+        <feDropShadow dx="0" dy="1.2" stdDeviation="1.4" floodColor="#000" floodOpacity="0.65" />
       </filter>
     </defs>
     <path
       d="M1 1 L1 18.6 L5.3 14.6 L8.3 21.6 L11.2 20.3 L8.3 13.6 L14.1 13.6 Z"
-      fill="#111"
-      stroke="#fff"
-      strokeWidth={1.4}
+      fill="#0b0d12"
+      stroke="#f8fafc"
+      strokeWidth={1.55}
       strokeLinejoin="round"
       filter="url(#cs)"
     />
@@ -100,7 +98,6 @@ const Arrow = () => (
 function Cursor({ t, frame }: { t: Timeline; frame: number }) {
   const at = t.cursor[Math.min(frame, t.cursor.length - 1)]
   if (!at) return null
-  // the press: the arrow sinks a little while the button is down, from its tip
   const press = pressCurve((f) => (t.cursor[f]?.[2] ?? 0) === 1, frame)
   return (
     <div style={{ position: 'absolute', left: at[0] * S, top: at[1] * S, transformOrigin: '0 0', transform: `scale(${S * 1.08 * (1 - 0.14 * press)})` }}>
@@ -111,8 +108,8 @@ function Cursor({ t, frame }: { t: Timeline; frame: number }) {
   )
 }
 
-// One ring a click, out from the tip and gone in a quarter of a second.
-const RIPPLE = 15
+// Luminous electric-cyan ring on click.
+const RIPPLE = 16
 function Ripples({ t, frame }: { t: Timeline; frame: number }) {
   return (
     <>
@@ -120,7 +117,7 @@ function Ripples({ t, frame }: { t: Timeline; frame: number }) {
         const age = frame - c.f
         if (age < 0 || age > RIPPLE) return null
         const p = Easing.out(Easing.cubic)(age / RIPPLE)
-        const r = (4 + 15 * p) * S
+        const r = (4 + 17 * p) * S
         return (
           <div
             key={c.f}
@@ -131,8 +128,9 @@ function Ripples({ t, frame }: { t: Timeline; frame: number }) {
               width: r * 2,
               height: r * 2,
               borderRadius: '50%',
-              border: `${1.6 * S}px solid rgba(${ACCENT_RGB}, ${0.6 * (1 - p)})`,
-              background: `rgba(${ACCENT_RGB}, ${0.12 * (1 - p)})`,
+              border: `${1.6 * S}px solid rgba(${CYAN_RGB}, ${0.8 * (1 - p)})`,
+              background: `rgba(${CYAN_RGB}, ${0.18 * (1 - p)})`,
+              boxShadow: `0 0 ${14 * S}px rgba(${CYAN_RGB}, ${0.45 * (1 - p)})`,
             }}
           />
         )
@@ -141,9 +139,6 @@ function Ripples({ t, frame }: { t: Timeline; frame: number }) {
   )
 }
 
-// The editor's text caret, where the recorder found it each frame (the browser's own is
-// hidden in the footage: it blinks on the wall clock). Solid while it moves and for half a
-// second after, then the usual blink, with soft edges.
 function Caret({ t, frame }: { t: Timeline; frame: number }) {
   const c = t.caret?.[frame]
   if (!c) return null
@@ -158,7 +153,7 @@ function Caret({ t, frame }: { t: Timeline; frame: number }) {
     const e = Easing.inOut(Easing.quad)
     o = ph < 32 ? 1 - e(Math.min(1, ph / 6)) : e(Math.min(1, (ph - 32) / 6))
   }
-  const w = 1.5
+  const w = 1.6
   return (
     <div
       style={{
@@ -168,29 +163,133 @@ function Caret({ t, frame }: { t: Timeline; frame: number }) {
         width: w * S,
         height: c[2] * S,
         borderRadius: (w / 2) * S,
-        background: t.caretColor || INK,
+        background: CYAN,
+        boxShadow: `0 0 ${6 * S}px rgba(${CYAN_RGB}, 0.7)`,
         opacity: o,
       }}
     />
   )
 }
 
-// Keycaps sit in a fixed spot on the screen, low on the right, clear of the popover;
-// they do not ride the camera. Each key goes down and comes back up like a key: the cap
-// sinks, its edge flattens, and it lights for a moment. In a chord the modifier goes
-// down first and comes up last. The recorder logs the frame the key went down.
-const KEY_IN = 10 // frames: the caps appear before the press
+// Cinematic electric-cyan luminous sweep + glowing baseline wave across each AI-edited
+// passage as it lands and flashes (inspired by the reference product film's glowing wave).
+function EditGlow({ t, frame }: { t: Timeline; frame: number }) {
+  const bursts: { key: string; start: number; rect?: Rect; dur: number }[] = [
+    { key: 'loc1', start: t.markers.settled1, rect: t.rects.locate1, dur: 54 },
+    { key: 'loc2', start: t.markers.settled2, rect: t.rects.locate, dur: 82 },
+  ]
+  return (
+    <>
+      {bursts.map(({ key, start, rect, dur }) => {
+        if (start == null || !rect) return null
+        const age = frame - start
+        if (age < 0 || age > dur) return null
+        const enter = interpolate(age, [0, 10], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: Easing.out(Easing.cubic) })
+        const exit = interpolate(age, [dur - 22, dur], [1, 0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: Easing.in(Easing.quad) })
+        const opacity = enter * exit
+        const sweep = interpolate(age, [0, Math.min(44, dur * 0.72)], [-0.25, 1.2], {
+          extrapolateLeft: 'clamp',
+          extrapolateRight: 'clamp',
+          easing: Easing.inOut(Easing.cubic),
+        })
+        const padX = 14 * S
+        const padY = 8 * S
+        const bx = rect.x * S - padX
+        const by = rect.y * S - padY
+        const bw = rect.w * S + padX * 2
+        const bh = rect.h * S + padY * 2
+        const sparkX = Math.max(0, Math.min(1, sweep)) * bw
+        return (
+          <div
+            key={key}
+            style={{
+              position: 'absolute',
+              left: bx,
+              top: by,
+              width: bw,
+              height: bh,
+              borderRadius: 10 * S,
+              pointerEvents: 'none',
+              mixBlendMode: 'screen',
+              opacity,
+            }}
+          >
+            {/* soft ambient cyan bloom behind the edited lines */}
+            <div
+              style={{
+                position: 'absolute',
+                inset: -16 * S,
+                borderRadius: 18 * S,
+                background: `radial-gradient(ellipse at ${Math.round(Math.max(10, Math.min(90, sweep * 100)))}% 55%, rgba(${CYAN_RGB}, 0.24), rgba(59, 130, 246, 0.08) 46%, transparent 74%)`,
+              }}
+            />
+            {/* sweeping light sheen clipped cleanly to the block */}
+            <div style={{ position: 'absolute', inset: 0, borderRadius: 10 * S, overflow: 'hidden' }}>
+              <div
+                style={{
+                  position: 'absolute',
+                  top: 0,
+                  bottom: 0,
+                  left: `${(sweep - 0.24) * 100}%`,
+                  width: '48%',
+                  background: `linear-gradient(90deg, transparent, rgba(${CYAN_RGB}, 0.18) 38%, rgba(224, 242, 254, 0.32) 50%, rgba(${CYAN_RGB}, 0.18) 62%, transparent)`,
+                }}
+              />
+            </div>
+            {/* glowing luminous energy wave tracing the lower edge */}
+            <svg
+              width={bw}
+              height={24 * S}
+              viewBox={`0 0 ${bw} ${24 * S}`}
+              style={{ position: 'absolute', left: 0, bottom: -11 * S, overflow: 'visible', display: 'block' }}
+            >
+              <defs>
+                <linearGradient id={`wg-${key}`} x1="0" y1="0" x2="1" y2="0">
+                  <stop offset="0%" stopColor={CYAN} stopOpacity="0" />
+                  <stop offset={`${Math.max(5, Math.min(85, sweep * 100 - 18))}%`} stopColor={CYAN} stopOpacity="0.45" />
+                  <stop offset={`${Math.max(8, Math.min(92, sweep * 100))}%`} stopColor="#e0f2fe" stopOpacity="1" />
+                  <stop offset={`${Math.max(12, Math.min(98, sweep * 100 + 18))}%`} stopColor={CYAN} stopOpacity="0.35" />
+                  <stop offset="100%" stopColor={CYAN} stopOpacity="0" />
+                </linearGradient>
+                <filter id={`wb-${key}`} x="-20%" y="-120%" width="140%" height="340%">
+                  <feGaussianBlur stdDeviation={3.5 * S} result="b" />
+                  <feMerge>
+                    <feMergeNode in="b" />
+                    <feMergeNode in="SourceGraphic" />
+                  </feMerge>
+                </filter>
+              </defs>
+              <path
+                d={`M 0 ${12 * S} Q ${bw * 0.25} ${8 * S} ${bw * 0.5} ${12 * S} T ${bw} ${12 * S}`}
+                fill="none"
+                stroke={`url(#wg-${key})`}
+                strokeWidth={2.2 * S}
+                strokeLinecap="round"
+                filter={`url(#wb-${key})`}
+              />
+              {sweep > 0.02 && sweep < 0.98 ? (
+                <circle cx={sparkX} cy={12 * S} r={3.4 * S} fill="#f0f9ff" filter={`url(#wb-${key})`} />
+              ) : null}
+            </svg>
+          </div>
+        )
+      })}
+    </>
+  )
+}
+
+// Anodized dark obsidian keycaps with crisp specular bevel & electric-cyan press halo.
+const KEY_IN = 10
 function Keycaps({ t, frame }: { t: Timeline; frame: number }) {
   return (
     <>
       {t.keys.map((k) => {
         const age = frame - k.f
         const chord = k.caps.length > 1
-        const life = chord ? 52 : 30
+        const life = chord ? 48 : 28
         if (age < -KEY_IN || age > life) return null
         const appear = interpolate(age, [-KEY_IN, -KEY_IN + 8], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: Easing.out(Easing.cubic) })
         const fade = interpolate(age, [life - 10, life], [1, 0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: Easing.in(Easing.quad) })
-        // each cap's own down and up, relative to the press
         const span = (i: number): [number, number] => (chord ? (i === 0 ? [-5, 12] : [0, 9]) : [0, 9])
         return (
           <div
@@ -202,11 +301,12 @@ function Keycaps({ t, frame }: { t: Timeline; frame: number }) {
               transform: `translate(-50%, calc(-50% + ${(1 - appear) * 10}px))`,
               opacity: appear * fade,
               display: 'flex',
-              gap: 9,
+              gap: 10,
               padding: 10,
               borderRadius: 20,
-              background: 'rgba(31, 30, 29, 0.84)',
-              boxShadow: '0 8px 26px rgba(0,0,0,0.22)',
+              background: 'rgba(10, 12, 18, 0.9)',
+              border: '1px solid rgba(255, 255, 255, 0.12)',
+              boxShadow: '0 14px 36px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.08)',
             }}
           >
             {k.caps.map((c, i) => {
@@ -223,11 +323,12 @@ function Keycaps({ t, frame }: { t: Timeline; frame: number }) {
                     padding: '0 14px',
                     boxSizing: 'border-box',
                     borderRadius: 12,
-                    background: `linear-gradient(rgb(255,255,255), rgb(${239 - 10 * glow}, ${237 - 16 * glow}, ${232 - 20 * glow}))`,
-                    boxShadow: `inset 0 -${4 * (1 - press)}px 0 rgba(0,0,0,0.14), 0 0 0 ${2.5 * glow}px rgba(${ACCENT_RGB}, ${0.75 * glow})`,
+                    background: `linear-gradient(180deg, rgba(${38 + 20 * glow}, ${44 + 34 * glow}, ${56 + 48 * glow}, 1), rgba(18, 21, 29, 1))`,
+                    border: `1px solid rgba(${140 + 45 * glow}, ${160 + 50 * glow}, ${190 + 60 * glow}, ${0.18 + 0.55 * glow})`,
+                    boxShadow: `inset 0 1px 0 rgba(255,255,255,${0.18 + 0.18 * glow}), inset 0 -${4 * (1 - press)}px 0 rgba(0,0,0,0.45), 0 0 ${20 * glow}px rgba(${CYAN_RGB}, ${0.55 * glow})`,
                     transform: `translateY(${3.5 * press}px)`,
-                    color: INK,
-                    font: `600 32px/62px ${FONT}`,
+                    color: '#f8fafc',
+                    font: `600 30px/60px ${FONT}`,
                     textAlign: 'center',
                   }}
                 >
@@ -242,12 +343,7 @@ function Keycaps({ t, frame }: { t: Timeline; frame: number }) {
   )
 }
 
-// The editor's toasts sit at the bottom centre of the editor, where a caption can meet
-// them. A caption clears one by rising above it or, when it is marked `side`, by
-// stepping left onto the middle of the chat column (or further, if the toast reaches
-// that far), so it stays off the editor and off the line between the panels.
 const CAPTION_GAP = 56
-// The caption's width, near enough: the number disc and padding, then the text.
 const captionWidth = (lang: 'en' | 'zh', text: string) =>
   94 + [...text].reduce((w, ch) => w + (/[\u3000-\u9fff\uff00-\uffef]/.test(ch) ? 27.5 : lang === 'zh' ? 14 : 14.4), 0)
 function toastShift(t: Timeline, frame: number, moves: CameraMove[], width: number) {
@@ -266,8 +362,6 @@ function toastShift(t: Timeline, frame: number, moves: CameraMove[], width: numb
   }
   return shift
 }
-// How far the caption must rise on a frame to clear the editor's toasts: 0 when none is
-// near it.
 function toastLift(t: Timeline, frame: number, moves: CameraMove[]) {
   const p = poseAt(frame, moves)
   const s = 1 / p.zoom
@@ -296,7 +390,6 @@ function Caption({ t, frame, lang, moves }: { t: Timeline; frame: number; lang: 
   const out = interpolate(frame, [end - story.crossfadeFrames, end], [1, 0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })
   const text = CAPTIONS[lang][cur.n - 1]
   const width = captionWidth(lang, text)
-  // move early and come back late around each toast, a smooth ramp either way
   const clear = (g: number) => (cur.side ? toastShift(t, g, moves, width) : toastLift(t, g, moves))
   let away = 0
   for (let k = -10; k <= 10; k++) {
@@ -319,30 +412,33 @@ function Caption({ t, frame, lang, moves }: { t: Timeline; frame: number; lang: 
         display: 'flex',
         alignItems: 'center',
         gap: 15,
-        padding: '12px 28px 12px 13px',
+        padding: '11px 28px 11px 12px',
         borderRadius: 999,
-        background: 'rgba(31, 30, 29, 0.9)',
-        color: '#fff',
-        font: `500 ${zh ? 27 : 28}px/1.25 ${FONT}`,
+        background: 'rgba(11, 13, 19, 0.88)',
+        border: '1px solid rgba(255, 255, 255, 0.13)',
+        color: INK_LIGHT,
+        font: `500 ${zh ? 26 : 27}px/1.25 ${FONT}`,
         letterSpacing: zh ? '0.01em' : '-0.005em',
         whiteSpace: 'nowrap',
-        boxShadow: '0 10px 28px rgba(31,30,29,0.20)',
+        boxShadow: '0 14px 36px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.08)',
         opacity: inP * out,
         transform: `translate(-50%, ${(1 - inP) * 10}px)`,
       }}
     >
       <span
         style={{
-          width: 38,
-          height: 38,
+          width: 36,
+          height: 36,
           flex: 'none',
           borderRadius: '50%',
-          background: ACCENT,
+          background: `linear-gradient(135deg, #38bdf8, #2563eb)`,
+          color: '#06080d',
           display: 'grid',
           placeItems: 'center',
-          fontSize: 20,
-          fontWeight: 650,
+          fontSize: 19,
+          fontWeight: 700,
           letterSpacing: 0,
+          boxShadow: `0 0 16px rgba(${CYAN_RGB}, 0.45)`,
         }}
       >
         {cur.n}
@@ -352,99 +448,219 @@ function Caption({ t, frame, lang, moves }: { t: Timeline; frame: number; lang: 
   )
 }
 
-// The product mark, black on the light card (the site's header logo; the launch kit's
-// icons/final-light.svg).
+// RightMD brand mark path rendered in pure crisp white inside the dark spotlight squircle.
 const MARK_PATH =
   'M2 5.28L51.38 5.28L50.43 13.63L56.14 13.32L46.89 53.4L46.89 9.54L26.8 16.96L26.8 58.72L2 58.72ZM46.89 53.87L46.89 58.72L28.37 58.72ZM57.15 17.83L62 17.61L62 18.28L48.74 52.56L48.24 52.56ZM61.52 30.72L62 30.72L62 38.82L49.75 53.12L49.42 52.98Q54.57 41.49 61.52 30.72ZM61.44 45.35L62 45.35L62 47.09L52.33 53.26L52.05 53.03Q56.4 49.05 61.44 45.35ZM61.3 50.59L62 50.59L62 51.52L56.11 53.48L55.92 53.26ZM62 54.24L62 58.72L47.57 58.72Z'
-const Mark = ({ size }: { size: number }) => (
-  <svg width={size} height={size} viewBox="0 0 64 64" style={{ display: 'block' }}>
-    <path fill="#000000" d={MARK_PATH} />
-  </svg>
-)
 
-// The live site's headline and install order (site/index.html, site/zh/index.html):
-// the prompt for the agent first, the terminal command second.
-const END = {
-  en: { ask: 'Ask your agent:', prompt: 'Install RightMD for me', or: 'or run' },
-  zh: { ask: '对 Agent 说：', prompt: '帮我安装 RightMD', or: '或者运行' },
+const END_COPY = {
+  en: {
+    title: 'RightMD for T3 Code',
+    sub: 'Point right at what needs fixing — native right-panel Markdown with ⌘L chips, zero gateway',
+    badge: 'T3 Code Extension',
+  },
+  zh: {
+    title: 'RightMD · T3 Code 插件',
+    sub: '用户直给，AI 直改 — 告别网关与复制粘贴，在 T3 Code 右侧面板实时协同编辑 Markdown',
+    badge: 'T3 Code 原生插件',
+  },
 }
-const INSTALL = 'npx rightmd install'
 const SITE = 'yixuang.github.io/RightMD'
 
-function Headline({ lang }: { lang: 'en' | 'zh' }) {
-  if (lang === 'zh') {
-    // .hero h1 .l1 and strong in site.css: 直改 heavier, in the accent, a touch larger
-    return (
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.36em', fontSize: 132, fontWeight: 500, lineHeight: 1.15, whiteSpace: 'nowrap', color: INK }}>
-        <span>用户直给</span>
-        <span>
-          AI
-          <strong style={{ fontWeight: 900, color: ACCENT, WebkitTextStroke: '0.028em currentColor', paintOrder: 'stroke fill', marginLeft: '0.04em', fontSize: '1.06em' }}>直改</strong>
-        </span>
-      </div>
-    )
-  }
-  // .hero h1 and h1 em in site.css: the sans at 650, "right" in the serif italic accent
-  return (
-    <div style={{ fontSize: 120, fontWeight: 650, lineHeight: 1.08, letterSpacing: '-0.02em', color: INK, textAlign: 'center' }}>
-      <div>
-        Point{' '}
-        <em style={{ fontFamily: SERIF, fontStyle: 'italic', fontWeight: 500, color: ACCENT, fontSize: '1.24em', lineHeight: 0.8, letterSpacing: '-0.01em', paddingRight: '0.04em' }}>right</em> at
-      </div>
-      <div>what needs fixing</div>
-    </div>
-  )
-}
-
+// Signature dark spotlight studio End Card (homage to the reference launch film):
+// pitch-black studio stage, overhead volumetric light cone, floating dark obsidian
+// squircle holding the pure white brand mark with specular rim + soft floor pool,
+// followed by staggered studio typography.
 function EndCard({ lang, age }: { lang: 'en' | 'zh'; age: number }) {
   const zh = lang === 'zh'
-  const L = END[lang]
-  const a = (d: number) => interpolate(age, [d, d + 18], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: Easing.out(Easing.cubic) })
-  const item = (d: number) => ({ opacity: a(d), transform: `translateY(${(1 - a(d)) * 16}px)` })
+  const L = END_COPY[lang]
+  const beam = interpolate(age, [0, 26], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: Easing.out(Easing.cubic) })
+  const iconP = interpolate(age, [4, 28], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: Easing.out(Easing.cubic) })
+  const titleP = interpolate(age, [22, 46], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: Easing.out(Easing.cubic) })
+  const subP = interpolate(age, [40, 66], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: Easing.out(Easing.cubic) })
+  const metaP = interpolate(age, [56, 82], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: Easing.out(Easing.cubic) })
+  // Subtle living breathing shimmer on the overhead spotlight once settled.
+  const shimmer = 0.94 + 0.06 * Math.sin(Math.max(0, age - 20) * 0.055)
+
   return (
-    <AbsoluteFill style={{ background: '#faf9f5', color: INK, fontFamily: FONT, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 22, ...item(-6) }}>
-        <Mark size={76} />
-        <div style={{ display: 'flex', alignItems: 'baseline', gap: 16, fontSize: 66, fontWeight: 650, letterSpacing: zh ? 0 : '-0.015em', lineHeight: 1 }}>
-          {zh ? (
-            <>
-              直改<span style={{ fontSize: 46, fontWeight: 500, color: '#6e6a62', letterSpacing: '-0.01em' }}>RightMD</span>
-            </>
-          ) : (
-            'RightMD'
-          )}
-        </div>
-      </div>
-      <div style={{ marginTop: zh ? 64 : 54, ...item(0) }}>
-        <Headline lang={lang} />
-      </div>
-      <div style={{ marginTop: zh ? 76 : 70, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 22, ...item(10) }}>
+    <AbsoluteFill
+      style={{
+        background: '#030406',
+        color: '#ffffff',
+        fontFamily: FONT,
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        textAlign: 'center',
+        overflow: 'hidden',
+      }}
+    >
+      {/* Overhead volumetric spotlight cone */}
+      <div
+        style={{
+          position: 'absolute',
+          left: '50%',
+          top: -80,
+          width: 1180,
+          height: 1120,
+          transform: 'translateX(-50%)',
+          background:
+            'conic-gradient(from 180deg at 50% 0%, transparent 152deg, rgba(210, 228, 255, 0.08) 166deg, rgba(235, 245, 255, 0.22) 180deg, rgba(210, 228, 255, 0.08) 194deg, transparent 208deg)',
+          filter: 'blur(34px)',
+          opacity: beam * shimmer,
+          pointerEvents: 'none',
+        }}
+      />
+      {/* Top lamp hotspot */}
+      <div
+        style={{
+          position: 'absolute',
+          left: '50%',
+          top: -120,
+          width: 640,
+          height: 360,
+          transform: 'translateX(-50%)',
+          background: 'radial-gradient(ellipse at 50% 20%, rgba(235, 246, 255, 0.26), rgba(147, 197, 253, 0.08) 48%, transparent 74%)',
+          opacity: beam * shimmer,
+          pointerEvents: 'none',
+        }}
+      />
+      {/* Soft luminous stage floor reflection pool under the icon */}
+      <div
+        style={{
+          position: 'absolute',
+          left: '50%',
+          top: '57.5%',
+          width: 780,
+          height: 130,
+          transform: 'translate(-50%, -50%)',
+          background: 'radial-gradient(ellipse at 50% 50%, rgba(220, 236, 255, 0.18), rgba(148, 197, 255, 0.06) 44%, transparent 72%)',
+          filter: 'blur(12px)',
+          opacity: beam * iconP * shimmer,
+          pointerEvents: 'none',
+        }}
+      />
+
+      {/* Centered floating obsidian squircle app icon */}
+      <div
+        style={{
+          position: 'relative',
+          marginTop: -28,
+          opacity: iconP,
+          transform: `translateY(${(1 - iconP) * 18}px) scale(${0.92 + 0.08 * iconP})`,
+        }}
+      >
         <div
           style={{
-            display: 'flex',
-            alignItems: 'baseline',
-            gap: zh ? 2 : 18,
-            fontSize: 46,
-            lineHeight: 1.2,
-            background: '#fffefb',
-            border: '1.5px solid rgba(31,30,29,0.2)',
-            borderRadius: 22,
-            padding: '24px 40px',
-            boxShadow: '0 1px 2px rgba(24,22,18,0.05), 0 18px 48px -18px rgba(24,22,18,0.22)',
+            width: 216,
+            height: 216,
+            borderRadius: 50,
+            background: 'linear-gradient(180deg, #1d212b 0%, #101218 52%, #08090d 100%)',
+            border: '1px solid rgba(255, 255, 255, 0.13)',
+            boxShadow:
+              '0 36px 80px rgba(0, 0, 0, 0.92), 0 0 0 1px rgba(0, 0, 0, 0.8), inset 0 1.5px 1px rgba(255, 255, 255, 0.30), inset 0 -12px 24px rgba(0, 0, 0, 0.55)',
+            display: 'grid',
+            placeItems: 'center',
+            position: 'relative',
           }}
         >
-          <span style={{ color: '#57544e', fontWeight: 500 }}>{L.ask}</span>
-          <span style={{ fontWeight: 650 }}>{zh ? L.prompt : `“${L.prompt}”`}</span>
+          {/* subtle specular sheen across upper rim */}
+          <div
+            style={{
+              position: 'absolute',
+              inset: 0,
+              borderRadius: 50,
+              background: 'radial-gradient(ellipse at 50% 0%, rgba(255, 255, 255, 0.14), transparent 52%)',
+              pointerEvents: 'none',
+            }}
+          />
+          <svg
+            width={118}
+            height={118}
+            viewBox="0 0 64 64"
+            style={{ display: 'block', filter: 'drop-shadow(0 0 18px rgba(255, 255, 255, 0.22))' }}
+          >
+            <path fill="#ffffff" d={MARK_PATH} />
+          </svg>
         </div>
-        <div style={{ display: 'flex', alignItems: 'baseline', gap: 16, fontSize: 36, color: '#57544e' }}>
-          <span>{L.or}</span>
-          <span style={{ font: `500 36px ${MONO}`, color: INK }}>
-            <span style={{ color: '#6e6a62', marginRight: '0.5em' }}>$</span>
-            {INSTALL}
-          </span>
-        </div>
+        {/* grounded shadow directly beneath the squircle */}
+        <div
+          style={{
+            width: 190,
+            height: 20,
+            margin: '12px auto 0',
+            borderRadius: '50%',
+            background: 'radial-gradient(ellipse at 50% 50%, rgba(0, 0, 0, 0.92), transparent 72%)',
+            filter: 'blur(5px)',
+          }}
+        />
       </div>
-      <div style={{ marginTop: 52, fontSize: 34, fontWeight: 500, color: '#57544e', letterSpacing: '-0.005em', ...item(18) }}>{SITE}</div>
+
+      {/* Product title */}
+      <div
+        style={{
+          marginTop: 34,
+          fontSize: zh ? 58 : 60,
+          fontWeight: 700,
+          letterSpacing: zh ? '0.01em' : '-0.025em',
+          lineHeight: 1.15,
+          color: '#ffffff',
+          textShadow: '0 4px 28px rgba(0, 0, 0, 0.7)',
+          opacity: titleP,
+          transform: `translateY(${(1 - titleP) * 14}px)`,
+        }}
+      >
+        {L.title}
+      </div>
+
+      {/* Single-line muted silver subtitle */}
+      <div
+        style={{
+          marginTop: 20,
+          maxWidth: 1520,
+          paddingInline: 48,
+          fontSize: zh ? 30 : 29,
+          fontWeight: 450,
+          lineHeight: 1.45,
+          letterSpacing: zh ? '0.02em' : '-0.005em',
+          color: 'rgba(203, 213, 225, 0.72)',
+          opacity: subP,
+          transform: `translateY(${(1 - subP) * 12}px)`,
+        }}
+      >
+        {L.sub}
+      </div>
+
+      {/* Crisp minimal badge + URL */}
+      <div
+        style={{
+          marginTop: 42,
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: 14,
+          padding: '10px 24px',
+          borderRadius: 999,
+          background: 'rgba(255, 255, 255, 0.04)',
+          border: '1px solid rgba(255, 255, 255, 0.11)',
+          fontSize: 22,
+          color: 'rgba(226, 232, 240, 0.76)',
+          opacity: metaP,
+          transform: `translateY(${(1 - metaP) * 10}px)`,
+        }}
+      >
+        <span
+          style={{
+            width: 8,
+            height: 8,
+            borderRadius: '50%',
+            background: CYAN,
+            boxShadow: `0 0 12px ${CYAN}`,
+          }}
+        />
+        <span style={{ fontWeight: 550, color: '#e2e8f0' }}>{L.badge}</span>
+        <span style={{ color: 'rgba(255,255,255,0.22)' }}>·</span>
+        <span style={{ fontFamily: MONO, fontSize: 21, color: 'rgba(186, 230, 253, 0.85)' }}>{SITE}</span>
+      </div>
     </AbsoluteFill>
   )
 }
@@ -466,11 +682,12 @@ export const Demo = ({ lang, timeline: t }: DemoProps) => {
   const mix = interpolate(endAge, [-X, 0], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: Easing.inOut(Easing.quad) })
 
   return (
-    <AbsoluteFill style={{ background: '#faf9f5' }}>
+    <AbsoluteFill style={{ background: '#030406' }}>
       {endAge < 0 ? (
         <AbsoluteFill style={{ opacity: 1 - mix }}>
           <div style={{ position: 'absolute', left: 0, top: 0, width: W, height: H, transformOrigin: '0 0', transform: `translate(${tx}px, ${ty}px) scale(${pose.zoom})` }}>
             <Img src={staticFile(`${lang}/frames/${file}.jpg`)} style={{ position: 'absolute', inset: 0, width: W, height: H }} />
+            <EditGlow t={t} frame={ff} />
             <Caret t={t} frame={ff} />
             <Ripples t={t} frame={ff} />
             <Cursor t={t} frame={ff} />

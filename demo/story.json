@@ -11,12 +11,12 @@
     "height": 1200
   },
   "camera": {
-    "pushFrames": 42,
-    "pullFrames": 38,
-    "panFrames": 92,
-    "replyPullFrames": 58,
+    "pushFrames": 34,
+    "pullFrames": 30,
+    "panFrames": 68,
+    "replyPullFrames": 44,
     "editorZoom": 1.612
   },
-  "endCardFrames": 150,
-  "crossfadeFrames": 18
+  "endCardFrames": 180,
+  "crossfadeFrames": 20
 }

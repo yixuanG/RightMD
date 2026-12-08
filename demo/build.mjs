@@ -54,8 +54,9 @@ const mb = (n) => `${(n / 1e6).toFixed(2)} MB`
 const log = (m) => console.log(`build: ${m}`)
 
 const timelineOf = async (lang) => JSON.parse(await fs.readFile(path.join(DEMO, 'public', lang, 'timeline.json'), 'utf8'))
-// The frame that stands for the climax: the second instruction typed into the popover.
-const posterFrame = (t) => t.keys[t.keys.length - 1].f - 8
+// The frame that stands for the hero poster: full dual-pane dark T3 Code + RightMD
+// right as the AI edit lands and the luminous cyan highlight sweeps across the edited line.
+const posterFrame = (t) => (t.markers.settled1 != null ? t.markers.settled1 + 14 : t.keys[t.keys.length - 1].f - 8)
 
 async function main() {
   await fs.mkdir(OUT, { recursive: true })
@@ -196,12 +197,12 @@ async function review(lang, master, t) {
   }
   const total = end + story.endCardFrames
   const shots = Math.ceil(total / 30)
-  ffmpeg(['-i', master, '-vf', `select=not(mod(n\\,30)),scale=384:240,tile=6x${Math.ceil(shots / 6)}:padding=4:color=white`, '-frames:v', '1', path.join(REVIEW, `${lang}-contact-0.5s.png`)])
+  ffmpeg(['-i', master, '-vf', `select=not(mod(n\\,30)),scale=384:240,tile=6x${Math.ceil(shots / 6)}:padding=4:color=#08090c`, '-frames:v', '1', path.join(REVIEW, `${lang}-contact-0.5s.png`)])
   // every frame of a move, 8 across, 240 px wide
   const strip = (name, from, to) =>
     ffmpeg([
       '-i', master,
-      '-vf', `select=between(n\\,${from}\\,${to}),scale=240:150,tile=8x${Math.ceil((to - from + 1) / 8)}:padding=3:color=white`,
+      '-vf', `select=between(n\\,${from}\\,${to}),scale=240:150,tile=8x${Math.ceil((to - from + 1) / 8)}:padding=3:color=#08090c`,
       '-frames:v', '1', path.join(REVIEW, `${lang}-${name}`),
     ])
   strip('strip-pan-60fps.png', m.pan - 2, m.pan + c.panFrames + 2)
