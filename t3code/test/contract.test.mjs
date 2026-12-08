@@ -1,0 +1,294 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import vm from 'node:vm'
+import { createRequire } from 'node:module'
+import { describe, it } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const ROOT = path.resolve(__dirname, '..')
+const DIST = path.join(ROOT, 'dist')
+const T3X_PURE = '/Users/mac/t3code-extensions/host/pure.js'
+const T3X_ASAR_LIB = '/Users/mac/t3code-extensions/lib/asar.cjs'
+const T3_APP_ASAR = '/Users/mac/Applications/T3 Code Extensions.app/Contents/Resources/app.asar'
+
+function loadT3xPure() {
+  if (!fs.existsSync(T3X_PURE)) return null
+  const require = createRequire(import.meta.url)
+  return require(T3X_PURE)
+}
+
+describe('t3code build & t3code-extensions host contract', () => {
+  it('contains all manifest-declared dist artifacts within t3code-extensions size limits', () => {
+    assert.ok(fs.existsSync(DIST), 't3code/dist must exist (run npm run build:t3)')
+    const manifest = JSON.parse(fs.readFileSync(path.join(DIST, 'plugin.json'), 'utf8'))
+    assert.equal(manifest.id, 'rightmd')
+    assert.equal(manifest.apiVersion, 8)
+    assert.deepEqual(manifest.permissions, ['ui', 'server', 't3-internals'])
+
+    const expectedFiles = [
+      'plugin.json',
+      ...manifest.entries.web,
+      ...manifest.entries.styles,
+      manifest.entries.server,
+    ]
+    let total = 0
+    for (const rel of expectedFiles) {
+      const abs = path.join(DIST, rel)
+      assert.ok(fs.existsSync(abs), `missing dist file: ${rel}`)
+      const size = fs.statSync(abs).size
+      assert.ok(size > 0, `empty dist file: ${rel}`)
+      assert.ok(size < 5 * 1024 * 1024, `${rel} exceeds 5 MB single-file limit`)
+      total += size
+    }
+    assert.ok(total < 20 * 1024 * 1024, `total package (${total}) exceeds 20 MB limit`)
+    assert.ok(fs.existsSync(path.join(DIST, 'rightmd-t3code.zip')), 'zip archive missing')
+  })
+
+  it('passes real t3code-extensions t3xCheckManifest and t3xUnzip validation', async () => {
+    const pure = loadT3xPure()
+    if (!pure) return // skip only on machines without local t3code-extensions repo
+
+    const zipBytes = new Uint8Array(fs.readFileSync(path.join(DIST, 'rightmd-t3code.zip')))
+    const unzipped = await pure.t3xUnzip(zipBytes)
+    assert.ok(unzipped instanceof Map, 't3xUnzip returns a Map')
+    assert.ok(unzipped.has('plugin.json'), 'zip missing plugin.json')
+    const manifest = JSON.parse(new TextDecoder().decode(unzipped.get('plugin.json')))
+
+    const textFiles = {}
+    for (const [k, bytes] of unzipped.entries()) {
+      textFiles[k] = new TextDecoder().decode(bytes)
+    }
+
+    const entries = pure.t3xCheckManifest(manifest, textFiles)
+    assert.deepEqual(entries.web, ['web.js'])
+    assert.deepEqual(entries.styles, ['styles.css'])
+    assert.deepEqual(entries.server, ['server.mjs'])
+  })
+
+  it('styles.css isolates all Crepe rules inside @scope (.rmd-overlay) with zero global leakage', () => {
+    const css = fs.readFileSync(path.join(DIST, 'styles.css'), 'utf8')
+    assert.ok(css.includes('@scope (.rmd-overlay)'), 'Crepe CSS must be wrapped in @scope (.rmd-overlay)')
+    assert.equal(css.match(/url\([^)]+\)/g), null, 'styles.css must have zero external url() references')
+    assert.equal(css.match(/:root\b/g), null, 'styles.css must not target :root')
+
+    // Walk top-level rule selectors outside @scope / @keyframes / @media
+    let depth = 0
+    let inScope = false
+    let scopeDepth = 0
+    let inKeyframes = false
+    let kfDepth = 0
+    const topSelectors = []
+    let buf = ''
+    for (let i = 0; i < css.length; i++) {
+      const ch = css[i]
+      if (ch === '{') {
+        const sel = buf.trim()
+        if (depth === 0) {
+          if (sel.startsWith('@scope')) {
+            inScope = true
+            scopeDepth = 1
+          } else if (sel.startsWith('@keyframes')) {
+            inKeyframes = true
+            kfDepth = 1
+          } else {
+            topSelectors.push(sel)
+          }
+        } else if (inScope) scopeDepth++
+        else if (inKeyframes) kfDepth++
+        depth++
+        buf = ''
+      } else if (ch === '}') {
+        depth--
+        if (inScope && --scopeDepth === 0) inScope = false
+        if (inKeyframes && --kfDepth === 0) inKeyframes = false
+        buf = ''
+      } else {
+        buf += ch
+      }
+    }
+    const leaked = topSelectors.filter(
+      (s) => !s.includes('.rmd-') && !s.startsWith('@media') && !s.startsWith('@supports'),
+    )
+    assert.deepEqual(leaked, [], `leaked top-level selectors: ${leaked.join(', ')}`)
+
+    // Verify dark-mode selection & active toolbar contrast rules are present
+    assert.match(css, /\.rmd-overlay\[data-theme=dark\][^}]*--rmd-selected:/, 'dark theme must define --rmd-selected')
+    assert.match(css, /\.rmd-overlay\[data-theme=dark\][^}]*--rmd-accent:/, 'dark theme must define --rmd-accent')
+    assert.match(css, /\.rmd-overlay \.milkdown \.ProseMirror ::selection/, 'explicit ::selection rule required')
+    for (const scheme of ['neutral', 'claude', 'codex']) {
+      for (const theme of ['light', 'dark']) {
+        assert.match(
+          css,
+          new RegExp(`\\.rmd-overlay\\[data-scheme=${scheme}\\]\\[data-theme=${theme}\\][^}]*--rmd-selected:`),
+          `${scheme}/${theme} must explicitly define --rmd-selected`,
+        )
+      }
+    }
+  })
+
+  it('web.js compiles and activates cleanly inside function(host){"use strict"; ...} without eval()', () => {
+    const webJs = fs.readFileSync(path.join(DIST, 'web.js'), 'utf8')
+    // Must compile cleanly under strict mode inside function(host)
+    const compiled = new Function('host', `"use strict";\n${webJs}\n`)
+    assert.equal(typeof compiled, 'function')
+    // Must not use raw eval( which is blocked by T3 CSP
+    assert.equal(/\beval\s*\(/.test(webJs), false, 'web.js must not invoke eval()')
+
+    // Smoke-test top-level evaluation + activation + dispose in a minimal DOM-like vm
+    const makeEl = (tag) => ({
+      tagName: String(tag).toUpperCase(),
+      nodeType: 1,
+      className: '',
+      classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+      dataset: {},
+      style: { setProperty() {} },
+      children: [],
+      attributes: new Map(),
+      hidden: false,
+      title: '',
+      textContent: '',
+      innerHTML: '',
+      setAttribute(k, v) { this.attributes.set(k, String(v)) },
+      getAttribute(k) { return this.attributes.get(k) ?? null },
+      removeAttribute(k) { this.attributes.delete(k) },
+      addEventListener() {},
+      removeEventListener() {},
+      append(...kids) { this.children.push(...kids) },
+      replaceChildren(...kids) { this.children = [...kids] },
+      querySelector() { return makeEl('span') },
+      querySelectorAll() { return [] },
+      closest() { return null },
+      remove() {},
+    })
+    const listeners = []
+    const registered = []
+    const disposers = []
+    let settingsComp = null
+    const sandbox = {
+      console,
+      setTimeout,
+      clearTimeout,
+      queueMicrotask,
+      Promise,
+      Map,
+      Set,
+      WeakMap,
+      WeakSet,
+      Symbol,
+      URL,
+      TextEncoder,
+      TextDecoder,
+      Uint8Array,
+      AbortController,
+      navigator: { platform: 'MacIntel', userAgent: 'Mozilla/5.0' },
+      location: { href: 'http://localhost/' },
+      window: {
+        addEventListener(ev, fn) { listeners.push([ev, fn]) },
+        removeEventListener() {},
+      },
+      document: {
+        compatMode: 'CSS1Compat',
+        hidden: false,
+        documentElement: makeEl('html'),
+        body: makeEl('body'),
+        createElement: makeEl,
+        createElementNS: (_ns, tag) => makeEl(tag),
+        createTextNode: (t) => ({ nodeType: 3, textContent: String(t) }),
+        addEventListener() {},
+        removeEventListener() {},
+        querySelectorAll: () => [],
+      },
+      requestAnimationFrame: (cb) => setTimeout(cb, 0),
+      cancelAnimationFrame: clearTimeout,
+    }
+    sandbox.globalThis = sandbox
+    sandbox.self = sandbox
+    const mockHost = {
+      React: { useEffect() {}, useState: (v) => [v, () => {}], useCallback: (fn) => fn },
+      h: () => null,
+      register(slot, comp) {
+        registered.push([slot, comp])
+        return () => {}
+      },
+      settings(comp) {
+        settingsComp = comp
+      },
+      openSettings() {},
+      onDispose(fn) {
+        disposers.push(fn)
+      },
+      lang: () => 'en',
+      useLang: () => 'en',
+      t: (_zh, en) => en,
+      dom: { composer: () => null },
+      chat: { last: () => null },
+      storage: {
+        get: (_k, fb) => fb,
+        set: async () => {},
+        subscribe: () => () => {},
+        use: (_k, fb) => fb,
+      },
+      server: { call: async () => ({ ok: true }) },
+    }
+    vm.createContext(sandbox)
+    const run = vm.runInContext(`(function(host){"use strict";\n${webJs}\n})`, sandbox)
+    run(mockHost)
+    assert.equal(registered.length, 1, 'should register chat.overlay slot')
+    assert.equal(registered[0][0], 'chat.overlay')
+    assert.equal(typeof settingsComp, 'function', 'should register settings component')
+    assert.ok(disposers.length >= 1, 'should register dispose hook')
+    for (const d of disposers) d()
+  })
+
+  it('verifies installed T3 Code Extensions.app 0.1.14 app.asar contract', () => {
+    if (!fs.existsSync(T3_APP_ASAR) || !fs.existsSync(T3X_ASAR_LIB)) return
+    const require = createRequire(import.meta.url)
+    const { readAsar } = require(T3X_ASAR_LIB)
+    const asar = readAsar(T3_APP_ASAR)
+    const keys = [...asar.files.keys()]
+
+    const buttonKey = keys.find((k) => /\/assets\/button-.*\.js$/.test(k))
+    const issueKey = keys.find((k) => /\/assets\/issuePresentation-.*\.js$/.test(k))
+    const lazyKey = keys.find((k) => /\/assets\/lazy-.*\.js$/.test(k))
+    assert.ok(buttonKey, 'button chunk missing in app.asar')
+    assert.ok(issueKey, 'issuePresentation chunk missing in app.asar')
+    assert.ok(lazyKey, 'lazy (pele) chunk missing in app.asar')
+
+    const buttonSrc = asar.read(buttonKey).toString('utf8')
+    for (const token of ['addReviewComment', 'removeReviewComment', 'setPrompt', 'getComposerDraft']) {
+      assert.ok(buttonSrc.includes(token), `button chunk missing ${token}`)
+    }
+
+    const issueSrc = asar.read(issueKey).toString('utf8')
+    for (const token of ['openFile', 'openBrowser', 'byThreadKey', 'projectAtom', 'projectsAtom']) {
+      assert.ok(issueSrc.includes(token), `issuePresentation chunk missing ${token}`)
+    }
+
+    const lazySrc = asar.read(lazyKey).toString('utf8')
+    for (const token of ['renderAsync', 'mountAsync', 'detectType']) {
+      assert.ok(lazySrc.includes(token), `lazy chunk missing ${token}`)
+    }
+
+    // Verify all DOM anchor attributes we hook exist in T3's client bundle
+    const allClientJs = keys
+      .filter((k) => k.startsWith('apps/server/dist/client/assets/') && k.endsWith('.js'))
+      .map((k) => asar.read(k).toString('utf8'))
+      .join('\n')
+    for (const attr of [
+      'data-workspace-area',
+      'data-right-panel-surface-content',
+      'data-slot',
+      'composer-host',
+      'composer-editor',
+      'data-chat-composer-form',
+      'data-work-entry-id',
+      'data-v2-item-type',
+      'data-message-id',
+      'data-keybinding-capture',
+    ]) {
+      assert.ok(allClientJs.includes(attr), `T3 client missing expected DOM marker: ${attr}`)
+    }
+  })
+})
