@@ -900,14 +900,44 @@ p code, li code, dd code, .faq code {
   text-underline-offset: 0.12em; text-decoration-color: var(--rule);
 }
 :lang(zh) .hero h1 { font-size: clamp(30px, 2.9vw, 42px); line-height: 1.2; letter-spacing: 0; }
-:lang(zh) .hero h1 .l1 { display: flex; align-items: baseline; gap: 0.36em; white-space: nowrap; font-weight: 500; font-size: clamp(40px, 4.3vw, 62px); line-height: 1.15; }
+:lang(zh) .hero h1 .l1 { display: flex; align-items: center; gap: 0.36em; white-space: nowrap; font-weight: 500; font-size: clamp(40px, 4.3vw, 62px); line-height: 1.15; }
+:lang(zh) .hero h1 .l1 > span:last-child { display: inline-flex; align-items: center; }
 :lang(zh) .hero h1 strong {
   display: inline-block;
   font-weight: 800; font-size: 0.92em; line-height: 1.08;
   margin-left: 0.14em; padding: 0.04em 0.18em 0.06em;
   border-radius: 0.14em;
   background: var(--fg); color: var(--bg);
-  vertical-align: 0.02em;
+}
+:lang(zh) .hero h1 .l1 > span:last-child::after,
+:lang(en) .hero h1 .line:last-child::after {
+  content: "";
+  display: inline-block;
+  width: 0.065em;
+  height: 0.98em;
+  margin-left: 0.14em;
+  border-radius: 2px;
+  background: var(--fg);
+  vertical-align: -0.1em;
+  animation: hero-caret 1.08s ease-in-out infinite;
+}
+@media (prefers-color-scheme: dark) {
+  :lang(zh) .hero h1 .l1 > span:last-child::after,
+  :lang(en) .hero h1 .line:last-child::after {
+    box-shadow: 0 0 12px rgba(255, 255, 255, 0.38);
+  }
+}
+@keyframes hero-caret {
+  0%, 44% { opacity: 1; }
+  52%, 94% { opacity: 0; }
+  100% { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  :lang(zh) .hero h1 .l1 > span:last-child::after,
+  :lang(en) .hero h1 .line:last-child::after {
+    animation: none;
+    opacity: 1;
+  }
 }
 :lang(zh) .hero h1 .l2 {
   display: flex; align-items: center; gap: 0.45em;
