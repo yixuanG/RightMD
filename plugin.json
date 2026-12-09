@@ -1,0 +1,29 @@
+{
+  "id": "rightmd",
+  "apiVersion": 8,
+  "name": "RightMD",
+  "version": "0.4.0",
+  "description": "所见即所得 Markdown 侧边编辑器：在右侧直接编辑 .md，按 ⌘L 选中文字直接发给 AI，自动高亮 AI 改动，无需后台网关。",
+  "author": "Yixuan Guo",
+  "locales": {
+    "en": {
+      "name": "RightMD",
+      "description": "WYSIWYG Markdown side editor inside T3 Code: edit .md files live, press ⌘L to quote selections straight into chat, and highlight AI edits with no background gateway."
+    }
+  },
+  "repository": "https://github.com/yixuanG/RightMD",
+  "permissions": [
+    "ui",
+    "server",
+    "t3-internals"
+  ],
+  "entries": {
+    "web": [
+      "t3code/dist/web.js"
+    ],
+    "styles": [
+      "t3code/dist/styles.css"
+    ],
+    "server": "t3code/dist/server.mjs"
+  }
+}

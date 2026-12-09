@@ -4,7 +4,12 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.4.0] - 2026-12-09
+
+### Added
+
+- Native **T3 Code Extensions** plugin (`t3code/`, published to the T3 Extensions Community via root `plugin.json` and `t3code-extension` topic): docks RightMD directly inside T3 Code's right panel with no always-on port-4517 gateway, native `⌘L` composer review-comment chips, `Ⓣ` chip bar, `/md` & `/md-locate` slash commands, auto-flash on AI edits, and native T3 settings.
+- Text / H1 / H2 / H3 block-type switcher in the selection toolbar.
 
 ### Fixed
 

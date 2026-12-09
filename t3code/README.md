@@ -39,11 +39,9 @@ Outputs `t3code/dist/`:
 ## Install in T3 Code Extensions
 
 1. Open **T3 Code Extensions.app** → **Settings → Extensions**.
-2. **One-click URL install (recommended)**: Open **Install from URL** and paste:
-   ```
-   https://yixuang.github.io/RightMD/extension/plugin.json
-   ```
-   Or download [`rightmd-t3code.zip`](https://yixuang.github.io/RightMD/extension/rightmd-t3code.zip) and click **Upload ZIP** (for local dev, click **Add local extension** and select `t3code/dist/`).
+2. **Community (recommended)**: Open **Browse → Community**, search **RightMD**, and click **Install** (supports one-click update checks from GitHub Releases).
+   - Or open **Install from URL** and paste `https://github.com/yixuanG/RightMD` (or `https://yixuang.github.io/RightMD/extension/plugin.json`).
+   - Or download [`rightmd-t3code.zip`](https://yixuang.github.io/RightMD/extension/rightmd-t3code.zip) and click **Upload ZIP** (for local dev, click **Add local extension** and select `t3code/dist/`).
 3. Approve the permission prompt (`UI`, `Background server`, `T3 data`).
 4. Open any `.md`, `.markdown`, `.mdx`, or `.txt` file in T3's right panel (or press `⌘⌥M` / type `/md`).
 
