@@ -8,7 +8,7 @@ import { createTranslator } from './i18n.js'
 import { createOverlayManager } from './overlay.js'
 import { createSettingsComponent, DEFAULT_PREFS } from './settings-ui.js'
 import { attachSlashCommands } from './slash.js'
-import { resolveFileAbs, resolveThreadContext, toRelativePath } from './thread.js'
+import { makeThreadKey, resolveFileAbs, resolveThreadContext } from './thread.js'
 import { createTimelineBridge } from './timeline.js'
 import { createTransport } from './transport.js'
 
@@ -64,30 +64,90 @@ export function activateRightMd(host) {
     chipBar?.refresh()
   }
 
+  function resolveCwdForRef(ref) {
+    if (!ref || !currentThread) return currentThread?.cwd || ''
+    if (ref.threadId === currentThread.threadId && ref.environmentId === currentThread.environmentId) {
+      return currentThread.cwd || ''
+    }
+    const sideKey = makeThreadKey(ref)
+    if (!sideKey) return currentThread.cwd || ''
+    return (
+      resolveThreadContext(host, t3, {
+        threadKey: sideKey,
+        environmentId: ref.environmentId,
+        projectId: currentThread.projectId,
+        fallbackCwd: currentThread.cwd,
+      }).cwd ||
+      currentThread.cwd ||
+      ''
+    )
+  }
+
+  function resolveSourceRootForLocate(targetAbs, targetThreadRef, explicitSourceRoot) {
+    if (explicitSourceRoot) return explicitSourceRoot
+    const targetCwd = resolveCwdForRef(targetThreadRef)
+    if (!targetAbs || !targetAbs.startsWith('/')) return targetCwd
+    const candidates = []
+    const addCandidate = (dir) => {
+      if (!dir) return
+      const clean = dir.replace(/\/+$/, '')
+      if (clean && (targetAbs === clean || targetAbs.startsWith(`${clean}/`))) candidates.push(clean)
+    }
+    addCandidate(targetCwd)
+    addCandidate(currentThread?.cwd)
+    const panelState = currentThread?.threadKey
+      ? t3?.rightPanelStore?.getState?.()?.byThreadKey?.[currentThread.threadKey]
+      : null
+    if (Array.isArray(panelState?.surfaces) && currentThread?.environmentId) {
+      for (const s of panelState.surfaces) {
+        if (s.kind !== 'thread' || !s.threadId) continue
+        addCandidate(resolveCwdForRef({ environmentId: currentThread.environmentId, threadId: s.threadId }))
+      }
+    }
+    if (candidates.length) {
+      candidates.sort((a, b) => b.length - a.length)
+      return candidates[0]
+    }
+    return targetCwd
+  }
+
   const composer = createComposerBridge(host, {
     getT3,
     getThread,
+    getQuoteTarget: () => overlay?.getQuoteTarget?.() ?? getThread(),
     isActive: isActiveSlot,
     t,
-    onLocate: ({ absPath, rel, text, lines }) => {
-      const target = absPath || rel
+    onLocate: ({ absPath, rel, sourceRoot, text, lines, targetThreadRef }) => {
+      const targetCwd = resolveCwdForRef(targetThreadRef)
+      const target = absPath || (rel ? resolveFileAbs(sourceRoot || targetCwd, rel) : '')
       if (!target) return
-      overlay?.openInRightPanel(target, { text, lines })
+      const resolvedRoot = resolveSourceRootForLocate(target, targetThreadRef, sourceRoot)
+      overlay?.openInRightPanel(target, {
+        text,
+        lines,
+        targetThreadRef,
+        sourceRoot: resolvedRoot,
+        sourceRootInferred: !sourceRoot,
+      })
     },
   })
 
   timeline = createTimelineBridge(host, {
+    getT3,
     getThread,
     isActive: isActiveSlot,
     t,
     isAutoFlashEnabled: () => getPrefs().autoFlash !== false,
-    onOpenAndLocate: ({ fileName, text }) => {
+    onOpenAndLocate: ({ fileName, text, targetThreadRef }) => {
       if (!fileName) return
-      overlay?.openInRightPanel(fileName, { text })
+      const baseCwd = resolveCwdForRef(targetThreadRef)
+      const target = resolveFileAbs(baseCwd, fileName)
+      overlay?.openInRightPanel(target, { text, targetThreadRef, sourceRoot: baseCwd })
     },
-    onAutoFollowChange: ({ fileName, newStr }) => {
-      if (!editorPanel || !currentThread?.cwd) return
-      const targetAbs = resolveFileAbs(currentThread.cwd, fileName)
+    onAutoFollowChange: ({ fileName, newStr, threadRef }) => {
+      const baseCwd = resolveCwdForRef(threadRef)
+      if (!editorPanel || !baseCwd) return
+      const targetAbs = resolveFileAbs(baseCwd, fileName)
       if (editorPanel.state.path === targetAbs && !editorPanel.state.loading && newStr) {
         // Delay slightly so fs.watch reload completes first, then pinpoint newStr
         setTimeout(() => {
@@ -106,9 +166,18 @@ export function activateRightMd(host) {
     getT3,
     getPrefs,
     getLang,
+    getQuoteTarget: () => overlay?.getQuoteTarget?.() ?? getThread(),
+    getAvailableTargets: () => overlay?.getAvailableTargets?.() ?? [],
+    setQuoteTarget: (ref) => overlay?.setQuoteTarget?.(ref),
+    onDetachedToast: (msg, kind) => showNotice(msg, kind),
     t,
-    onSwitchFile: (rel) => {
-      overlay?.openInRightPanel(rel)
+    onSwitchFile: (rel, opts) => {
+      const explicit = opts && 'targetThreadRef' in opts ? opts.targetThreadRef : undefined
+      const activeTarget = explicit === undefined ? overlay?.getQuoteTarget?.() : null
+      const targetThreadRef =
+        explicit !== undefined ? explicit : activeTarget?.isSideChat ? activeTarget.ref : currentThread?.ref
+      const sourceRoot = opts?.rootDir || resolveCwdForRef(targetThreadRef)
+      overlay?.openInRightPanel(resolveFileAbs(sourceRoot, rel), { targetThreadRef, sourceRoot })
     },
     onToggleT3Preview: () => {
       overlay?.toggleT3PreviewForCurrent()
@@ -117,6 +186,7 @@ export function activateRightMd(host) {
   })
 
   overlay = createOverlayManager({
+    host,
     editorPanel,
     getT3,
     getThread,
@@ -130,14 +200,14 @@ export function activateRightMd(host) {
   })
 
   // Quick global .md picker when RightMD overlay isn't currently focused/mounted (⌘⌥M or /md)
-  async function openGlobalMdPicker() {
+  async function openGlobalMdPicker(targetThreadRef) {
     if (!isActiveSlot() || !currentThread?.cwd || !currentThread.isLocal) return
+    const rootDir = resolveCwdForRef(targetThreadRef) || currentThread.cwd
     if (editorPanel.el.isConnected) {
-      void editorPanel.openPicker(currentThread.cwd)
+      void editorPanel.openPicker(rootDir, targetThreadRef !== undefined ? { targetThreadRef } : undefined)
       return
     }
     quickPickerClose?.()
-    const rootDir = currentThread.cwd
     const backdrop = document.createElement('div')
     backdrop.className = 'rmd-overlay rmd-standalone-modal'
     backdrop.dataset.theme = editorPanel.resolveTheme()
@@ -213,7 +283,7 @@ export function activateRightMd(host) {
           targetRel = created.rel
         }
         close()
-        overlay.openInRightPanel(targetRel)
+        overlay.openInRightPanel(resolveFileAbs(rootDir, targetRel), { targetThreadRef, sourceRoot: rootDir })
       } catch (err) {
         errEl.textContent = err?.message || String(err)
         errEl.hidden = false
@@ -305,9 +375,9 @@ export function activateRightMd(host) {
     }
   }
 
-  function showNotice(msg) {
+  function showNotice(msg, kind = '') {
     if (editorPanel.el.isConnected) {
-      editorPanel.toast(msg)
+      editorPanel.toast(msg, kind)
       return
     }
     const toast = document.createElement('div')
@@ -316,7 +386,7 @@ export function activateRightMd(host) {
     toast.dataset.scheme = getPrefs().scheme || 't3'
     toast.style.cssText = 'position:fixed;bottom:18px;right:18px;z-index:200;pointer-events:none;width:auto;height:auto;inset:auto;background:transparent'
     const pill = document.createElement('div')
-    pill.className = 'rmd-toast'
+    pill.className = `rmd-toast${kind ? ` ${kind}` : ''}`
     pill.textContent = msg
     toast.append(pill)
     document.body.append(toast)
@@ -324,8 +394,9 @@ export function activateRightMd(host) {
     setTimeout(() => toast.remove(), 2800)
   }
 
-  async function handleSlashCommand(cmd) {
+  async function handleSlashCommand(cmd, { targetThreadRef } = {}) {
     if (!isActiveSlot() || !currentThread?.cwd || !currentThread.isLocal) return
+    const rootDir = resolveCwdForRef(targetThreadRef) || currentThread.cwd
     if (cmd.kind === 'status') {
       host.openSettings?.()
       return
@@ -336,29 +407,30 @@ export function activateRightMd(host) {
     }
     if (cmd.kind === 'open') {
       if (!cmd.path) {
-        if (editorPanel.state.rel && editorPanel.state.root === currentThread.cwd) {
-          overlay.openInRightPanel(editorPanel.state.rel)
+        if (editorPanel.state.path && editorPanel.state.root === rootDir) {
+          overlay.openInRightPanel(editorPanel.state.path, { targetThreadRef, sourceRoot: rootDir })
         } else {
-          void openGlobalMdPicker()
+          void openGlobalMdPicker(targetThreadRef)
         }
         return
       }
       try {
-        let rel = toRelativePath(currentThread.cwd, cmd.path)
+        let targetPath = resolveFileAbs(rootDir, cmd.path)
         if (cmd.create) {
-          const created = await transport.createFile(currentThread.cwd, cmd.path)
-          rel = created.rel
+          const created = await transport.createFile(rootDir, cmd.path)
+          targetPath = created.path || resolveFileAbs(rootDir, created.rel)
         }
-        overlay.openInRightPanel(rel)
+        overlay.openInRightPanel(targetPath, { targetThreadRef, sourceRoot: rootDir })
       } catch (err) {
         console.error('[rightmd] /md failed:', err)
       }
       return
     }
     if (cmd.kind === 'locate') {
-      const target = cmd.path || editorPanel.state.rel
+      const target = cmd.path ? resolveFileAbs(rootDir, cmd.path) : editorPanel.state.path || editorPanel.state.rel
       if (!target) return
-      overlay.openInRightPanel(target, { text: cmd.text, lines: cmd.lines })
+      const sourceRoot = cmd.path ? rootDir : editorPanel.state.root || rootDir
+      overlay.openInRightPanel(target, { text: cmd.text, lines: cmd.lines, targetThreadRef, sourceRoot })
     }
   }
 
@@ -371,7 +443,13 @@ export function activateRightMd(host) {
       if (!isActiveSlot() || !currentThread?.cwd || !currentThread.isLocal) return
       e.preventDefault()
       e.stopPropagation()
-      void openGlobalMdPicker()
+      const sidePane = document.activeElement instanceof Element ? document.activeElement.closest('[data-side-chat-pane]') : null
+      const sideId = sidePane?.getAttribute('data-side-chat-pane') || null
+      const targetThreadRef =
+        sideId && currentThread.environmentId && sideId !== currentThread.threadId
+          ? { environmentId: currentThread.environmentId, threadId: sideId }
+          : currentThread.ref
+      void openGlobalMdPicker(targetThreadRef)
     }
   }
   window.addEventListener('keydown', onGlobalKey, true)
@@ -389,6 +467,29 @@ export function activateRightMd(host) {
     timeline.refreshLabels()
   })
 
+  let retryInternalsTimer = null
+  function ensureInternals({ fromSlot = false } = {}) {
+    if (t3?.draftStore && t3?.rightPanelStore && t3?.projectsAtoms) return
+    void discoverT3Internals()
+      .then((found) => {
+        if (!alive) return
+        t3 = found
+        if (slotActive) refreshThread(latestChat)
+        overlay.start()
+        chipBar.start()
+        const complete = !!(found?.draftStore && found?.rightPanelStore && found?.projectsAtoms)
+        if (!complete && fromSlot && slotActive && retryInternalsTimer == null) {
+          retryInternalsTimer = setTimeout(() => {
+            retryInternalsTimer = null
+            if (alive && slotActive) ensureInternals()
+          }, 300)
+        }
+      })
+      .catch((err) => {
+        console.error('[rightmd] failed to initialize T3 internals:', err)
+      })
+  }
+
   // React component mounted into chat.overlay slot (invisible controller).
   // Respects t3code-extensions per-project / per-environment scope enablement:
   // when ChatOverlay unmounts this slot, RightMD flushes edits and suspends all hooks.
@@ -396,11 +497,18 @@ export function activateRightMd(host) {
   function RightMdSlot(props) {
     host.useLang()
     React.useEffect(() => {
-      if (props.embedded) return
+      if (props.embedded) {
+        timeline?.refreshLabels?.()
+        chipBar?.refresh?.()
+        return
+      }
       slotActive = true
       refreshThread(props)
+      ensureInternals({ fromSlot: true })
       return () => {
         slotActive = false
+        clearTimeout(retryInternalsTimer)
+        retryInternalsTimer = null
         quickPickerClose?.()
         void editorPanel?.flushSave()
         currentThread = null
@@ -431,22 +539,14 @@ export function activateRightMd(host) {
   host.settings(SettingsComponent)
 
   // Discover T3 internal stores & kick off overlay + chip bar + backend ping
-  void discoverT3Internals()
-    .then((found) => {
-      if (!alive) return
-      t3 = found
-      if (slotActive) refreshThread(latestChat)
-      overlay.start()
-      chipBar.start()
-      void transport.ping().catch(() => {})
-    })
-    .catch((err) => {
-      console.error('[rightmd] failed to initialize T3 internals:', err)
-    })
+  ensureInternals()
+  void transport.ping().catch(() => {})
 
   const dispose = () => {
     if (!alive) return
     alive = false
+    clearTimeout(retryInternalsTimer)
+    retryInternalsTimer = null
     window.removeEventListener('keydown', onGlobalKey, true)
     quickPickerClose?.()
     offSlot?.()
