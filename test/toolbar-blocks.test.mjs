@@ -4,11 +4,13 @@ import { Schema } from '@milkdown/kit/prose/model'
 import { EditorState, TextSelection } from '@milkdown/kit/prose/state'
 
 import {
-  applyBlockType,
-  buildRightMdToolbar,
-  isBlockTypeActive,
-  selectedConvertibleBlocks,
-} from '../web/src/toolbar-blocks.js'
+  BLOCK_MENU_ITEMS,
+  convertBlockAt,
+  detectBlockKind,
+  isConvertibleBlock,
+} from '../web/src/block-menu.js'
+import { en, zh } from '../web/src/strings.js'
+import { buildRightMdToolbar } from '../web/src/toolbar-blocks.js'
 
 const schema = new Schema({
   nodes: {
@@ -20,7 +22,33 @@ const schema = new Schema({
       group: 'block',
     },
     blockquote: { content: 'block+', group: 'block' },
-    code_block: { content: 'text*', group: 'block', code: true },
+    code_block: {
+      attrs: { language: { default: '' } },
+      content: 'text*',
+      group: 'block',
+      marks: '',
+      code: true,
+    },
+    bullet_list: {
+      attrs: { spread: { default: false } },
+      content: 'list_item+',
+      group: 'block',
+    },
+    ordered_list: {
+      attrs: { order: { default: 1 }, spread: { default: false } },
+      content: 'list_item+',
+      group: 'block',
+    },
+    list_item: {
+      attrs: {
+        label: { default: '•' },
+        listType: { default: 'bullet' },
+        spread: { default: true },
+        checked: { default: null },
+      },
+      content: 'paragraph block*',
+    },
+    hr: { group: 'block' },
     table_cell: { content: 'paragraph+', group: 'block' },
     text: { group: 'inline' },
   },
@@ -30,13 +58,13 @@ const schema = new Schema({
   },
 })
 
-function makeView(doc, from, to = from) {
+function makeView(doc) {
   let state = EditorState.create({
     doc,
-    selection: TextSelection.create(doc, from, to),
+    selection: TextSelection.near(doc.resolve(1)),
   })
   let focused = false
-  const view = {
+  return {
     get state() {
       return state
     },
@@ -50,89 +78,15 @@ function makeView(doc, from, to = from) {
       return focused
     },
   }
-  return view
 }
 
 const p = (txt, marks) => schema.node('paragraph', null, txt ? [schema.text(txt, marks)] : [])
 const h = (level, txt, marks) =>
   schema.node('heading', { id: `h-${level}`, level }, txt ? [schema.text(txt, marks)] : [])
+const li = (txt, attrs = {}) => schema.node('list_item', attrs, [p(txt)])
 
-describe('toolbar block-type switching (heading <-> text)', () => {
-  it('converts a selected heading (H1–H6) into plain paragraph text while preserving inline marks and selection', () => {
-    for (const level of [1, 2, 3, 4, 5, 6]) {
-      const strong = schema.marks.strong.create()
-      const doc = schema.node('doc', null, [h(level, 'Selected heading', [strong]), p('Untouched body')])
-      // Select partial text inside the heading
-      const view = makeView(doc, 2, 10)
-      assert.equal(isBlockTypeActive(view.state, { type: 'paragraph' }), false)
-      assert.equal(isBlockTypeActive(view.state, { type: 'heading', level }), true)
-
-      const ok = applyBlockType(view, { type: 'paragraph' })
-      assert.equal(ok, true)
-      assert.equal(view.focused, true)
-      assert.equal(view.state.doc.child(0).type.name, 'paragraph')
-      assert.equal(view.state.doc.child(0).textContent, 'Selected heading')
-      assert.equal(view.state.doc.child(0).child(0).marks[0].type.name, 'strong')
-      assert.equal(view.state.doc.child(1).type.name, 'paragraph')
-      assert.equal(view.state.selection.from, 2)
-      assert.equal(view.state.selection.to, 10)
-      assert.equal(isBlockTypeActive(view.state, { type: 'paragraph' }), true)
-    }
-  })
-
-  it('toggles an already-active heading back to plain text when clicking the same H1/H2/H3 button', () => {
-    const doc = schema.node('doc', null, [h(2, 'Heading two')])
-    const view = makeView(doc, 1, 12)
-    assert.equal(isBlockTypeActive(view.state, { type: 'heading', level: 2 }), true)
-
-    assert.equal(applyBlockType(view, { type: 'heading', level: 2 }, { toggle: true }), true)
-    assert.equal(view.state.doc.child(0).type.name, 'paragraph')
-    assert.equal(isBlockTypeActive(view.state, { type: 'paragraph' }), true)
-
-    // Clicking H2 again promotes it back to H2
-    assert.equal(applyBlockType(view, { type: 'heading', level: 2 }, { toggle: true }), true)
-    assert.equal(view.state.doc.child(0).type.name, 'heading')
-    assert.equal(view.state.doc.child(0).attrs.level, 2)
-  })
-
-  it('converts multi-block selections (two headings or heading + paragraph) to plain text and ignores boundary-only next block', () => {
-    const doc = schema.node('doc', null, [
-      h(3, 'Line one'), // pos 0..10 (text 1..9)
-      h(3, 'Line two'), // pos 10..20 (text 11..19)
-      h(2, 'Untouched third'), // pos 20..37 (text 21..36)
-    ])
-    // Selection spans Line one and Line two, stopping at offset 0 of third heading (pos 21)
-    const view = makeView(doc, 1, 21)
-    const blocks = selectedConvertibleBlocks(view.state)
-    assert.equal(blocks.length, 2)
-
-    assert.equal(applyBlockType(view, { type: 'paragraph' }), true)
-    assert.equal(view.state.doc.child(0).type.name, 'paragraph')
-    assert.equal(view.state.doc.child(1).type.name, 'paragraph')
-    assert.equal(view.state.doc.child(2).type.name, 'heading')
-    assert.equal(view.state.doc.child(2).attrs.level, 2)
-  })
-
-  it('skips code blocks and converts headings inside blockquotes without error', () => {
-    const doc = schema.node('doc', null, [
-      schema.node('blockquote', null, [h(3, 'Quoted heading')]),
-      schema.node('code_block', null, [schema.text('const x = 1')]),
-    ])
-    // Select across both blockquote heading and code block
-    const view = makeView(doc, 2, doc.content.size - 1)
-    assert.equal(applyBlockType(view, { type: 'paragraph' }), true)
-    assert.equal(view.state.doc.child(0).child(0).type.name, 'paragraph')
-    assert.equal(view.state.doc.child(1).type.name, 'code_block')
-  })
-
-  it('respects schema constraints when a parent only permits paragraphs (table_cell)', () => {
-    const doc = schema.node('doc', null, [schema.node('table_cell', null, [p('Cell text')])])
-    const view = makeView(doc, 2, 8)
-    assert.equal(applyBlockType(view, { type: 'heading', level: 2 }), false)
-    assert.equal(view.state.doc.child(0).child(0).type.name, 'paragraph')
-  })
-
-  it('builds toolbar groups in clean DOM order: AI | Block (Text, H1, H2, H3) | Formatting | Function', () => {
+describe('selection toolbar stays inline-focused (no block-type buttons)', () => {
+  it('orders groups as AI | Formatting | Function with zero heading/text buttons in selection toolbar', () => {
     const groups = [
       { key: 'formatting', label: 'Formatting', items: [{ key: 'bold', label: 'Bold' }] },
       { key: 'function', label: 'Function', items: [{ key: 'link', label: 'Link' }] },
@@ -162,11 +116,146 @@ describe('toolbar block-type switching (heading <-> text)', () => {
     })
     assert.deepEqual(
       groups.map((g) => g.key),
-      ['mir-ai', 'mir-block', 'formatting', 'function'],
+      ['mir-ai', 'formatting', 'function'],
     )
+    const allKeys = groups.flatMap((g) => g.items.map((i) => i.key))
+    assert.equal(allKeys.includes('mir-text'), false)
+    assert.equal(allKeys.includes('mir-h1'), false)
+  })
+})
+
+describe('left block-handle Turn-into menu (web/src/block-menu.js)', () => {
+  it('defines all Notion-style Markdown block items with complete zh/en labels', () => {
     assert.deepEqual(
-      groups[1].items.map((i) => i.key),
-      ['mir-text', 'mir-h1', 'mir-h2', 'mir-h3'],
+      BLOCK_MENU_ITEMS.map((i) => i.kind),
+      ['text', 'h1', 'h2', 'h3', 'h4', 'bullet_list', 'ordered_list', 'task_list', 'code_block', 'blockquote'],
     )
+    for (const item of BLOCK_MENU_ITEMS) {
+      assert.ok(zh[item.labelKey], `missing zh string for ${item.labelKey}`)
+      assert.ok(en[item.labelKey], `missing en string for ${item.labelKey}`)
+      assert.ok(item.icon.includes('<svg'), `missing svg icon for ${item.kind}`)
+    }
+    assert.ok(zh['block.handleTitle'] && en['block.handleTitle'])
+    assert.ok(zh['block.menuAria'] && en['block.menuAria'])
+  })
+
+  it('converts any heading (H1–H6) into Text and Text into H1–H4 while preserving inline marks', () => {
+    const strong = schema.marks.strong.create()
+    for (const level of [1, 2, 3, 4, 5, 6]) {
+      const doc = schema.node('doc', null, [h(level, 'Title text', [strong]), p('Body')])
+      const view = makeView(doc)
+      assert.equal(detectBlockKind(view.state.doc, 0), `h${level}`)
+      assert.equal(convertBlockAt(view, 0, 'text'), true)
+      assert.equal(view.focused, true)
+      assert.equal(view.state.doc.child(0).type.name, 'paragraph')
+      assert.equal(view.state.doc.child(0).textContent, 'Title text')
+      assert.equal(view.state.doc.child(0).child(0).marks[0].type.name, 'strong')
+      assert.equal(detectBlockKind(view.state.doc, 0), 'text')
+    }
+
+    for (const target of ['h1', 'h2', 'h3', 'h4']) {
+      const doc = schema.node('doc', null, [p('Promote me', [strong])])
+      const view = makeView(doc)
+      assert.equal(convertBlockAt(view, 0, target), true)
+      assert.equal(view.state.doc.child(0).type.name, 'heading')
+      assert.equal(view.state.doc.child(0).attrs.level, Number(target[1]))
+      assert.equal(view.state.doc.child(0).child(0).marks[0].type.name, 'strong')
+      assert.equal(detectBlockKind(view.state.doc, 0), target)
+      // Clicking the already-active type is a no-op
+      assert.equal(convertBlockAt(view, 0, target), false)
+    }
+  })
+
+  it('converts between Text/Heading, Bulleted list, Numbered list, To-do list, Quote, and Code', () => {
+    const em = schema.marks.em.create()
+    const doc = schema.node('doc', null, [h(2, 'Checklist item', [em])])
+    const view = makeView(doc)
+
+    // Heading -> Bulleted list
+    assert.equal(convertBlockAt(view, 0, 'bullet_list'), true)
+    assert.equal(view.state.doc.child(0).type.name, 'bullet_list')
+    assert.equal(detectBlockKind(view.state.doc, 0), 'bullet_list')
+    assert.equal(view.state.doc.child(0).firstChild.attrs.checked, null)
+    assert.equal(view.state.doc.child(0).firstChild.firstChild.child(0).marks[0].type.name, 'em')
+
+    // Bulleted list -> Numbered list
+    assert.equal(convertBlockAt(view, 0, 'ordered_list'), true)
+    assert.equal(view.state.doc.child(0).type.name, 'ordered_list')
+    assert.equal(view.state.doc.child(0).firstChild.attrs.listType, 'ordered')
+    assert.equal(view.state.doc.child(0).firstChild.attrs.label, '1.')
+    assert.equal(detectBlockKind(view.state.doc, 0), 'ordered_list')
+
+    // Numbered list -> To-do list
+    assert.equal(convertBlockAt(view, 0, 'task_list'), true)
+    assert.equal(view.state.doc.child(0).type.name, 'bullet_list')
+    assert.equal(view.state.doc.child(0).firstChild.attrs.checked, false)
+    assert.equal(detectBlockKind(view.state.doc, 0), 'task_list')
+
+    // To-do list -> Quote
+    assert.equal(convertBlockAt(view, 0, 'blockquote'), true)
+    assert.equal(view.state.doc.child(0).type.name, 'blockquote')
+    assert.equal(view.state.doc.child(0).firstChild.type.name, 'paragraph')
+    assert.equal(view.state.doc.child(0).firstChild.textContent, 'Checklist item')
+    assert.equal(detectBlockKind(view.state.doc, 0), 'blockquote')
+
+    // Quote -> Code block
+    assert.equal(convertBlockAt(view, 0, 'code_block'), true)
+    assert.equal(view.state.doc.child(0).type.name, 'code_block')
+    assert.equal(view.state.doc.child(0).textContent, 'Checklist item')
+    assert.equal(detectBlockKind(view.state.doc, 0), 'code_block')
+
+    // Code block -> Text
+    assert.equal(convertBlockAt(view, 0, 'text'), true)
+    assert.equal(view.state.doc.child(0).type.name, 'paragraph')
+    assert.equal(view.state.doc.child(0).textContent, 'Checklist item')
+  })
+
+  it('splits a multi-item list cleanly when converting a middle list_item to a heading or toggling task checkbox', () => {
+    const list = schema.node('ordered_list', { order: 1, spread: false }, [
+      li('First', { listType: 'ordered', label: '1.' }),
+      li('Second', { listType: 'ordered', label: '2.' }),
+      li('Third', { listType: 'ordered', label: '3.' }),
+    ])
+    const doc = schema.node('doc', null, [list])
+    const view = makeView(doc)
+
+    // Pos of 2nd list_item: 1 (inside ordered_list) + child(0).nodeSize
+    const secondItemPos = 1 + list.child(0).nodeSize
+    assert.equal(detectBlockKind(view.state.doc, secondItemPos), 'ordered_list')
+
+    assert.equal(convertBlockAt(view, secondItemPos, 'h2'), true)
+    assert.equal(view.state.doc.childCount, 3)
+    assert.equal(view.state.doc.child(0).type.name, 'ordered_list')
+    assert.equal(view.state.doc.child(0).childCount, 1)
+    assert.equal(view.state.doc.child(1).type.name, 'heading')
+    assert.equal(view.state.doc.child(1).attrs.level, 2)
+    assert.equal(view.state.doc.child(1).textContent, 'Second')
+    assert.equal(view.state.doc.child(2).type.name, 'ordered_list')
+    assert.equal(view.state.doc.child(2).firstChild.attrs.label, '1.')
+    assert.equal(view.state.doc.child(2).firstChild.textContent, 'Third')
+
+    // In-place bullet <-> task toggle on a single list_item inside a bullet_list
+    const bullets = schema.node('bullet_list', { spread: false }, [li('A'), li('B')])
+    const v2 = makeView(schema.node('doc', null, [bullets]))
+    const bPos = 1 + bullets.child(0).nodeSize
+    assert.equal(convertBlockAt(v2, bPos, 'task_list'), true)
+    assert.equal(v2.state.doc.childCount, 1)
+    assert.equal(v2.state.doc.child(0).child(0).attrs.checked, null)
+    assert.equal(v2.state.doc.child(0).child(1).attrs.checked, false)
+    assert.equal(detectBlockKind(v2.state.doc, bPos), 'task_list')
+    assert.equal(convertBlockAt(v2, bPos, 'bullet_list'), true)
+    assert.equal(v2.state.doc.child(0).child(1).attrs.checked, null)
+  })
+
+  it('refuses non-convertible blocks (hr) and schema-disallowed conversions (table_cell)', () => {
+    const doc = schema.node('doc', null, [schema.node('hr'), schema.node('table_cell', null, [p('Cell')])])
+    const view = makeView(doc)
+    assert.equal(isConvertibleBlock(doc.child(0)), false)
+    assert.equal(detectBlockKind(doc, 0), null)
+    assert.equal(convertBlockAt(view, 0, 'text'), false)
+
+    const cellParagraphPos = doc.child(0).nodeSize + 1
+    assert.equal(convertBlockAt(view, cellParagraphPos, 'h2'), false)
+    assert.equal(view.state.doc.child(1).firstChild.type.name, 'paragraph')
   })
 })
