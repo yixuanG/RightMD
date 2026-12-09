@@ -35,9 +35,10 @@ const highlightPlugin = $prose(
           const meta = tr.getMeta(hlKey)
           if (meta === null) return DecorationSet.empty
           if (meta?.blocks) {
+            const cls = meta.cls || 'mir-flash-block'
             return DecorationSet.create(
               tr.doc,
-              meta.blocks.map(([from, to]) => Decoration.node(from, to, { class: 'mir-flash-block' })),
+              meta.blocks.map(([from, to]) => Decoration.node(from, to, { class: cls })),
             )
           }
           if (meta) {

@@ -457,9 +457,45 @@ body:has(.qp) .milkdown .milkdown-toolbar { visibility: hidden; }
 .milkdown .milkdown-toolbar .toolbar-item[data-toolbar-item='mir-quote']:hover { background: var(--hover); }
 
 .mir-hl { background: var(--hl); border-radius: 2px; }
-.mir-flash, .mir-flash-block { background: var(--flash); border-radius: 3px; animation: flash 1.8s ease-out; }
-.mir-flash-block { outline: 2px solid var(--accent); outline-offset: 2px; }
-@keyframes flash { 0%, 60% { background: var(--flash); } 100% { background: transparent; } }
+.mir-flash {
+  background-color: var(--flash);
+  border-radius: 4px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  animation: flash-a 2.4s ease-in-out forwards;
+}
+.mir-flash.mir-flash-alt { animation-name: flash-b; }
+.mir-flash code { background: transparent !important; }
+.mir-flash-block {
+  background-color: var(--flash);
+  border-radius: 6px;
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  animation: flash-block-a 2.4s ease-in-out forwards;
+}
+.mir-flash-block.mir-flash-alt { animation-name: flash-block-b; }
+.milkdown .milkdown-code-block .cm-line.rmd-cm-flash {
+  background-color: var(--flash);
+  border-radius: 3px;
+  animation: flash-a 2.4s ease-in-out forwards;
+}
+.milkdown .milkdown-code-block .cm-line.rmd-cm-flash.mir-flash-alt { animation-name: flash-b; }
+@keyframes flash-a {
+  0%, 28%, 58%, 100% { background-color: transparent; box-shadow: 0 0 0 0 transparent; }
+  14%, 44%, 74% { background-color: var(--flash); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 80%, transparent), 0 0 12px color-mix(in srgb, var(--accent) 32%, transparent); }
+}
+@keyframes flash-b {
+  0%, 28%, 58%, 100% { background-color: transparent; box-shadow: 0 0 0 0 transparent; }
+  14%, 44%, 74% { background-color: var(--flash); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 80%, transparent), 0 0 12px color-mix(in srgb, var(--accent) 32%, transparent); }
+}
+@keyframes flash-block-a {
+  0%, 28%, 58%, 100% { background-color: transparent; outline-color: transparent; }
+  14%, 44%, 74% { background-color: var(--flash); outline-color: var(--accent); }
+}
+@keyframes flash-block-b {
+  0%, 28%, 58%, 100% { background-color: transparent; outline-color: transparent; }
+  14%, 44%, 74% { background-color: var(--flash); outline-color: var(--accent); }
+}
 
 /* ------------------------------------------------------------ quote popover */
 /* Reading order: what you selected → what you want → where it goes. */

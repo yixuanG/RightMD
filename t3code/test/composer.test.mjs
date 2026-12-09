@@ -13,7 +13,8 @@ import {
 import { computeChangedLineRange } from '../src/web/editor-panel.js'
 import { createTranslator } from '../src/web/i18n.js'
 import { sanitizeSvgToFragment } from '../src/web/mermaid.js'
-import { isEditableSurface } from '../src/web/overlay.js'
+import { createOverlayManager, isEditableSurface } from '../src/web/overlay.js'
+import { findLocateMatch, findNormalizedSpan } from '../../web/src/locate-match.js'
 import { parseSlashCommand } from '../src/web/slash.js'
 import { parseThreadKey, resolveFileAbs, toRelativePath } from '../src/web/thread.js'
 import {
@@ -504,5 +505,405 @@ describe('i18n: every t() key in t3code/src/web exists in both zh and en', () =>
     const missingEn = [...used].filter((k) => tEn(k) === k)
     assert.deepEqual(missingZh, [], `missing zh keys: ${missingZh.join(', ')}`)
     assert.deepEqual(missingEn, [], `missing en keys: ${missingEn.join(', ')}`)
+  })
+})
+
+describe('locate-match: pinpoint normalized span, disambiguation, tables & code blocks', () => {
+  function makeTextNode(text) {
+    return { isText: true, text, textContent: text, nodeSize: text.length }
+  }
+  function makeLeafNode(name = 'image') {
+    return { isText: false, type: { name }, textContent: '', nodeSize: 1 }
+  }
+  function makeTextblock(name, children) {
+    const kids = typeof children === 'string' ? [makeTextNode(children)] : children
+    const textContent = kids.map((k) => k.textContent || '').join('')
+    const contentSize = kids.reduce((sum, k) => sum + k.nodeSize, 0)
+    return {
+      isTextblock: true,
+      type: { name },
+      textContent,
+      nodeSize: contentSize + 2,
+      forEach(fn) {
+        let off = 0
+        for (let i = 0; i < kids.length; i++) {
+          fn(kids[i], off, i)
+          off += kids[i].nodeSize
+        }
+      },
+    }
+  }
+  function makeDoc(topBlocks) {
+    // Each topBlock is either a textblock or a wrapper { isTextblock: false, type, children }
+    function measure(n) {
+      if (n.isTextblock) return n.nodeSize
+      const inner = n.children.reduce((s, c) => s + measure(c), 0)
+      n.nodeSize = inner + 2
+      return n.nodeSize
+    }
+    for (const b of topBlocks) measure(b)
+    function walk(nodes, basePos, fn) {
+      let pos = basePos
+      for (const n of nodes) {
+        const cont = fn(n, pos)
+        if (cont !== false && !n.isTextblock && n.children) {
+          walk(n.children, pos + 1, fn)
+        }
+        pos += n.nodeSize
+      }
+    }
+    return {
+      descendants(fn) {
+        walk(topBlocks, 0, fn)
+      },
+      forEach(fn) {
+        let pos = 0
+        for (let i = 0; i < topBlocks.length; i++) {
+          fn(topBlocks[i], pos, i)
+          pos += topBlocks[i].nodeSize
+        }
+      },
+    }
+  }
+
+  it('maps normalized spans accurately across underscores, markdown punctuation, whitespace, and CJK', () => {
+    const raw = '请把 foo_bar_baz 字段改为 snake_case 风格。'
+    const span = findNormalizedSpan(raw, '`foo_bar_baz` 字段')
+    assert.ok(span)
+    assert.equal(raw.slice(span.start, span.end), 'foo_bar_baz 字段')
+
+    const spaced = 'Alpha   **beta_gamma**   delta'
+    const span2 = findNormalizedSpan(spaced, 'Alpha beta_gamma')
+    assert.ok(span2)
+    assert.equal(spaced.slice(span2.start, span2.end), 'Alpha   **beta_gamma')
+
+    const codeLine = '# handle_click(event)'
+    const span3 = findNormalizedSpan(codeLine, '# handle_click')
+    assert.ok(span3)
+    assert.equal(codeLine.slice(span3.start, span3.end), '# handle_click')
+  })
+
+  it('computes exact ProseMirror positions across inline non-text leaf nodes (image/hard_break)', () => {
+    const p = makeTextblock('paragraph', [makeTextNode('Before '), makeLeafNode('image'), makeTextNode('target_field after')])
+    const doc = makeDoc([p])
+    const hit = findLocateMatch(doc, { text: '`target_field`' })
+    assert.equal(hit?.kind, 'inline')
+    // blockPos=0 -> content starts at 1; 'Before ' (7) + image (1) = 8 -> 'target_field' starts at 9, len 12 -> 21
+    assert.equal(hit.from, 9)
+    assert.equal(hit.to, 21)
+  })
+
+  it('disambiguates repeated text using source line ranges', () => {
+    const p1 = makeTextblock('paragraph', 'Intro section with TBD marker')
+    const p2 = makeTextblock('paragraph', 'Middle unrelated paragraph')
+    const p3 = makeTextblock('paragraph', 'Final section with TBD marker')
+    const doc = makeDoc([p1, p2, p3])
+    const src = 'Intro section with TBD marker\n\nMiddle unrelated paragraph\n\nFinal section with TBD marker'
+    const out = {
+      text: src,
+      blocks: [
+        [0, 29],
+        [31, 57],
+        [59, 88],
+      ],
+    }
+    const firstHit = findLocateMatch(doc, { text: 'TBD marker', lines: '1', out })
+    const thirdHit = findLocateMatch(doc, { text: 'TBD marker', lines: '5', out })
+    assert.equal(firstHit?.kind, 'inline')
+    assert.equal(thirdHit?.kind, 'inline')
+    assert.ok(thirdHit.from > p1.nodeSize + p2.nodeSize, 'expected match in 3rd paragraph')
+    assert.ok(firstHit.to < p1.nodeSize, 'expected match in 1st paragraph')
+  })
+
+  it('matches Markdown table rows across cell textblocks while ignoring delimiter rows', () => {
+    const table = {
+      isTextblock: false,
+      type: { name: 'table' },
+      children: [
+        makeTextblock('paragraph', 'Name'),
+        makeTextblock('paragraph', 'Status'),
+        makeTextblock('paragraph', 'alpha_service'),
+        makeTextblock('paragraph', 'ready'),
+      ],
+    }
+    const doc = makeDoc([table])
+    const hit = findLocateMatch(doc, {
+      text: '| Name | Status |\n| --- | --- |\n| `alpha_service` | ready |',
+    })
+    assert.equal(hit?.kind, 'inline')
+    assert.ok(hit.to > hit.from)
+  })
+
+  it('matches fenced code_block quotes at exact 0-based line indices', () => {
+    const cb = makeTextblock('code_block', 'const a = 1\nconst target_var = 2\nreturn target_var')
+    const doc = makeDoc([makeTextblock('paragraph', 'Lead'), cb])
+    const hit = findLocateMatch(doc, {
+      text: '```js\nconst target_var = 2\nreturn target_var\n```',
+    })
+    assert.equal(hit?.kind, 'code')
+    assert.equal(hit.lineStart, 1)
+    assert.equal(hit.lineEnd, 2)
+  })
+})
+
+describe('overlay & composer: numeric revealLine, pendingLocate priority & plain-click chip locate', () => {
+  it('passes numeric revealLine and prioritizes pendingLocate over revealChanged when file is already open', async () => {
+    const origDoc = globalThis.document
+    const origRaf = globalThis.requestAnimationFrame
+    const origCancelRaf = globalThis.cancelAnimationFrame
+    const rafQueue = []
+    globalThis.requestAnimationFrame = (cb) => {
+      rafQueue.push(cb)
+      return rafQueue.length
+    }
+    globalThis.cancelAnimationFrame = () => {}
+
+    const flushRaf = async () => {
+      for (let i = 0; i < 6 && rafQueue.length; i++) {
+        const batch = rafQueue.splice(0)
+        for (const cb of batch) cb()
+        await Promise.resolve()
+      }
+    }
+
+    const fakeClassList = () => ({ add() {}, remove() {}, toggle() {} })
+    const overlayEl = { parentElement: null, remove() { this.parentElement = null } }
+    const container = {
+      children: [],
+      classList: fakeClassList(),
+      append(node) {
+        node.parentElement = container
+        if (!this.children.includes(node)) this.children.push(node)
+      },
+    }
+    const panel = {
+      closest: () => null,
+      querySelector: (sel) => (sel === '[data-right-panel-surface-content]' ? container : null),
+    }
+    globalThis.document = {
+      body: {},
+      querySelectorAll: (sel) => (sel === '[data-workspace-area="panel"]' ? [panel] : []),
+    }
+
+    const openFileCalls = []
+    const surface = { id: 's1', kind: 'file', relativePath: 'docs/spec.md', revealRequestId: 1, revealLine: null }
+    const rightPanelStore = {
+      getState: () => ({
+        byThreadKey: { 'e1:t1': { isOpen: true, activeSurfaceId: 's1', surfaces: [surface] } },
+        openFile(ref, rel, lineArg) {
+          openFileCalls.push({ ref, rel, lineArg })
+          surface.revealLine = lineArg ?? null
+          surface.revealRequestId += 1
+        },
+      }),
+      subscribe: () => () => {},
+    }
+
+    const locateCalls = []
+    const editorPanel = {
+      el: overlayEl,
+      state: { loading: false },
+      openFile: async () => true,
+      flushSave: async () => {},
+      clearWatch() {},
+      locate(text, lines) {
+        locateCalls.push({ text, lines })
+        return true
+      },
+    }
+
+    try {
+      const overlay = createOverlayManager({
+        editorPanel,
+        getT3: () => ({ rightPanelStore }),
+        getThread: () => ({
+          ref: { environmentId: 'e1', threadId: 't1' },
+          threadKey: 'e1:t1',
+          cwd: '/repo',
+          isLocal: true,
+        }),
+        t: (k) => k,
+      })
+
+      // Initial mount opens docs/spec.md
+      overlay.sync()
+      await flushRaf()
+      assert.equal(locateCalls.length, 0)
+
+      // Now click a citation chip for the ALREADY-OPEN file
+      overlay.openInRightPanel('/repo/docs/spec.md', { text: 'quoted_field', lines: '12-15' })
+      await flushRaf()
+
+      assert.equal(openFileCalls.length, 1)
+      assert.equal(openFileCalls[0].lineArg, 12, 'openFile must receive numeric revealLine, not { line } object')
+      assert.deepEqual(locateCalls, [{ text: 'quoted_field', lines: '12-15' }])
+
+      // Calling sync() again with the same revealRequestId must not fire a redundant line-only locate
+      overlay.sync()
+      await flushRaf()
+      assert.equal(locateCalls.length, 1)
+
+      overlay.dispose()
+    } finally {
+      globalThis.document = origDoc
+      globalThis.requestAnimationFrame = origRaf
+      globalThis.cancelAnimationFrame = origCancelRaf
+    }
+  })
+
+  it('locates on plain-click and Alt-click for RightMD composer chips, ignoring plain text and RightHTML chips', () => {
+    const origWin = globalThis.window
+    const origEl = globalThis.Element
+    class MockEl {
+      constructor({ attrs = {}, text = '', parent = null, editor = null } = {}) {
+        this.attrs = attrs
+        this.textContent = text
+        this.parent = parent
+        this.editor = editor
+        this.children = []
+        if (parent) parent.children.push(this)
+      }
+      getAttribute(k) {
+        return this.attrs[k] ?? null
+      }
+      matches(sel) {
+        return sel.split(',').some((part) => {
+          const s = part.trim()
+          if (s === 'button') return this.attrs.tag === 'button'
+          const m = /^\[([^=\]]+)(?:="([^"]*)")?\]$/.exec(s)
+          if (!m) return false
+          return m[2] !== undefined ? this.attrs[m[1]] === m[2] : m[1] in this.attrs
+        })
+      }
+      closest(sel) {
+        let cur = this
+        while (cur) {
+          if (cur.matches(sel)) return cur
+          cur = cur.parent
+        }
+        return null
+      }
+      contains(other) {
+        let cur = other
+        while (cur) {
+          if (cur === this) return true
+          cur = cur.parent
+        }
+        return false
+      }
+    }
+
+    const listeners = []
+    globalThis.Element = MockEl
+    globalThis.window = {
+      addEventListener: (type, fn) => listeners.push({ type, fn }),
+      removeEventListener: (type, fn) => {
+        const idx = listeners.findIndex((l) => l.type === type && l.fn === fn)
+        if (idx >= 0) listeners.splice(idx, 1)
+      },
+    }
+
+    try {
+      const comment = {
+        id: 'rightmd-abc',
+        filePath: 'docs/a.md',
+        rangeLabel: 'L10',
+        startIndex: 9,
+        endIndex: 9,
+        diff: 'quoted phrase',
+      }
+      const rhtComment = { id: 'righthtml-xyz', filePath: 'index.html', rangeLabel: 'L4', diff: '<h1>Hi</h1>' }
+      const store = {
+        getState: () => ({
+          getComposerDraft: () => ({ reviewComments: [comment, rhtComment] }),
+        }),
+      }
+      const located = []
+      const bridge = createComposerBridge(
+        { t3: { atoms: { threadState: () => ({}) }, get: () => ({ value: { data: { value: { messages: [] } } } }) } },
+        {
+          getT3: () => ({ draftStore: store }),
+          getThread: () => ({ ref: { environmentId: 'e1', threadId: 't1' }, draftTarget: 'e1:t1' }),
+          onLocate: (x) => located.push(x),
+          t: (k) => k,
+        },
+      )
+      const detach = bridge.attachChipClickListener()
+
+      const rmdNode = { attrs: { contextId: 'review-comment_rightmd-abc' }, nodeSize: 1 }
+      const rhtNode = { attrs: { contextId: 'review-comment_righthtml-xyz' }, nodeSize: 1 }
+      let rmdWrap
+      let rhtWrap
+      const view = {
+        state: {
+          doc: {
+            nodeAt: (pos) => (pos === 2 ? rmdNode : pos === 5 ? rhtNode : null),
+            resolve: (pos) => ({ nodeAfter: pos === 2 ? rmdNode : null, nodeBefore: null }),
+          },
+        },
+        posAtDOM: (el) => (el === rmdWrap || rmdWrap.contains(el) ? 2 : el === rhtWrap || rhtWrap.contains(el) ? 5 : 0),
+        nodeDOM: (pos) => (pos === 2 ? rmdWrap : pos === 5 ? rhtWrap : null),
+      }
+      const editorEl = new MockEl({ attrs: { 'data-testid': 'composer-editor' }, editor: { view } })
+      const plainSpan = new MockEl({ attrs: { tag: 'span' }, text: 'hello', parent: editorEl })
+      rmdWrap = new MockEl({ attrs: { 'data-node-view-wrapper': '' }, parent: editorEl })
+      const rmdBtn = new MockEl({ attrs: { tag: 'button' }, text: 'docs/a.md L10', parent: rmdWrap })
+      rhtWrap = new MockEl({ attrs: { 'data-node-view-wrapper': '' }, parent: editorEl })
+      const rhtBtn = new MockEl({ attrs: { tag: 'button' }, text: 'index.html L4', parent: rhtWrap })
+
+      const dispatchClick = (target, opts = {}) => {
+        let prevented = false
+        let stopped = false
+        const ev = {
+          button: 0,
+          altKey: false,
+          metaKey: false,
+          ctrlKey: false,
+          shiftKey: false,
+          target,
+          preventDefault: () => { prevented = true },
+          stopImmediatePropagation: () => { stopped = true },
+          ...opts,
+        }
+        for (const l of listeners) if (l.type === 'click') l.fn(ev)
+        return { prevented, stopped }
+      }
+
+      // 1. Plain click on RightMD chip locates WITHOUT blocking T3's popover
+      const r1 = dispatchClick(rmdBtn)
+      assert.equal(located.length, 1)
+      assert.equal(located[0].rel, 'docs/a.md')
+      assert.equal(located[0].text, 'quoted phrase')
+      assert.equal(r1.prevented, false)
+
+      // 2. Alt-click on RightMD chip locates AND prevents popover
+      const r2 = dispatchClick(rmdBtn, { altKey: true })
+      assert.equal(located.length, 2)
+      assert.equal(r2.prevented, true)
+      assert.equal(r2.stopped, true)
+
+      // 3. Plain text click in composer does nothing
+      dispatchClick(plainSpan)
+      assert.equal(located.length, 2)
+
+      // 4. Clicking RightHTML chip is ignored by RightMD
+      dispatchClick(rhtBtn)
+      assert.equal(located.length, 2)
+
+      detach()
+    } finally {
+      globalThis.window = origWin
+      globalThis.Element = origEl
+    }
+  })
+
+  it('ships 3-pulse blinking flash keyframes and reduced-motion fallback in dist/styles.css', async () => {
+    const css = await fs.readFile(path.resolve(WEB_DIR, '..', '..', 'dist', 'styles.css'), 'utf8')
+    assert.ok(css.includes('@keyframes rmd-flash-a'), 'missing rmd-flash-a')
+    assert.ok(css.includes('@keyframes rmd-flash-b'), 'missing rmd-flash-b')
+    assert.ok(css.includes('@keyframes rmd-flash-block-a'), 'missing rmd-flash-block-a')
+    assert.ok(css.includes('.mir-flash-alt'), 'missing mir-flash-alt restart class')
+    assert.ok(css.includes('.rmd-cm-flash'), 'missing CodeMirror code-block line flash rule')
+    assert.ok(css.includes('prefers-reduced-motion'), 'missing prefers-reduced-motion fallback')
   })
 })
