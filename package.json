@@ -1,6 +1,6 @@
 {
   "name": "rightmd",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "WYSIWYG Markdown side editor for coding agents: point at a passage, the agent edits it, you see it live",
   "license": "MIT",
   "author": "Yixuan Guo",

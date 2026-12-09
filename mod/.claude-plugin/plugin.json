@@ -1,6 +1,6 @@
 {
   "name": "rightmd",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Edit Markdown right inside Claude Code: a live WYSIWYG side pane, quote a selection plus an instruction into the chat, jump back to every edit",
   "types": "./types/index.d.ts",
   "author": {

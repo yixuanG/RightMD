@@ -4,6 +4,18 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/).
 
+## [0.4.1] - 2026-12-09
+
+### Added
+
+- Clicking a RightMD citation chip (plain click or `⌥`-click) in the main chat or a side chat now jumps to and flashes the quoted passage with a 3-pulse blinking locate highlight.
+
+### Fixed
+
+- Fixed side-chat quote routing in T3 Code Extensions: `.md` files opened from a composable side chat now stage and send `⌘L` quotes, mount `Ⓣ` chip bars, handle `/md` slash commands, and resolve cross-worktree file paths strictly against that side chat instead of leaking into or submitting the main conversation.
+- Retained side-chat origin metadata when a side-chat tab is closed, deleted, or read-only, requiring explicit target choice before staging or sending rather than silently falling back to the main thread.
+- Hardened T3 Code 0.1.15 internal store discovery against renamed Vite chunks and Web Worker bundles.
+
 ## [0.4.0] - 2026-12-09
 
 ### Added
