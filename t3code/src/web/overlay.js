@@ -170,7 +170,13 @@ export function createOverlayManager({
     const nextKey = `${thread.threadKey}::${absPath}`
     const revealChanged = surface.revealRequestId != null && surface.revealRequestId !== lastRevealId
     const linkedRange = timeline?.consumePendingRange?.(surface.relativePath) || null
-    const targetLines = linkedRange || (surface.revealLine ? String(surface.revealLine) : null)
+    const revealLine =
+      typeof surface.revealLine === 'number' && Number.isFinite(surface.revealLine) && surface.revealLine > 0
+        ? String(surface.revealLine)
+        : typeof surface.revealLine === 'string' && /^\d+(?:-\d+)?$/.test(surface.revealLine.trim())
+          ? surface.revealLine.trim()
+          : null
+    const targetLines = linkedRange || revealLine
 
     if (nextKey !== activeKey) {
       activeKey = nextKey
@@ -185,13 +191,16 @@ export function createOverlayManager({
           requestAnimationFrame(() => editorPanel.locate('', targetLines))
         }
       })
+    } else if (pendingLocate && pendingLocate.absPath === absPath) {
+      if (!editorPanel.state.loading) {
+        const pend = pendingLocate
+        pendingLocate = null
+        if (surface.revealRequestId != null) lastRevealId = surface.revealRequestId
+        requestAnimationFrame(() => editorPanel.locate(pend.text, pend.lines))
+      }
     } else if (revealChanged) {
       lastRevealId = surface.revealRequestId
       if (targetLines) requestAnimationFrame(() => editorPanel.locate('', targetLines))
-    } else if (pendingLocate && pendingLocate.absPath === absPath && !editorPanel.state.loading) {
-      const pend = pendingLocate
-      pendingLocate = null
-      requestAnimationFrame(() => editorPanel.locate(pend.text, pend.lines))
     }
   }
 
@@ -215,8 +224,9 @@ export function createOverlayManager({
     if (text || lines) {
       pendingLocate = { absPath, text: text || '', lines }
     }
-    const firstLine = lines ? Number(String(lines).split('-')[0]) : undefined
-    store.getState().openFile(thread.ref, rel, firstLine ? { line: firstLine } : undefined)
+    const parsedFirst = lines ? Number(String(lines).split('-')[0]) : NaN
+    const firstLine = Number.isInteger(parsedFirst) && parsedFirst > 0 ? parsedFirst : undefined
+    store.getState().openFile(thread.ref, rel, firstLine)
     // Wait for store + DOM update then ensure sync runs
     requestAnimationFrame(() => sync())
     return true

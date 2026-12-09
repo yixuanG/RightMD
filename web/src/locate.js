@@ -3,7 +3,8 @@
 // range mapped through the preserver's block table.
 import { $, scrollBehavior, toast } from './dom.js'
 import { hlKey } from './editor.js'
-import { normLine } from './preserve.js'
+import { findLocateMatch } from './locate-match.js'
+import { lineAt } from './preserve.js'
 import { app } from './state.js'
 import { t } from './i18n.js'
 
@@ -22,9 +23,31 @@ function settled(images, ms) {
 export function createLocate(ctx) {
   let clearTimer
   let latest = 0
+  let flashAlt = false
+  let activeCodeFlashes = []
+
+  function clearCodeFlashes() {
+    for (const el of activeCodeFlashes) el.classList?.remove('rmd-cm-flash', 'mir-flash-alt')
+    activeCodeFlashes = []
+  }
+
+  function applyCodeLineFlashes(blockDom, lineStart, lineEnd, alt) {
+    if (!blockDom || typeof blockDom.querySelectorAll !== 'function') return null
+    const cmLines = blockDom.querySelectorAll('.cm-content > .cm-line')
+    if (!cmLines.length) return null
+    const start = Math.max(0, Math.min(lineStart, cmLines.length - 1))
+    const end = Math.max(start, Math.min(lineEnd, cmLines.length - 1))
+    for (let i = start; i <= end; i++) {
+      cmLines[i].classList.add('rmd-cm-flash')
+      if (alt) cmLines[i].classList.add('mir-flash-alt')
+      activeCodeFlashes.push(cmLines[i])
+    }
+    return cmLines[start] || null
+  }
 
   function cancelPendingClear() {
     clearTimeout(clearTimer)
+    clearCodeFlashes()
   }
 
   // Scrolls `target` to the middle. Images still loading (a file that was just opened)
@@ -55,65 +78,62 @@ export function createLocate(ctx) {
     if (!app.crepe || app.loading) return
     if (!$('#source').hidden) ctx.source.toggle()
     ctx.quote.close()
+    clearCodeFlashes()
     const view = ctx.editor.view()
     const doc = view.state.doc
-    const want = (text || '').split('\n').map(normLine).filter(Boolean)
-    let hit = null
-    if (want.length) {
-      const first = want[0].slice(0, 40)
-      const last = want[want.length - 1].slice(-40)
-      let startPos = null
-      doc.descendants((node, pos) => {
-        if (hit) return false
-        if (!node.isTextblock) return true
-        const t = normLine(node.textContent)
-        if (startPos === null && t.includes(first)) {
-          const off = node.textContent.indexOf(want[0].slice(0, 12))
-          startPos = pos + 1 + Math.max(0, off)
-        }
-        if (startPos !== null && t.includes(last)) {
-          const idx = node.textContent.lastIndexOf(want[want.length - 1].slice(-12))
-          hit = {
-            from: startPos,
-            to:
-              idx >= 0
-                ? pos + 1 + idx + Math.min(12, want[want.length - 1].length)
-                : pos + node.nodeSize - 1,
-          }
-        }
-        return false
-      })
-    }
-    if (hit && hit.to <= hit.from) hit = null
-    let meta = hit && { ...hit, cls: 'mir-flash' }
-    let target
-    if (hit) {
-      const node = view.domAtPos(hit.from).node
-      target = node.nodeType === 1 ? node : node.parentElement
-    } else if (lines) {
+    const out = lines ? ctx.editor.output() : null
+    if (lines && out) {
       const [first, last = first] = String(lines).split('-').map(Number)
-      const out = ctx.editor.output()
-      const rows = out.text.split('\n')
-      if (first < 1 || last < first || first > rows.length) return toast(t('locate.noLine'))
-      const start = first === 1 ? 0 : rows.slice(0, first - 1).join('\n').length + 1
-      const end = rows.slice(0, last).join('\n').length
-      const blocks = []
-      doc.forEach((node, pos, index) => {
-        const range = out.blocks[index]
-        if (range && range[0] <= end && range[1] > start) blocks.push([pos, pos + node.nodeSize])
-      })
-      if (blocks.length) {
-        meta = { blocks }
-        target = view.nodeDOM(blocks[0][0])
+      if (!Number.isInteger(first) || !Number.isInteger(last) || first < 1 || last < first || first > out.text.split('\n').length) {
+        if (!text) return toast(t('locate.noLine'))
       }
     }
-    if (!meta) return toast(lines && !text ? t('locate.noText') : t('locate.notFound'))
+    const match = findLocateMatch(doc, { text, lines, out })
+    if (!match) return toast(lines && !text ? t('locate.noText') : t('locate.notFound'))
+
+    flashAlt = !flashAlt
+    const altSuffix = flashAlt ? ' mir-flash-alt' : ''
+    let meta
+    let target
+    if (match.kind === 'inline') {
+      meta = { from: match.from, to: match.to, cls: `mir-flash${altSuffix}` }
+      const node = view.domAtPos(match.from).node
+      target = node.nodeType === 1 ? node : node.parentElement
+    } else if (match.kind === 'code') {
+      meta = { blocks: [[match.pos, match.pos + match.nodeSize]], cls: `mir-flash-block${altSuffix}` }
+      const blockDom = view.nodeDOM(match.pos)
+      target = applyCodeLineFlashes(blockDom, match.lineStart, match.lineEnd, flashAlt) || blockDom
+    } else if (match.kind === 'blocks') {
+      meta = { blocks: match.blocks, cls: `mir-flash-block${altSuffix}` }
+      const firstBlockPos = match.blocks[0][0]
+      const blockDom = view.nodeDOM(firstBlockPos)
+      target = blockDom
+      if (lines && out && match.blocks.length === 1) {
+        const node = doc.nodeAt(firstBlockPos)
+        if (node && (node.type.name === 'code_block' || node.type.name === 'codeBlock')) {
+          let blockIdx = -1
+          doc.forEach((_n, pos, index) => {
+            if (pos === firstBlockPos) blockIdx = index
+          })
+          const range = blockIdx >= 0 ? out.blocks[blockIdx] : null
+          if (range) {
+            const topLine = lineAt(out.text, range[0])
+            const [l1, l2 = l1] = String(lines).split('-').map(Number)
+            if (Number.isInteger(l1) && Number.isInteger(l2)) {
+              const lineTarget = applyCodeLineFlashes(blockDom, l1 - (topLine + 1), l2 - (topLine + 1), flashAlt)
+              if (lineTarget) target = lineTarget
+            }
+          }
+        }
+      }
+    }
     clearTimeout(clearTimer)
     view.dispatch(view.state.tr.setMeta(hlKey, meta))
     reveal(view, target)
     clearTimer = setTimeout(() => {
+      clearCodeFlashes()
       if (!view.isDestroyed) view.dispatch(view.state.tr.setMeta(hlKey, null))
-    }, 1800)
+    }, 2500)
   }
 
   return { locate, cancelPendingClear }

@@ -11,7 +11,8 @@ import { Decoration, DecorationSet } from '@milkdown/kit/prose/view'
 
 import { iconClose, iconCode, iconFiles, iconOutline, iconSend, iconSettings, iconSpark } from '../../../web/src/icons.js'
 import { buildRightMdToolbar } from '../../../web/src/toolbar-blocks.js'
-import { Preserver, codeBlockLines, lineDiff, normLine, quoteLines, splitFrontmatter, tableRowLines } from '../../../web/src/preserve.js'
+import { findLocateMatch } from '../../../web/src/locate-match.js'
+import { Preserver, codeBlockLines, lineAt, lineDiff, normLine, quoteLines, splitFrontmatter, tableRowLines } from '../../../web/src/preserve.js'
 import { languages } from './cm-languages.js'
 import { createMermaidRenderer } from './mermaid.js'
 
@@ -32,9 +33,10 @@ const highlightPlugin = $prose(
           const meta = tr.getMeta(hlKey)
           if (meta === null) return DecorationSet.empty
           if (meta?.blocks) {
+            const cls = meta.cls || 'mir-flash-block'
             return DecorationSet.create(
               tr.doc,
-              meta.blocks.map(([from, to]) => Decoration.node(from, to, { class: 'mir-flash-block' })),
+              meta.blocks.map(([from, to]) => Decoration.node(from, to, { class: cls })),
             )
           }
           if (meta) {
@@ -161,6 +163,8 @@ export function createEditorPanel({
   let modalClose = null
   let locateClearTimer = null
   let locateRun = 0
+  let flashAlt = false
+  let activeCodeFlashes = []
   let assetBase = ''
   let assetRoot = ''
   let themeObserver = null
@@ -789,6 +793,8 @@ export function createEditorPanel({
     }
     clearTimeout(state.dirtyTimer)
     clearTimeout(state.saveTimer)
+    clearTimeout(locateClearTimer)
+    clearCodeFlashes()
     state.loading = true
     try {
       const body = splitFrontmatter(file.content).body.replace(/\r\n/g, '\n')
@@ -873,72 +879,97 @@ export function createEditorPanel({
     })
   }
 
+  function clearCodeFlashes() {
+    for (const el of activeCodeFlashes) {
+      el.classList?.remove('rmd-cm-flash', 'mir-flash-alt')
+    }
+    activeCodeFlashes = []
+  }
+
+  function applyCodeLineFlashes(blockDom, lineStart, lineEnd, alt) {
+    if (!blockDom || typeof blockDom.querySelectorAll !== 'function') return null
+    const cmLines = blockDom.querySelectorAll('.cm-content > .cm-line')
+    if (!cmLines.length) return null
+    const start = Math.max(0, Math.min(lineStart, cmLines.length - 1))
+    const end = Math.max(start, Math.min(lineEnd, cmLines.length - 1))
+    for (let i = start; i <= end; i++) {
+      cmLines[i].classList.add('rmd-cm-flash')
+      if (alt) cmLines[i].classList.add('mir-flash-alt')
+      activeCodeFlashes.push(cmLines[i])
+    }
+    return cmLines[start] || null
+  }
+
   function locate(text, lines) {
     if (!state.crepe || state.loading || state.disposed) return false
     if (state.sourceOpen) toggleSource(false)
     closeQuotePopover()
+    clearCodeFlashes()
     const v = view()
     const doc = v.state.doc
-    const want = (text || '').split('\n').map(normLine).filter(Boolean)
-    let hit = null
-    if (want.length) {
-      const first = want[0].slice(0, 40)
-      const last = want[want.length - 1].slice(-40)
-      let startPos = null
-      doc.descendants((node, pos) => {
-        if (hit) return false
-        if (!node.isTextblock) return true
-        const norm = normLine(node.textContent)
-        if (startPos === null && norm.includes(first)) {
-          const off = node.textContent.indexOf(want[0].slice(0, 12))
-          startPos = pos + 1 + Math.max(0, off)
-        }
-        if (startPos !== null && norm.includes(last)) {
-          const idx = node.textContent.lastIndexOf(want[want.length - 1].slice(-12))
-          hit = {
-            from: startPos,
-            to: idx >= 0 ? pos + 1 + idx + Math.min(12, want[want.length - 1].length) : pos + node.nodeSize - 1,
-          }
-        }
-        return false
-      })
-    }
-    if (hit && hit.to <= hit.from) hit = null
-    let meta = hit && { ...hit, cls: 'mir-flash' }
-    let target = null
-    if (hit) {
-      const node = v.domAtPos(hit.from).node
-      target = node.nodeType === 1 ? node : node.parentElement
-    } else if (lines) {
+    const out = lines ? output() : null
+    if (lines && out) {
       const [first, last = first] = String(lines).split('-').map(Number)
-      const out = output()
-      const rows = out.text.split('\n')
-      if (first < 1 || last < first || first > rows.length) {
-        toast(t('locate.noLine'))
-        return false
-      }
-      const start = first === 1 ? 0 : rows.slice(0, first - 1).join('\n').length + 1
-      const end = rows.slice(0, last).join('\n').length
-      const blocks = []
-      doc.forEach((node, pos, index) => {
-        const range = out.blocks[index]
-        if (range && range[0] <= end && range[1] > start) blocks.push([pos, pos + node.nodeSize])
-      })
-      if (blocks.length) {
-        meta = { blocks }
-        target = v.nodeDOM(blocks[0][0])
+      const totalRows = out.text.split('\n').length
+      if (!Number.isInteger(first) || !Number.isInteger(last) || first < 1 || last < first || first > totalRows) {
+        if (!text) {
+          toast(t('locate.noLine'))
+          return false
+        }
       }
     }
-    if (!meta) {
+    const match = findLocateMatch(doc, { text, lines, out })
+    if (!match) {
       toast(lines && !text ? t('locate.noText') : t('locate.notFound'))
       return false
     }
+
+    flashAlt = !flashAlt
+    const altSuffix = flashAlt ? ' mir-flash-alt' : ''
+    let meta = null
+    let target = null
+
+    if (match.kind === 'inline') {
+      meta = { from: match.from, to: match.to, cls: `mir-flash${altSuffix}` }
+      const node = v.domAtPos(match.from).node
+      target = node.nodeType === 1 ? node : node.parentElement
+    } else if (match.kind === 'code') {
+      meta = { blocks: [[match.pos, match.pos + match.nodeSize]], cls: `mir-flash-block${altSuffix}` }
+      const blockDom = v.nodeDOM(match.pos)
+      target = applyCodeLineFlashes(blockDom, match.lineStart, match.lineEnd, flashAlt) || blockDom
+    } else if (match.kind === 'blocks') {
+      meta = { blocks: match.blocks, cls: `mir-flash-block${altSuffix}` }
+      const firstBlockPos = match.blocks[0][0]
+      const blockDom = v.nodeDOM(firstBlockPos)
+      target = blockDom
+      // If a single line-range hit lands inside a fenced code_block, also flash matching CodeMirror lines
+      if (lines && out && match.blocks.length === 1) {
+        const node = doc.nodeAt(firstBlockPos)
+        if (node && (node.type.name === 'code_block' || node.type.name === 'codeBlock')) {
+          let blockIdx = -1
+          doc.forEach((_n, pos, index) => {
+            if (pos === firstBlockPos) blockIdx = index
+          })
+          const range = blockIdx >= 0 ? out.blocks[blockIdx] : null
+          if (range) {
+            const topLine = lineAt(out.text, range[0])
+            const [l1, l2 = l1] = String(lines).split('-').map(Number)
+            if (Number.isInteger(l1) && Number.isInteger(l2)) {
+              const lineTarget = applyCodeLineFlashes(blockDom, l1 - (topLine + 1), l2 - (topLine + 1), flashAlt)
+              if (lineTarget) target = lineTarget
+            }
+          }
+        }
+      }
+    }
+
     clearTimeout(locateClearTimer)
     v.dispatch(v.state.tr.setMeta(hlKey, meta))
     revealElement(v, target)
     locateClearTimer = setTimeout(() => {
+      clearCodeFlashes()
       if (!v.isDestroyed) v.dispatch(v.state.tr.setMeta(hlKey, null))
-    }, 1800)
+    }, 2500)
     return true
   }
 
@@ -1449,6 +1480,7 @@ export function createEditorPanel({
     clearTimeout(state.saveTimer)
     clearTimeout(state.dirtyTimer)
     clearTimeout(locateClearTimer)
+    clearCodeFlashes()
     offEvents()
     themeObserver?.disconnect()
     overlayRoot.removeEventListener('keydown', onOverlayKeyDown, true)
