@@ -10,6 +10,7 @@ import { Decoration, DecorationSet } from '@milkdown/kit/prose/view'
 
 import { $ } from './dom.js'
 import { iconSpark } from './icons.js'
+import { createBlockHandleMenu, defaultBlockHandlePlacement } from './block-menu.js'
 import { buildRightMdToolbar } from './toolbar-blocks.js'
 import { renderMermaidPreview } from './mermaid.js'
 import { Preserver, codeBlockLines, quoteLines, tableRowLines } from './preserve.js'
@@ -62,6 +63,14 @@ export function createEditor(ctx) {
   // The file the mounted document belongs to. Images resolve against it as they are drawn,
   // which is during mount, before app.path moves to the new file.
   let assetBase = ''
+  const blockMenu = createBlockHandleMenu({
+    getView: () => (app.crepe ? view() : null),
+    getContainer: () => document.body,
+    getScroller: () => $('#scroller'),
+    t,
+    classPrefix: 'mir',
+    positionedInContainer: false,
+  })
 
   function resolveAsset(url) {
     if (!url || /^(https?:|data:|blob:)/i.test(url) || !assetBase) return url
@@ -69,6 +78,7 @@ export function createEditor(ctx) {
   }
 
   async function mount(body, path) {
+    blockMenu.destroy()
     if (app.crepe) await app.crepe.destroy()
     assetBase = path
     $('#editor').innerHTML = ''
@@ -88,12 +98,23 @@ export function createEditor(ctx) {
           noResultText: t('code.noLanguage'),
           previewToggleText: (previewOnly) => (previewOnly ? t('mermaid.editSource') : t('mermaid.previewOnly')),
         },
+        [Crepe.Feature.BlockEdit]: {
+          blockHandle: {
+            getPlacement: (deriveCtx) => {
+              blockMenu.trackActive(deriveCtx)
+              return defaultBlockHandlePlacement(deriveCtx)
+            },
+          },
+        },
         [Crepe.Feature.Toolbar]: {
           buildToolbar: (builder) => {
             buildRightMdToolbar(builder, {
               t,
               quoteIcon: iconSpark().outerHTML,
-              onQuote: () => ctx.quote.open(),
+              onQuote: () => {
+                blockMenu.close()
+                ctx.quote.open()
+              },
             })
           },
         },

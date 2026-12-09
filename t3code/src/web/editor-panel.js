@@ -10,6 +10,7 @@ import { Plugin, PluginKey } from '@milkdown/kit/prose/state'
 import { Decoration, DecorationSet } from '@milkdown/kit/prose/view'
 
 import { iconClose, iconCode, iconFiles, iconOutline, iconSend, iconSettings, iconSpark } from '../../../web/src/icons.js'
+import { createBlockHandleMenu, defaultBlockHandlePlacement } from '../../../web/src/block-menu.js'
 import { buildRightMdToolbar } from '../../../web/src/toolbar-blocks.js'
 import { findLocateMatch } from '../../../web/src/locate-match.js'
 import { Preserver, codeBlockLines, lineAt, lineDiff, normLine, quoteLines, splitFrontmatter, tableRowLines } from '../../../web/src/preserve.js'
@@ -442,8 +443,18 @@ export function createEditorPanel({
     return transport.readAssetUrl(assetRoot, assetBase, url).catch(() => url)
   }
 
+  const blockMenu = createBlockHandleMenu({
+    getView: () => (state.crepe ? view() : null),
+    getContainer: () => overlayRoot,
+    getScroller: () => scrollerEl,
+    t,
+    classPrefix: 'rmd',
+    positionedInContainer: true,
+  })
+
   async function mountCrepe(body, filePath, rootDir) {
     mermaid.clear()
+    blockMenu.destroy()
     if (state.crepe) {
       await state.crepe.destroy().catch(() => {})
       state.crepe = null
@@ -469,12 +480,23 @@ export function createEditorPanel({
           noResultText: t('code.noLanguage'),
           previewToggleText: (previewOnly) => (previewOnly ? t('mermaid.editSource') : t('mermaid.previewOnly')),
         },
+        [Crepe.Feature.BlockEdit]: {
+          blockHandle: {
+            getPlacement: (deriveCtx) => {
+              blockMenu.trackActive(deriveCtx)
+              return defaultBlockHandlePlacement(deriveCtx)
+            },
+          },
+        },
         [Crepe.Feature.Toolbar]: {
           buildToolbar: (builder) => {
             buildRightMdToolbar(builder, {
               t,
               quoteIcon: iconSpark().outerHTML,
-              onQuote: () => openQuotePopover(),
+              onQuote: () => {
+                blockMenu.close()
+                openQuotePopover()
+              },
             })
           },
         },
@@ -614,6 +636,7 @@ export function createEditorPanel({
     btnSource.classList.toggle('on', state.sourceOpen)
     btnSource.setAttribute('aria-pressed', String(state.sourceOpen))
     if (state.sourceOpen) {
+      blockMenu.close()
       closeQuotePopover()
       renderSource()
     }
@@ -796,6 +819,7 @@ export function createEditorPanel({
     const prevSaved = sameFile ? state.savedText : null
     const scrollTop = scrollerEl.scrollTop
     if (!options.refresh) {
+      blockMenu.close()
       closeQuotePopover()
       closeFindBar()
     }
@@ -1616,6 +1640,7 @@ export function createEditorPanel({
     themeObserver?.disconnect()
     overlayRoot.removeEventListener('keydown', onOverlayKeyDown, true)
     document.removeEventListener('visibilitychange', onVisibility)
+    blockMenu.destroy()
     closeQuotePopover()
     closeFindBar()
     modalClose?.()
