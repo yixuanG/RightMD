@@ -11,6 +11,7 @@ import { Decoration, DecorationSet } from '@milkdown/kit/prose/view'
 
 import { iconClose, iconCode, iconFiles, iconOutline, iconSend, iconSettings, iconSpark } from '../../../web/src/icons.js'
 import { createBlockHandleMenu, defaultBlockHandlePlacement } from '../../../web/src/block-menu.js'
+import { useTableBreaks } from '../../../web/src/table-breaks.js'
 import { buildRightMdToolbar } from '../../../web/src/toolbar-blocks.js'
 import { findLocateMatch } from '../../../web/src/locate-match.js'
 import { Preserver, codeBlockLines, lineAt, lineDiff, normLine, quoteLines, splitFrontmatter, tableRowLines } from '../../../web/src/preserve.js'
@@ -502,6 +503,7 @@ export function createEditorPanel({
         },
       },
     })
+    useTableBreaks(crepe.editor)
     crepe.editor.use(highlightPlugin)
     crepe.on((l) => {
       l.updated(() => {

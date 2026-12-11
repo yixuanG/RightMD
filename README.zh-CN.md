@@ -158,7 +158,8 @@ echo "http://127.0.0.1:4517/?t=$(cat ~/.rightmd/token-4517)"
 | --- | --- |
 | `⌘L` / `Ctrl+L` | 引用选中的文字 |
 | `Enter` / `⌘Enter` | 在引用浮窗里：加入对话（或复制引用）/ 直接发送 |
-| `Shift+Enter` / `Esc` | 换行 / 关闭浮窗 |
+| `Shift+Enter` / `⌥Enter` | 在表格单元格内换行（`<br>`）；在引用浮窗里 `Shift+Enter` 换行 |
+| `Esc` | 关闭浮窗或弹窗 |
 | `⌘P` / `Ctrl+P` | 快速打开或新建文件 |
 | `⌘S` / `Ctrl+S` | 立即保存 |
 

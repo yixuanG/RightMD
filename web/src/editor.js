@@ -11,6 +11,7 @@ import { Decoration, DecorationSet } from '@milkdown/kit/prose/view'
 import { $ } from './dom.js'
 import { iconSpark } from './icons.js'
 import { createBlockHandleMenu, defaultBlockHandlePlacement } from './block-menu.js'
+import { useTableBreaks } from './table-breaks.js'
 import { buildRightMdToolbar } from './toolbar-blocks.js'
 import { renderMermaidPreview } from './mermaid.js'
 import { Preserver, codeBlockLines, quoteLines, tableRowLines } from './preserve.js'
@@ -120,6 +121,7 @@ export function createEditor(ctx) {
         },
       },
     })
+    useTableBreaks(crepe.editor)
     crepe.editor.use(highlightPlugin)
     crepe.on((l) => {
       l.updated(() => {

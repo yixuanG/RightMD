@@ -292,13 +292,17 @@ export function lineAt(text, offset) {
 }
 
 const MARKER = /^\s*(?:[#>]+|[*+-](?:\s+\[[ xX]\])?|\d+[.)]|\|)\s*/
-export const normLine = (l) =>
-  l
+const BR_TAG_RE = /<br\s*\/?\s*>/gi
+export const normLine = (l) => {
+  const stripped = l
     .replace(MARKER, '')
     .replace(/[*_`~|\\]/g, '')
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/\s+/g, ' ')
     .trim()
+  const withoutBr = stripped.replace(BR_TAG_RE, ' ').replace(/\s+/g, ' ').trim()
+  return withoutBr || stripped
+}
 
 // Source lines of the `nth` fenced code block inside block `idx`, when its body
 // is `code`: { open, first, close } (close is 0 for an unclosed fence). List and

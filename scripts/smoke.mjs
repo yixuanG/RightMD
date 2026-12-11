@@ -64,6 +64,14 @@ async function main() {
   await fs.writeFile(`${ROOT}/nested.md`, nested.join('\n'))
   await fs.writeFile(`${ROOT}/crlf.md`, ['---', 'a: 1', '---', '# H', '', '```python', 'c1 = "a"', 'c2 = "b"', 'c3 = "c"', '```', ''].join('\r\n'))
   await fs.writeFile(`${ROOT}/fence.md`, ['# Heading', '', 'Intro', '', '```js', 'A-->B', '```', ''].join('\n'))
+  await fs.writeFile(`${ROOT}/table-br.md`, [
+    '# Table BR', '',
+    '| H<br>Sub | Notes |',
+    '| :--- | :--- |',
+    '| 1. first<br>2. second | tail<br> |',
+    '| edit-cell | right |',
+    '',
+  ].join('\n'))
 
   const server = spawn(process.execPath, [path.join(REPO, 'server/index.mjs')], {
     cwd: REPO,
@@ -295,6 +303,47 @@ async function main() {
         const { app } = __mir
         const view = app.crepe.editor.action(ctx => ctx.get('editorView'))
         return app.savedText.includes('\\r\\n') && app.preserver.output(view.state.doc).text === app.savedText
+      })()`)
+
+    // Table <br> renders as real hardbreaks, Shift+Enter & Alt+Enter insert <br>,
+    // trailing <br> survives neighboring edits, and cross-cell Shift+Enter does not corrupt.
+    await evaluate(`__mir.openFile(${JSON.stringify(`${ROOT}/table-br.md`)})`)
+    await sleep(150)
+    checks.tableBrRender = await evaluate(`
+      (() => {
+        const tables = [...document.querySelectorAll('#editor .ProseMirror table')].filter(t => !t.closest('.drag-preview'))
+        const htmlBrs = tables.flatMap(t => [...t.querySelectorAll('span[data-type="html"]')]).filter(s => /<br/i.test(s.textContent || ''))
+        const realBrs = tables.flatMap(t => [...t.querySelectorAll('br[data-type="hardbreak"]')])
+        return htmlBrs.length === 0 && realBrs.length === 3
+      })()`)
+    checks.tableBrShortcuts = await evaluate(`
+      (() => {
+        const { app } = __mir
+        const view = app.crepe.editor.action(ctx => ctx.get('editorView'))
+        const cells = []
+        view.state.doc.descendants((n, pos) => {
+          if (n.type.name === 'table_cell') cells.push({ n, pos })
+        })
+        const editCell = cells.find(c => c.n.textContent === 'edit-cell')
+        const rightCell = cells.find(c => c.n.textContent === 'right')
+        // Cross-cell selection + Shift-Enter must be a safe no-op
+        const beforeCross = app.preserver.output(view.state.doc).text
+        view.focus()
+        view.dispatch(view.state.tr.setSelection(view.state.selection.constructor.create(view.state.doc, editCell.pos + 4, rightCell.pos + 4)))
+        view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, shiftKey: true, bubbles: true, cancelable: true }))
+        if (app.preserver.output(view.state.doc).text !== beforeCross) return 'cross-cell Shift-Enter mutated doc'
+        // Single-cell Shift+Enter + Alt+Enter inside edit-cell; verify trailing <br> in row 1 survives re-padding
+        view.dispatch(view.state.tr.setSelection(view.state.selection.constructor.create(view.state.doc, editCell.pos + 2 + 'edit-cell'.length)))
+        view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, shiftKey: true, bubbles: true, cancelable: true }))
+        view.dispatch(view.state.tr.insertText('line2-much-wider-to-repad-rows'))
+        view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, altKey: true, bubbles: true, cancelable: true }))
+        view.dispatch(view.state.tr.insertText('line3'))
+        const out = app.preserver.output(view.state.doc).text
+        if (!out.includes('H<br>Sub')) return 'header <br> lost: ' + out
+        if (!out.includes('1. first<br>2. second')) return 'body <br> lost: ' + out
+        if (!out.includes('tail<br>')) return 'trailing <br> lost: ' + out
+        if (!out.includes('edit-cell<br>line2-much-wider-to-repad-rows<br>line3')) return 'Shift/Alt-Enter serialization wrong: ' + out
+        return true
       })()`)
 
     // The address carries a ticket that lets another browser in ("Open in Chrome").

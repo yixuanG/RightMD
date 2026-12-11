@@ -4,6 +4,18 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/).
 
+## [0.4.2] - 2026-12-11
+
+### Changed
+
+- Moved block-type switching (Text, Heading 1–4, Bulleted list, Numbered list, To-do list, Code, Quote) out of the text-selection toolbar onto a Notion-style vertical menu triggered by clicking the left 6-dot block handle (`⠿`), keeping the selection toolbar inline-focused (#35).
+
+### Fixed
+
+- Fixed `<br>` / `<br/>` / `<br />` rendering inside GFM table cells and headers so line breaks render visually instead of as literal `<br>` text spans, and serialize cleanly back to `<br>` (preserving trailing and consecutive `<br>` tags across edits and re-padding).
+- Added WYSIWYG line-break shortcuts inside table cells and headers (`Shift+Enter` and `⌥Enter` / `Alt+Enter`) while keeping cross-cell selections and non-table shortcuts safe.
+- Fixed locate/quote matching across `<br>` line breaks inside table cells without breaking literal `` `<br>` `` lookups in paragraphs, tables, or code blocks.
+
 ## [0.4.1] - 2026-12-09
 
 ### Added

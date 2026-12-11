@@ -158,7 +158,8 @@ Open the printed URL once; the token is exchanged for a session cookie.
 | --- | --- |
 | `⌘L` / `Ctrl+L` | Quote the selection |
 | `Enter` / `⌘Enter` | In the quote popover: add to chat (or copy the reference) / send now |
-| `Shift+Enter` / `Esc` | New line / close the popover |
+| `Shift+Enter` / `⌥Enter` | New line inside a table cell (`<br>`); in the quote popover, `Shift+Enter` adds a new line |
+| `Esc` | Close the popover or dialog |
 | `⌘P` / `Ctrl+P` | Quick open or create a file |
 | `⌘S` / `Ctrl+S` | Save now |
 
