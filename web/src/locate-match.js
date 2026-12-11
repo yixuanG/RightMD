@@ -11,10 +11,12 @@ import { normLine } from './preserve.js'
 
 const MARKER = /^\s*(?:[#>]+|[*+-](?:\s+\[[ xX]\])?|\d+[.)]|\|)\s*/
 const STRIP_CHAR_RE = /[*_`~|\\]/
+const BR_TAG_AT_RE = /^<br\s*\/?\s*>/i
+const BR_ONLY_RE = /^<br\s*\/?\s*>$/i
 const TABLE_RULE = /^\s*\|?[\s:|-]*-[\s:|-]*$/
 const FENCE_LINE = /^\s*(?:`{3,}|~{3,})[\w-]*\s*$/
 
-function normalizeWithMap(raw, stripMarker = false) {
+function normalizeWithMap(raw, stripMarker = false, stripBr = true) {
   let start = 0
   if (stripMarker) {
     const m = MARKER.exec(raw)
@@ -26,6 +28,20 @@ function normalizeWithMap(raw, stripMarker = false) {
   let i = start
   while (i < raw.length) {
     const ch = raw[i]
+    if (stripBr && ch === '<') {
+      const brMatch = BR_TAG_AT_RE.exec(raw.slice(i))
+      if (brMatch) {
+        const wsStart = i
+        i += brMatch[0].length
+        while (i < raw.length && /\s/.test(raw[i])) i++
+        if (norm.length > 0 && norm[norm.length - 1] !== ' ') {
+          norm += ' '
+          starts.push(wsStart)
+          ends.push(i)
+        }
+        continue
+      }
+    }
     if (STRIP_CHAR_RE.test(ch)) {
       i++
       continue
@@ -65,8 +81,9 @@ export function findNormalizedSpan(rawText, needle, { fromEnd = false, rawNeedle
   const want = normLine(String(needle || ''))
   if (!want) return null
 
+  const stripBr = !BR_ONLY_RE.test(want)
   for (const stripMarker of [false, true]) {
-    const { norm, starts, ends } = normalizeWithMap(rawText, stripMarker)
+    const { norm, starts, ends } = normalizeWithMap(rawText, stripMarker, stripBr)
     const at = fromEnd ? norm.lastIndexOf(want) : norm.indexOf(want)
     if (at >= 0) {
       return { start: starts[at], end: ends[at + want.length - 1] }
