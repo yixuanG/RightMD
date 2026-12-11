@@ -400,6 +400,157 @@ describe('composer: createComposerBridge stageQuote lifecycle', () => {
       `Before [doc.md L3 to L5](t3-context://v1/review-comment/review-comment_${res.id}) make concise after`,
     )
   })
+
+  it('pairs each chip with its own note on a separate line across multiple Add-to-chat quotes (never scrambles chips and notes)', async () => {
+    // Reproduces real T3 Code draftStore.addReviewComment behavior:
+    // - When insertAtCaret !== false, T3's TipTap insertion handler inserts at a stale React
+    //   cursor (`staleCaret`), which after Quote 1's `setPrompt` stays right after chip 1
+    //   (before note 1), cramming chips 1/2/3 together and pushing notes 3/2/1 to the end.
+    // - When insertAtCaret === false, T3 appends cleanly at prompt.length via HY() with no
+    //   leading space after `\n`.
+    const recordedOptions = []
+    let staleCaret = 0
+    const state = {
+      draft: { prompt: '', reviewComments: [] },
+      getComposerDraft() {
+        return state.draft
+      },
+      addReviewComment(_target, comment, opts = {}) {
+        recordedOptions.push(opts)
+        const token = `[${comment.filePath} ${comment.rangeLabel}](t3-context://v1/review-comment/review-comment_${comment.id})`
+        const cur = state.draft.prompt
+        const useCaret = opts.appendReference !== false && opts.insertAtCaret !== false
+        let nextPrompt
+        if (useCaret) {
+          const pos = Math.max(0, Math.min(cur.length, staleCaret))
+          const lead = pos > 0 && !/\s/.test(cur[pos - 1]) ? ' ' : ''
+          const ins = `${lead}${token} `
+          nextPrompt = `${cur.slice(0, pos)}${ins}${cur.slice(pos)}`
+          staleCaret = pos + ins.length
+        } else {
+          const lead = cur.length > 0 && !/\s/.test(cur[cur.length - 1]) ? ' ' : ''
+          nextPrompt = `${cur}${lead}${token} `
+        }
+        state.draft = {
+          ...state.draft,
+          prompt: nextPrompt,
+          reviewComments: [...state.draft.reviewComments.filter((c) => c.id !== comment.id), comment],
+        }
+      },
+      setPrompt(_target, prompt) {
+        // Real T3 Code setPrompt updates Zustand without advancing TipTap's React cursor state
+        state.draft = { ...state.draft, prompt }
+      },
+    }
+    const bridge = createComposerBridge(
+      { dom: { composer: () => null } },
+      {
+        getT3: () => ({ draftStore: { getState: () => state, subscribe: () => () => {} } }),
+        getThread: () => ({ draftTarget: { environmentId: 'e1', threadId: 't1' } }),
+        t: (k) => k,
+      },
+    )
+
+    const q1 = await bridge.stageQuote({
+      absPath: '/repo/doc.md',
+      rel: 'doc.md',
+      text: 'First passage',
+      prompt: '批注1',
+      lines: '1-2',
+      mode: 'insert',
+    })
+    const q2 = await bridge.stageQuote({
+      absPath: '/repo/doc.md',
+      rel: 'doc.md',
+      text: 'Second passage',
+      prompt: '批注2',
+      lines: '10',
+      mode: 'insert',
+    })
+    const q3 = await bridge.stageQuote({
+      absPath: '/repo/doc.md',
+      rel: 'doc.md',
+      text: 'Third passage',
+      prompt: '批注3',
+      lines: '25-28',
+      mode: 'insert',
+    })
+
+    // Must always use insertAtCaret: false so stale TipTap cursor never jams chips together
+    assert.deepEqual(recordedOptions, [
+      { appendReference: true, insertAtCaret: false },
+      { appendReference: true, insertAtCaret: false },
+      { appendReference: true, insertAtCaret: false },
+    ])
+
+    assert.equal(state.draft.reviewComments.length, 3)
+    const lines = state.draft.prompt.trimEnd().split('\n')
+    assert.equal(lines.length, 3, `expected 3 lines, got: ${JSON.stringify(state.draft.prompt)}`)
+    assert.equal(lines[0], `[doc.md L1 to L2](t3-context://v1/review-comment/review-comment_${q1.id}) 批注1`)
+    assert.equal(lines[1], `[doc.md L10](t3-context://v1/review-comment/review-comment_${q2.id}) 批注2`)
+    assert.equal(lines[2], `[doc.md L25 to L28](t3-context://v1/review-comment/review-comment_${q3.id}) 批注3`)
+
+    // Adding a quote without note, then a quote with trailing newline+spaces, never creates blank lines
+    const q4 = await bridge.stageQuote({
+      absPath: '/repo/doc.md',
+      rel: 'doc.md',
+      text: 'Fourth passage',
+      prompt: '',
+      lines: '30',
+      mode: 'insert',
+    })
+    state.setPrompt({ environmentId: 'e1', threadId: 't1' }, `${state.draft.prompt}\n   `)
+    const q5 = await bridge.stageQuote({
+      absPath: '/repo/doc.md',
+      rel: 'doc.md',
+      text: 'Fifth passage',
+      prompt: '批注5',
+      lines: '40',
+      mode: 'insert',
+    })
+    const allLines = state.draft.prompt.trimEnd().split('\n')
+    assert.equal(allLines.length, 5, `expected 5 lines without extra blank lines, got: ${JSON.stringify(state.draft.prompt)}`)
+    assert.equal(allLines[3], `[doc.md L30](t3-context://v1/review-comment/review-comment_${q4.id})`)
+    assert.equal(allLines[4], `[doc.md L40](t3-context://v1/review-comment/review-comment_${q5.id}) 批注5`)
+
+    // Whitespace-only prompt is cleared before the first quote; pre-existing user text gets a newline separator
+    state.setPrompt({ environmentId: 'e1', threadId: 't1' }, '   ')
+    const qWs = await bridge.stageQuote({
+      absPath: '/repo/doc.md',
+      rel: 'doc.md',
+      text: 'After whitespace',
+      prompt: '批注A',
+      lines: '50',
+      mode: 'insert',
+    })
+    assert.equal(
+      state.draft.prompt,
+      `[doc.md L50](t3-context://v1/review-comment/review-comment_${qWs.id}) 批注A `,
+    )
+
+    state.setPrompt({ environmentId: 'e1', threadId: 't1' }, '请修改以下两处：  ')
+    const qPre1 = await bridge.stageQuote({
+      absPath: '/repo/doc.md',
+      rel: 'doc.md',
+      text: 'First after intro',
+      prompt: '批注B',
+      lines: '60',
+      mode: 'insert',
+    })
+    const qPre2 = await bridge.stageQuote({
+      absPath: '/repo/doc.md',
+      rel: 'doc.md',
+      text: 'Second after intro',
+      prompt: '批注C',
+      lines: '70',
+      mode: 'insert',
+    })
+    assert.deepEqual(state.draft.prompt.trimEnd().split('\n'), [
+      '请修改以下两处：',
+      `[doc.md L60](t3-context://v1/review-comment/review-comment_${qPre1.id}) 批注B`,
+      `[doc.md L70](t3-context://v1/review-comment/review-comment_${qPre2.id}) 批注C`,
+    ])
+  })
 })
 
 describe('side-chat routing: subscribeOpenFile, overlay origin tracking, and isolated side-chat staging/sending', () => {

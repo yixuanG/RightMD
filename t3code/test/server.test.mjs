@@ -275,7 +275,7 @@ test('runs cleanly inside real t3code-extensions t3xCreateServerHost over Unix s
     await fsp.writeFile(path.join(dir, fileRel), code)
     await fsp.writeFile(
       path.join(dir, 'index.json'),
-      JSON.stringify({ version: 1, lang: 'zh', extensions: [{ id: 'rightmd', version: '0.4.2', file: fileRel, sha256 }] }),
+      JSON.stringify({ version: 1, lang: 'zh', extensions: [{ id: 'rightmd', version: '0.4.3', file: fileRel, sha256 }] }),
     )
 
     const host = t3xCreateServerHost({ dir, log: { info() {}, error() {} } })
