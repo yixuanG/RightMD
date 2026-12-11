@@ -203,8 +203,8 @@ export function createComposerBridge(host, { getT3, getThread, getQuoteTarget, o
   }
 
   // Splices the user's instruction immediately after the newly inserted review-comment
-  // chip token in Zustand's draft.prompt so mid-prompt caret position is preserved and
-  // TipTap + React's useLayoutEffect / useEffect (J.current) stay single-source-of-truth.
+  // chip token in Zustand's draft.prompt so TipTap + React's useLayoutEffect / useEffect
+  // stay single-source-of-truth with each quote chip paired directly with its own note.
   function insertInstructionText(draftTarget, commentId, instruction) {
     const trimmed = String(instruction || '').trim()
     if (!trimmed) return
@@ -357,9 +357,28 @@ export function createComposerBridge(host, { getT3, getThread, getQuoteTarget, o
       targetRef: target.ref || null,
     })
 
+    // Place each subsequent quote on its own line and append at the end of draft.prompt
+    // (`insertAtCaret: false`) instead of invoking T3's TipTap caret handler (`insertAtCaret: true`).
+    // Why: `insertInstructionText` updates Zustand via `setPrompt` without advancing T3's
+    // internal React cursor state, so `insertAtCaret: true` leaves the caret stuck right after
+    // the 1st chip (before its note) and jams the 2nd/3rd chips next to the 1st chip while
+    // pushing all notes together to the end.
+    const prevPrompt = String(getDraft(draftTarget)?.prompt ?? '')
+    if (/\S/.test(prevPrompt)) {
+      const trimmedTail = prevPrompt.replace(/[ \t]+$/, '')
+      const nextPrefix = trimmedTail.endsWith('\n')
+        ? trimmedTail.replace(/[ \t]+(?=\n+$)/, '')
+        : `${trimmedTail}\n`
+      if (nextPrefix !== prevPrompt) {
+        store.getState().setPrompt(draftTarget, nextPrefix)
+      }
+    } else if (prevPrompt.length > 0) {
+      store.getState().setPrompt(draftTarget, '')
+    }
+
     store.getState().addReviewComment(draftTarget, comment, {
       appendReference: true,
-      insertAtCaret: true,
+      insertAtCaret: false,
     })
 
     if (prompt && prompt.trim()) {

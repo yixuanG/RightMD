@@ -4,6 +4,12 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/).
 
+## [0.4.3] - 2026-12-11
+
+### Fixed
+
+- Fixed multi-quote "Add to chat" ordering in T3 Code Extensions: staging multiple quotes with notes now appends each citation chip paired with its own note on a separate line (`insertAtCaret: false` with clean newline separation) instead of inserting subsequent chips at a stale TipTap cursor right after the first chip and scrambling chips and notes together.
+
 ## [0.4.2] - 2026-12-11
 
 ### Changed
