@@ -425,6 +425,96 @@ button.primary:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .milkdown .ProseMirror h3 { font-size: calc(var(--doc-size) * 18 / 15); }
 .milkdown .ProseMirror p { margin: 6px 0; }
 .milkdown .ProseMirror table { font-size: calc(var(--doc-size) * 14 / 15); }
+:root[data-rmd-col-resizing='true'],
+:root[data-rmd-col-resizing='true'] * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+.milkdown .milkdown-table-block .line-handle[data-role='y-line-drag-handle'][data-show='false']:not([data-rmd-resizing='true']) {
+  pointer-events: none;
+}
+.milkdown .milkdown-table-block .line-handle[data-role='y-line-drag-handle'][data-rmd-resize='true'],
+.milkdown .milkdown-table-block .line-handle[data-role='y-line-drag-handle'][data-rmd-resizing='true'] {
+  cursor: col-resize;
+  z-index: 25;
+}
+.milkdown .milkdown-table-block .line-handle[data-role='y-line-drag-handle'][data-rmd-resize='true'] .add-button,
+.milkdown .milkdown-table-block .line-handle[data-role='y-line-drag-handle'][data-rmd-resizing='true'] .add-button {
+  z-index: 2;
+}
+.milkdown .milkdown-table-block .line-handle[data-role='y-line-drag-handle'][data-rmd-resize='true']::before,
+.milkdown .milkdown-table-block .line-handle[data-role='y-line-drag-handle'][data-rmd-resizing='true']::before {
+  content: '';
+  position: absolute;
+  top: 10px;
+  bottom: 0;
+  left: -5px;
+  right: -5px;
+  cursor: col-resize;
+}
+.milkdown .milkdown-table-block .line-handle[data-role='y-line-drag-handle'][data-rmd-resize='true']:hover::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -0.5px;
+  width: 2px;
+  background: var(--crepe-color-primary);
+  pointer-events: none;
+}
+.milkdown .milkdown-table-block .line-handle[data-role='y-line-drag-handle'][data-rmd-resizing='true']::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -1px;
+  width: 3px;
+  background: var(--crepe-color-primary);
+  pointer-events: none;
+}
+.milkdown .milkdown-table-block .line-handle[data-role='y-line-drag-handle'][data-rmd-resizing='true'] {
+  opacity: 1 !important;
+  pointer-events: auto !important;
+}
+.milkdown .milkdown-table-block .line-handle[data-role='y-line-drag-handle'][data-rmd-resizing='true'] .add-button {
+  opacity: 0;
+  pointer-events: none;
+}
+.milkdown .milkdown-table-block table.children[data-rmd-custom-widths='true'] th,
+.milkdown .milkdown-table-block table.children[data-rmd-custom-widths='true'] td {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.milkdown .milkdown-table-block table.children[data-rmd-custom-widths='true'] th img,
+.milkdown .milkdown-table-block table.children[data-rmd-custom-widths='true'] td img {
+  max-width: 100%;
+  height: auto;
+}
+.milkdown .milkdown-table-block table.children[data-rmd-custom-widths='true'] th code,
+.milkdown .milkdown-table-block table.children[data-rmd-custom-widths='true'] td code {
+  max-width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.milkdown .milkdown-table-block table.children[data-rmd-custom-widths='true'] th span[data-type='math_inline'],
+.milkdown .milkdown-table-block table.children[data-rmd-custom-widths='true'] td span[data-type='math_inline'],
+.milkdown .milkdown-table-block table.children[data-rmd-custom-widths='true'] th .katex,
+.milkdown .milkdown-table-block table.children[data-rmd-custom-widths='true'] td .katex,
+.milkdown .milkdown-table-block table.children[data-rmd-custom-widths='true'] th math,
+.milkdown .milkdown-table-block table.children[data-rmd-custom-widths='true'] td math {
+  display: inline-block;
+  vertical-align: middle;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.milkdown .milkdown-table-block table.children[data-rmd-custom-widths='true'] th .katex-display,
+.milkdown .milkdown-table-block table.children[data-rmd-custom-widths='true'] td .katex-display {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
 @media (max-width: 560px) {
   .milkdown .ProseMirror { padding: 20px 20px 40px 44px !important; }
   .milkdown .milkdown-block-handle { flex-direction: column; }

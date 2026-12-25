@@ -12,6 +12,7 @@ import { $ } from './dom.js'
 import { iconSpark } from './icons.js'
 import { createBlockHandleMenu, defaultBlockHandlePlacement } from './block-menu.js'
 import { useTableBreaks } from './table-breaks.js'
+import { resetTableWidths, useTableWidths } from './table-widths.js'
 import { buildRightMdToolbar } from './toolbar-blocks.js'
 import { renderMermaidPreview } from './mermaid.js'
 import { Preserver, codeBlockLines, quoteLines, tableRowLines } from './preserve.js'
@@ -122,6 +123,9 @@ export function createEditor(ctx) {
       },
     })
     useTableBreaks(crepe.editor)
+    useTableWidths(crepe.editor, {
+      getResizeTitle: () => t('table.resizeTitle'),
+    })
     crepe.editor.use(highlightPlugin)
     crepe.on((l) => {
       l.updated(() => {
@@ -135,7 +139,8 @@ export function createEditor(ctx) {
     return crepe
   }
 
-  function replace(body) {
+  function replace(body, { resetWidths = false } = {}) {
+    if (resetWidths && app.crepe) resetTableWidths(view())
     app.crepe.editor.action(replaceAll(body))
   }
 
