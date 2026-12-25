@@ -4,6 +4,14 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/).
 
+## [0.4.4] - 2026-12-25
+
+### Added
+
+- Added session-only, proportional Markdown table column drag-resizing in both standalone RightMD and the T3 Code Extensions plugin (`web/src/table-widths.js`): drag any internal column divider below the `+` add-column button to redistribute widths between adjacent columns while keeping total table width at 100%, press `Esc` mid-drag to cancel, or double-click an internal divider to reset the table to equal widths.
+- Preserves untouched tables at their default equal-width layout without mutating ProseMirror document state, undo history, dirty state, or `.md` source bytes; resets automatically on file switch or reload while surviving typing, `locate()` flash highlights, row/column drag-and-drop, column add/delete with `⌘Z` undo, and live external AI edits (`replaceAll`).
+- Added narrow-column overflow protection for long URLs, inline code, images, and inline KaTeX / MathML formulas (`span[data-type="math_inline"]`).
+
 ## [0.4.3] - 2026-12-11
 
 ### Fixed
