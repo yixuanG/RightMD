@@ -68,7 +68,7 @@ export function createFiles(ctx) {
     try {
       // The code editor inside a code block counts a line break as one character.
       const body = splitFrontmatter(file.content).body.replace(/\r\n/g, '\n')
-      if (sameFile) ctx.editor.replace(body)
+      if (sameFile) ctx.editor.replace(body, { resetWidths: !options.refresh })
       else await ctx.editor.mount(body, file.path)
       app.preserver = app.preserver && sameFile ? app.preserver : ctx.editor.makePreserver()
       app.preserver.rebase(file.content, ctx.editor.view().state.doc)

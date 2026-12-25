@@ -161,7 +161,7 @@ async function listMarkdownFiles(rootDir) {
   return out
 }
 
-export function createServerCore({ version = '0.4.3', lang = () => 'en', log = () => {} } = {}) {
+export function createServerCore({ version = '0.4.4', lang = () => 'en', log = () => {} } = {}) {
   const sessionId = crypto.randomUUID()
   let disposed = false
 

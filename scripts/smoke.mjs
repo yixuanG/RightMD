@@ -72,6 +72,14 @@ async function main() {
     '| edit-cell | right |',
     '',
   ].join('\n'))
+  await fs.writeFile(`${ROOT}/table-resize.md`, [
+    '# Table Resize', '',
+    '| Role | Owner | Description |',
+    '| :--- | :--- | :--- |',
+    '| Lead | Alice | Long description with https://example.com/very/long/unbreakable/url/segment and `inline_code_token_without_spaces` |',
+    '| QA | Bob | Verifies locate flash and drag resize |',
+    '',
+  ].join('\n'))
 
   const server = spawn(process.execPath, [path.join(REPO, 'server/index.mjs')], {
     cwd: REPO,
@@ -345,6 +353,238 @@ async function main() {
         if (!out.includes('edit-cell<br>line2-much-wider-to-repad-rows<br>line3')) return 'Shift/Alt-Enter serialization wrong: ' + out
         return true
       })()`)
+
+    // Table column drag-resize: proportional, zero doc/dirty mutation, Esc cancel,
+    // survives locate flash, + add-col still works & reconciles, dblclick resets,
+    // and switching files resets session-only widths.
+    await evaluate(`__mir.openFile(${JSON.stringify(`${ROOT}/table-resize.md`)})`)
+    await sleep(200)
+    const tableInitial = await evaluate(`(() => {
+      const tbl = [...document.querySelectorAll('#editor .ProseMirror table.children')].find(t => !t.closest('.drag-preview'))
+      const cells = [...tbl.querySelectorAll('tbody tr:first-child > *')]
+      const rects = cells.map(c => c.getBoundingClientRect())
+      return {
+        hasColgroup: !!tbl.querySelector('colgroup[data-rightmd-colgroup="true"]'),
+        hasCustomAttr: tbl.hasAttribute('data-rmd-custom-widths'),
+        widths: rects.map(r => Math.round(r.width)),
+        outerLeft: { x: rects[0].left + 1, y: rects[0].top + rects[0].height / 2 },
+        divider0: { x: rects[0].right, y: rects[0].top + rects[0].height / 2 + 12 },
+        outerRight: { x: rects[2].right - 1, y: rects[2].top + rects[2].height / 2 },
+      }
+    })()`)
+
+    // Outer left edge must NOT activate resize
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: tableInitial.outerLeft.x, y: tableInitial.outerLeft.y })
+    await sleep(100)
+    const outerLeftResize = await evaluate(`document.querySelector('.milkdown-table-block [data-role="y-line-drag-handle"]')?.dataset.rmdResize`)
+
+    // Hover internal divider 0 -> y-line-drag-handle activates resize
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: tableInitial.divider0.x, y: tableInitial.divider0.y })
+    await sleep(120)
+    const divider0Ready = await evaluate(`(() => {
+      const h = document.querySelector('.milkdown-table-block [data-role="y-line-drag-handle"]')
+      const r = h.getBoundingClientRect()
+      return { show: h.dataset.show, resize: h.dataset.rmdResize, x: r.left + r.width / 2, y: r.top + Math.max(24, r.height / 2) }
+    })()`)
+
+    // Drag divider 0 right by +110px using real pointer/mouse input
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1, x: divider0Ready.x, y: divider0Ready.y })
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', button: 'left', buttons: 1, x: divider0Ready.x + 55, y: divider0Ready.y })
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', button: 'left', buttons: 1, x: divider0Ready.x + 110, y: divider0Ready.y })
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', buttons: 0, clickCount: 1, x: divider0Ready.x + 110, y: divider0Ready.y })
+    await sleep(150)
+
+    const afterDrag = await evaluate(`(() => {
+      const tbl = [...document.querySelectorAll('#editor .ProseMirror table.children')].find(t => !t.closest('.drag-preview'))
+      const cells = [...tbl.querySelectorAll('tbody tr:first-child > *')]
+      const colgroup = tbl.querySelector(':scope > colgroup[data-rightmd-colgroup="true"]')
+      const tbody = tbl.querySelector(':scope > tbody')
+      const view = __mir.app.crepe.editor.action(ctx => ctx.get('editorView'))
+      const out = __mir.app.preserver.output(view.state.doc).text
+      return {
+        hasColgroup: !!colgroup,
+        colgroupBeforeTbody: !!colgroup && colgroup.nextElementSibling === tbody,
+        widths: cells.map(c => Math.round(c.getBoundingClientRect().width)),
+        colStyles: colgroup ? [...colgroup.children].map(c => c.style.width) : [],
+        dirty: __mir.app.dirty,
+        byteExact: out === __mir.app.savedText,
+        isCellSelection: view.state.selection.constructor.name === 'CellSelection',
+      }
+    })()`)
+
+    // Escape mid-drag must cancel and restore widths
+    const escDragStart = await evaluate(`(() => {
+      const tbl = [...document.querySelectorAll('#editor .ProseMirror table.children')].find(t => !t.closest('.drag-preview'))
+      const c0 = tbl.querySelector('tbody tr:first-child > *:first-child').getBoundingClientRect()
+      return { x: c0.right, y: c0.top + c0.height / 2 + 12 }
+    })()`)
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: escDragStart.x, y: escDragStart.y })
+    await sleep(120)
+    const escHandle = await evaluate(`(() => {
+      const h = document.querySelector('.milkdown-table-block [data-role="y-line-drag-handle"]')
+      const r = h.getBoundingClientRect()
+      return { x: r.left + r.width / 2, y: r.top + Math.max(24, r.height / 2) }
+    })()`)
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1, x: escHandle.x, y: escHandle.y })
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', button: 'left', buttons: 1, x: escHandle.x - 90, y: escHandle.y })
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', buttons: 0, clickCount: 1, x: escHandle.x - 90, y: escHandle.y })
+    await sleep(120)
+    const afterEsc = await evaluate(`(() => {
+      const tbl = [...document.querySelectorAll('#editor .ProseMirror table.children')].find(t => !t.closest('.drag-preview'))
+      return [...tbl.querySelectorAll('tbody tr:first-child > *')].map(c => Math.round(c.getBoundingClientRect().width))
+    })()`)
+
+    // Locate flash on the table must preserve custom colgroup widths
+    await evaluate(`window.__mir.locate('Verifies locate flash and drag resize', '')`)
+    await sleep(180)
+    const afterLocate = await evaluate(`(() => {
+      const tbl = [...document.querySelectorAll('#editor .ProseMirror table.children')].find(t => !t.closest('.drag-preview'))
+      return {
+        hasFlash: !!document.querySelector('.mir-flash, .mir-flash-block'),
+        hasColgroup: !!tbl.querySelector(':scope > colgroup[data-rightmd-colgroup="true"]'),
+        widths: [...tbl.querySelectorAll('tbody tr:first-child > *')].map(c => Math.round(c.getBoundingClientRect().width)),
+      }
+    })()`)
+
+    // Double-click internal divider resets widths to default
+    const dblPos = await evaluate(`(() => {
+      const tbl = [...document.querySelectorAll('#editor .ProseMirror table.children')].find(t => !t.closest('.drag-preview'))
+      const c0 = tbl.querySelector('tbody tr:first-child > *:first-child').getBoundingClientRect()
+      return { x: c0.right, y: c0.top + c0.height / 2 + 12 }
+    })()`)
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: dblPos.x, y: dblPos.y })
+    await sleep(120)
+    const dblHandle = await evaluate(`(() => {
+      const h = document.querySelector('.milkdown-table-block [data-role="y-line-drag-handle"]')
+      const r = h.getBoundingClientRect()
+      return { x: r.left + r.width / 2, y: r.top + Math.max(24, r.height / 2) }
+    })()`)
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1, x: dblHandle.x, y: dblHandle.y })
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', buttons: 0, clickCount: 1, x: dblHandle.x, y: dblHandle.y })
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', buttons: 1, clickCount: 2, x: dblHandle.x, y: dblHandle.y })
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', buttons: 0, clickCount: 2, x: dblHandle.x, y: dblHandle.y })
+    await sleep(120)
+    const afterReset = await evaluate(`(() => {
+      const tbl = [...document.querySelectorAll('#editor .ProseMirror table.children')].find(t => !t.closest('.drag-preview'))
+      return {
+        hasColgroup: !!tbl.querySelector(':scope > colgroup[data-rightmd-colgroup="true"]'),
+        hasCustomAttr: tbl.hasAttribute('data-rmd-custom-widths'),
+        widths: [...tbl.querySelectorAll('tbody tr:first-child > *')].map(c => Math.round(c.getBoundingClientRect().width)),
+      }
+    })()`)
+
+    // Dragging out and back to original position on an untouched table must leave it untouched (no <colgroup>)
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: tableInitial.divider0.x, y: tableInitial.divider0.y })
+    await sleep(120)
+    const bounceHandle = await evaluate(`(() => {
+      const h = document.querySelector('.milkdown-table-block [data-role="y-line-drag-handle"]')
+      const r = h.getBoundingClientRect()
+      return { x: r.left + r.width / 2, y: r.top + Math.max(24, r.height / 2) }
+    })()`)
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1, x: bounceHandle.x, y: bounceHandle.y })
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', button: 'left', buttons: 1, x: bounceHandle.x + 50, y: bounceHandle.y })
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', button: 'left', buttons: 1, x: bounceHandle.x, y: bounceHandle.y })
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', buttons: 0, clickCount: 1, x: bounceHandle.x, y: bounceHandle.y })
+    await sleep(100)
+    const afterBounce = await evaluate(`(() => {
+      const tbl = [...document.querySelectorAll('#editor .ProseMirror table.children')].find(t => !t.closest('.drag-preview'))
+      return { hasColgroup: !!tbl.querySelector(':scope > colgroup[data-rightmd-colgroup="true"]'), hasCustomAttr: tbl.hasAttribute('data-rmd-custom-widths') }
+    })()`)
+
+    // Clicking the + add-button on y-line-drag-handle with a REAL mouse click still inserts a column cleanly
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: tableInitial.divider0.x, y: tableInitial.divider0.y })
+    await sleep(120)
+    const addBtnPt = await evaluate(`(() => {
+      const btn = document.querySelector('.milkdown-table-block [data-role="y-line-drag-handle"] .add-button')
+      const r = btn.getBoundingClientRect()
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+    })()`)
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: addBtnPt.x, y: addBtnPt.y })
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1, x: addBtnPt.x, y: addBtnPt.y })
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', buttons: 0, clickCount: 1, x: addBtnPt.x, y: addBtnPt.y })
+    await sleep(120)
+    const addColCount = await evaluate(`(() => {
+      const tbl = [...document.querySelectorAll('#editor .ProseMirror table.children')].find(t => !t.closest('.drag-preview'))
+      return tbl.querySelectorAll('tbody tr:first-child > *').length
+    })()`)
+
+    // Inserting a brand-new table above while dragging must transfer the drag onto the
+    // shifted original table and leave the newly inserted table untouched (equal widths).
+    await evaluate(`__mir.openFile(${JSON.stringify(`${ROOT}/table-resize.md`)})`)
+    await sleep(180)
+    const midInsertPt = await evaluate(`(() => {
+      const tbl = [...document.querySelectorAll('#editor .ProseMirror table.children')].find(t => !t.closest('.drag-preview'))
+      const r = tbl.querySelector('tbody tr:first-child > *:first-child').getBoundingClientRect()
+      return { x: r.right, y: r.top + r.height / 2 + 12 }
+    })()`)
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: midInsertPt.x, y: midInsertPt.y })
+    await sleep(120)
+    const midInsertHandle = await evaluate(`(() => {
+      const h = document.querySelector('.milkdown-table-block [data-role="y-line-drag-handle"]')
+      const r = h.getBoundingClientRect()
+      return { x: r.left + r.width / 2, y: r.top + Math.max(24, r.height / 2) }
+    })()`)
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1, x: midInsertHandle.x, y: midInsertHandle.y })
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', button: 'left', buttons: 1, x: midInsertHandle.x + 110, y: midInsertHandle.y })
+    await fs.writeFile(`${ROOT}/table-resize.md`, [
+      '# Table Resize', '',
+      '| InsertedA | InsertedB | InsertedC |',
+      '| :--- | :--- | :--- |',
+      '| x1 | x2 | x3 |', '',
+      '| Role | Owner | Description |',
+      '| :--- | :--- | :--- |',
+      '| Lead | Alice | Long description with https://example.com/very/long/unbreakable/url/segment and `inline_code_token_without_spaces` |',
+      '| QA | Bob | Verifies locate flash and drag resize |', '',
+    ].join('\n'))
+    await sleep(900)
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', button: 'left', buttons: 1, x: midInsertHandle.x + 140, y: midInsertHandle.y })
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', buttons: 0, clickCount: 1, x: midInsertHandle.x + 140, y: midInsertHandle.y })
+    await sleep(120)
+    const afterMidInsertAbove = await evaluate(`(() => {
+      const tbls = [...document.querySelectorAll('#editor .ProseMirror table.children')].filter(t => !t.closest('.drag-preview'))
+      return tbls.map(t => ({
+        firstHeader: t.querySelector('tbody tr:first-child > *:first-child')?.textContent.trim(),
+        hasColgroup: !!t.querySelector(':scope > colgroup[data-rightmd-colgroup="true"]'),
+        widths: [...t.querySelectorAll('tbody tr:first-child > *')].map(c => Math.round(c.getBoundingClientRect().width)),
+      }))
+    })()`)
+
+    checks.tableColResize =
+      !tableInitial.hasColgroup &&
+      !tableInitial.hasCustomAttr &&
+      outerLeftResize !== 'true' &&
+      divider0Ready.show === 'true' &&
+      divider0Ready.resize === 'true' &&
+      afterDrag.hasColgroup &&
+      afterDrag.colgroupBeforeTbody &&
+      afterDrag.byteExact &&
+      !afterDrag.dirty &&
+      !afterDrag.isCellSelection &&
+      afterDrag.widths[0] > tableInitial.widths[0] + 70 &&
+      afterDrag.widths[1] < tableInitial.widths[1] - 70 &&
+      Math.abs(afterDrag.widths[2] - tableInitial.widths[2]) <= 3 &&
+      Math.abs(afterEsc[0] - afterDrag.widths[0]) <= 2 &&
+      afterLocate.hasFlash &&
+      afterLocate.hasColgroup &&
+      Math.abs(afterLocate.widths[0] - afterDrag.widths[0]) <= 2 &&
+      !afterReset.hasColgroup &&
+      !afterReset.hasCustomAttr &&
+      Math.abs(afterReset.widths[0] - tableInitial.widths[0]) <= 3 &&
+      !afterBounce.hasColgroup &&
+      !afterBounce.hasCustomAttr &&
+      addColCount === 4 &&
+      afterMidInsertAbove.length === 2 &&
+      afterMidInsertAbove[0].firstHeader === 'InsertedA' &&
+      !afterMidInsertAbove[0].hasColgroup &&
+      afterMidInsertAbove[1].firstHeader === 'Role' &&
+      afterMidInsertAbove[1].hasColgroup &&
+      afterMidInsertAbove[1].widths[0] > afterMidInsertAbove[0].widths[0] + 90
+    if (!checks.tableColResize) {
+      console.log('tableColResize:', JSON.stringify({
+        tableInitial, outerLeftResize, divider0Ready, afterDrag, afterEsc, afterLocate, afterReset, afterBounce, addColCount, afterMidInsertAbove,
+      }))
+    }
 
     // The address carries a ticket that lets another browser in ("Open in Chrome").
     checks.openLink = await evaluate(`

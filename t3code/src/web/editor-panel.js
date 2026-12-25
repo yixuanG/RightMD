@@ -12,6 +12,7 @@ import { Decoration, DecorationSet } from '@milkdown/kit/prose/view'
 import { iconClose, iconCode, iconFiles, iconOutline, iconSend, iconSettings, iconSpark } from '../../../web/src/icons.js'
 import { createBlockHandleMenu, defaultBlockHandlePlacement } from '../../../web/src/block-menu.js'
 import { useTableBreaks } from '../../../web/src/table-breaks.js'
+import { resetTableWidths, useTableWidths } from '../../../web/src/table-widths.js'
 import { buildRightMdToolbar } from '../../../web/src/toolbar-blocks.js'
 import { findLocateMatch } from '../../../web/src/locate-match.js'
 import { Preserver, codeBlockLines, lineAt, lineDiff, normLine, quoteLines, splitFrontmatter, tableRowLines } from '../../../web/src/preserve.js'
@@ -504,6 +505,10 @@ export function createEditorPanel({
       },
     })
     useTableBreaks(crepe.editor)
+    useTableWidths(crepe.editor, {
+      getResizeTitle: () => t('table.resizeTitle'),
+      getCursorRoot: () => overlayRoot,
+    })
     crepe.editor.use(highlightPlugin)
     crepe.on((l) => {
       l.updated(() => {
@@ -833,6 +838,7 @@ export function createEditorPanel({
     try {
       const body = splitFrontmatter(file.content).body.replace(/\r\n/g, '\n')
       if (sameFile) {
+        if (!options.refresh || options.forceReload) resetTableWidths(view())
         state.crepe.editor.action(replaceAll(body))
       } else {
         await mountCrepe(body, file.path, root)
