@@ -6,6 +6,8 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.5] - 2026-12-26
+
 ### Added
 
 - Collapsible toggles: `<details>` / `<summary>` blocks now open as real, editable toggles in standalone RightMD and the T3 Code extension (`web/src/details.js`, `web/src/details-markdown.js`) instead of literal HTML, in every common layout, nested, and inside quotes and list items. Unclosed tags and tags in code stay as they are.
@@ -274,7 +276,8 @@ First public snapshot, published as **EditInClaude** (`edit-in-claude`).
 `md-bridge` server still holds port 4517, stop it (`lsof -ti tcp:4517 | xargs kill`)
 and reload the session. The old `~/.claude/md-bridge/` directory can be deleted.
 
-[Unreleased]: https://github.com/yixuanG/rightmd/compare/v0.4.4...HEAD
+[Unreleased]: https://github.com/yixuanG/rightmd/compare/v0.4.5...HEAD
+[0.4.5]: https://github.com/yixuanG/rightmd/compare/v0.4.4...v0.4.5
 [0.4.4]: https://github.com/yixuanG/rightmd/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/yixuanG/rightmd/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/yixuanG/rightmd/compare/v0.4.1...v0.4.2
