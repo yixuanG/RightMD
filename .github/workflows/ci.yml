@@ -9,21 +9,14 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    name: build + test (Node ${{ matrix.node }})
+  check:
+    name: build + test
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        node: [22, 24]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: ${{ matrix.node }}
+          node-version-file: .nvmrc
           cache: npm
       - run: npm ci
-      - run: npm run build
-      - run: npm run build:t3
-      - run: npm test
-      - run: npm run test:t3
+      - run: npm run check

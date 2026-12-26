@@ -11,11 +11,12 @@ import { Decoration, DecorationSet } from '@milkdown/kit/prose/view'
 import { $ } from './dom.js'
 import { iconSpark } from './icons.js'
 import { createBlockHandleMenu, defaultBlockHandlePlacement } from './block-menu.js'
+import { addToggleSlashItem, headingAbove, resetDetails, useDetails } from './details.js'
 import { useTableBreaks } from './table-breaks.js'
 import { resetTableWidths, useTableWidths } from './table-widths.js'
 import { buildRightMdToolbar } from './toolbar-blocks.js'
 import { renderMermaidPreview } from './mermaid.js'
-import { Preserver, codeBlockLines, quoteLines, tableRowLines } from './preserve.js'
+import { Preserver, codeBlockLines, lineAt, quoteLines, sourceBlockAt, tableRowLines } from './preserve.js'
 import { app } from './state.js'
 import { t } from './i18n.js'
 import { isDark } from './prefs.js'
@@ -107,6 +108,7 @@ export function createEditor(ctx) {
               return defaultBlockHandlePlacement(deriveCtx)
             },
           },
+          buildMenu: (builder) => addToggleSlashItem(builder, { t }),
         },
         [Crepe.Feature.Toolbar]: {
           buildToolbar: (builder) => {
@@ -122,6 +124,7 @@ export function createEditor(ctx) {
         },
       },
     })
+    useDetails(crepe.editor, { t })
     useTableBreaks(crepe.editor)
     useTableWidths(crepe.editor, {
       getResizeTitle: () => t('table.resizeTitle'),
@@ -140,7 +143,10 @@ export function createEditor(ctx) {
   }
 
   function replace(body, { resetWidths = false } = {}) {
-    if (resetWidths && app.crepe) resetTableWidths(view())
+    if (resetWidths && app.crepe) {
+      resetTableWidths(view())
+      resetDetails(view())
+    }
     app.crepe.editor.action(replaceAll(body))
   }
 
@@ -174,7 +180,7 @@ export function createEditor(ctx) {
   function selection() {
     if (!app.crepe || app.loading || $('#editor').hidden) return null
     const v = view()
-    const { from, to, $from, $to, empty } = v.state.selection
+    const { from, to, $from, $to, empty, node } = v.state.selection
     if (empty) return null
     const md = app.crepe.editor.action(getMarkdown({ from, to })).trim()
     const plain = v.state.doc.textBetween(from, to, '\n', ' ').trim()
@@ -187,23 +193,24 @@ export function createEditor(ctx) {
     )
     const out = output()
     const includesClosingFence = $to.parent.type.name !== 'code_block' || $to.parentOffset === $to.parent.content.size
-    const lines = quoteLines(out, fromIdx, toIdx, text, includesClosingFence, codeLines(out, $from, $to, toIdx))
-    let heading
-    const doc = v.state.doc
-    for (let i = fromIdx; i >= 0; i--) {
-      const n = doc.child(i)
-      if (n.type.name === 'heading') {
-        heading = `${'#'.repeat(n.attrs.level || 1)} ${n.textContent}`
-        break
-      }
+    const blockAt = ($pos) => sourceBlockAt(out, v.state.doc, $pos, app.preserver.parse)
+    const exact = codeLines(out, $from, $to, toIdx, blockAt)
+    // A toggle picked as a whole includes its closing tag, which holds no words to match.
+    const start = blockAt($from)
+    let end = $to.index(0) === toIdx ? blockAt($to) : { range: out.blocks[toIdx] }
+    if (node?.type.name === 'details' && start.node === node && start.range) {
+      end = start
+      exact.start = lineAt(out.text, start.range[0])
+      exact.end = lineAt(out.text, start.range[1])
     }
-    return { from, to, text, lines, heading, view: v }
+    const lines = quoteLines({ text: out.text, blocks: [start.range, end.range] }, 0, 1, text, includesClosingFence, exact)
+    return { from, to, text, lines, heading: headingAbove(v.state.doc, $from), view: v }
   }
 
   // Code is kept verbatim, so an end of the selection inside a code block has an
   // exact source line. The fences count only when the selection takes the block
   // whole or runs past it on that side. A table row has an exact line as well.
-  function codeLines(out, $from, $to, toIdx) {
+  function codeLines(out, $from, $to, toIdx, blockAt) {
     const inCode = ($pos) => $pos.parent.type.name === 'code_block'
     const row = ($pos) => $pos.parent.textContent.slice(0, $pos.parentOffset).split('\n').length - 1
     const atEnd = ($pos) => $pos.parentOffset === $pos.parent.content.size
@@ -223,8 +230,9 @@ export function createEditor(ctx) {
       return codeBlockLines(out, $pos.index(0), $pos.parent.textContent, nth, seen)
     }
     const tableRow = ($pos) => {
-      if ($pos.depth < 2 || $pos.node(1).type.name !== 'table') return undefined
-      return tableRowLines(out, $pos.index(0), $pos.node(1).childCount)?.[$pos.index(1)]
+      const { range, node, depth } = blockAt($pos)
+      if ($pos.depth <= depth || node?.type.name !== 'table') return undefined
+      return tableRowLines({ text: out.text, blocks: [range] }, 0, node.childCount)?.[$pos.index(depth)]
     }
     const exact = {}
     const head = find($from)

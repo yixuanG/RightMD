@@ -40,19 +40,28 @@ Open `http://localhost:4517/?t=<token>` once to get the cookie. It is host-scope
 ## Tests
 
 ```bash
-npm test                      # server + preserve suites (no network)
-npm run check                 # build + npm test, what CI runs
-claude plugin test mod        # mod hook tests (needs the Claude Code CLI)
+npm test                      # every unit test, in a few seconds (no network)
+npm run test:t3               # only the T3 Code extension's
+npm run check                 # both builds + npm test, what CI runs
 npm run smoke                 # drives the real UI in headless Chrome (optional)
+claude plugin test mod        # mod hook tests (needs the Claude Code CLI)
 ```
 
-`npm run smoke` starts a throwaway server, opens the editor, and checks boot,
-file switching, tabs, outline, source view and locate. It needs Chrome and is
-not part of CI.
+`npm run smoke` starts a throwaway server and checks what only a browser can show:
+the page boots, files, source and outline work, locate flashes, and real mouse and
+keyboard input does the right thing in tables and toggles. It needs Chrome and is not
+part of CI.
 
-Server tests spawn a real server on a random port with a temp workspace; there
-is no mocking layer. Add a test for every behavior change in `server/` — the
-conflict, symlink, token and relay tests are the contract other people rely on.
+Tests run against the real thing in process: `server/index.test.mjs` starts the bridge
+on a free port with a temp workspace, and `test/helpers/milkdown.mjs` boots the
+editor's own Milkdown pipeline once per file. Add a test for every behavior change in
+`server/`; the conflict, symlink, token and relay tests are the contract other people
+rely on. To keep the suite quick:
+
+- One test per behavior. More inputs go in that test's table, not in more tests.
+- Import the code rather than spawn it. Do not write an executable for a test to run:
+  macOS spends about a second on each one it has not seen before.
+- Wait for a condition, not for a fixed time.
 
 ## The mod
 

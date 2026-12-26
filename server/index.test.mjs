@@ -1,822 +1,397 @@
-import { test, before, after } from 'node:test'
+// The bridge, over HTTP. It runs in this process, on a temporary workspace that is also
+// its home; no test touches the real ~/.rightmd or the port an open editor uses.
+import { test, describe, it, after } from 'node:test'
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import fsSync from 'node:fs'
 import fs from 'node:fs/promises'
 import http from 'node:http'
+import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { execFileSync, spawn } from 'node:child_process'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
-const HERE = path.dirname(fileURLToPath(import.meta.url))
-const PORT = 4600 + Math.floor(Math.random() * 300)
+async function freePort() {
+  const server = net.createServer().listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const { port } = server.address()
+  await new Promise((resolve) => server.close(resolve))
+  return port
+}
+
+const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'rightmd-server-')))
+const outside = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'rightmd-outside-')))
+const at = (name) => path.join(dir, name)
+const PORT = await freePort()
 const B = `http://127.0.0.1:${PORT}`
 const TOKEN = 'test-token-' + Math.random().toString(36).slice(2)
 const T = { 'x-rightmd-token': TOKEN }
 const H = { 'content-type': 'application/json', 'x-rightmd': '1', ...T }
-let dir, child
 
-const j = async (p, init = {}) => {
-  const r = await fetch(B + p, { ...init, headers: { ...T, ...(init.headers || {}) } })
+// macOS reports a link's creation late. Made first and used last, this one cannot be
+// mistaken for the edit of its target in the watcher test.
+await fs.writeFile(path.join(outside, 'real.md'), 'one\n')
+await fs.symlink(path.join(outside, 'real.md'), at('via-link.md'))
+
+// A stand-in for T3 Code's CLI: node under the name t3, run as `t3 thread send <id> -`,
+// takes `thread` for a script in the working directory. It keeps what it is given.
+await fs.mkdir(at('t3'))
+await fs.symlink(process.execPath, at('t3/t3'))
+await fs.writeFile(at('t3/thread'), `const [, , send, id, dash] = process.argv
+  if (id === 'gone') throw new Error('thread not found')
+  require('fs').writeFileSync('sent', [send, id, dash, require('fs').readFileSync(0, 'utf8')].join('\\n'))`)
+process.chdir(at('t3'))
+Object.assign(process.env, { HOME: dir, RIGHTMD_PORT: String(PORT), RIGHTMD_ROOT: dir, RIGHTMD_TOKEN: TOKEN, T3CODE_CLI_PATH: at('t3/t3') })
+// Never the real one: it would send to the threads of whoever runs this.
+assert.equal((await import('./t3.mjs')).t3Cli(), at('t3/t3'))
+// The bridge keeps its watchers for life; they must not keep this process alive.
+const { watch } = fsSync
+fsSync.watch = (...args) => watch(...args).unref()
+
+const store = await import('./store.mjs')
+const server = (await import('./index.mjs')).start()
+await until(() => fs.access(at(`.rightmd/token-${PORT}`)).then(() => true, () => false))
+after(async () => {
+  server.close()
+  server.closeAllConnections()
+  process.chdir(os.tmpdir())
+  for (const d of [dir, outside]) await fs.rm(d, { recursive: true, force: true })
+})
+
+async function until(check, ms = 3000) {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(10)) if (await check()) return
+  assert.fail(`gave up waiting: ${check}`)
+}
+const call = async (p, init = {}) => {
+  const r = await fetch(B + p, { ...init, headers: { ...T, ...init.headers } })
   return { status: r.status, body: await r.json().catch(() => null) }
 }
-const put = (body) => j('/api/file', { method: 'PUT', headers: H, body: JSON.stringify(body) })
-const post = (p, body, headers = H) => j(p, { method: 'POST', headers, body: JSON.stringify(body) })
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-// fetch() can drop a custom Host header, so use node:http for raw requests.
-const getStatus = (pathname, headers) => new Promise((resolve, reject) => {
-  const req = http.get({ host: '127.0.0.1', port: PORT, path: pathname, headers }, (res) => {
-    res.resume()
-    resolve(res.statusCode)
+const get = (name) => call(`/api/file?path=${encodeURIComponent(name)}`)
+const put = (body) => call('/api/file', { method: 'PUT', headers: H, body: JSON.stringify(body) })
+const post = (p, body = {}, headers = H) => call(p, { method: 'POST', headers, body: JSON.stringify(body) })
+const state = async () => (await call('/api/state')).body
+const read = (name) => fs.readFile(at(name), 'utf8')
+const write = (name, text, options) => fs.writeFile(at(name), text, options)
+// fetch() sends its own Host and Sec-Fetch headers, so these go out raw.
+const raw = (url, headers = {}, method = 'GET') =>
+  new Promise((resolve, reject) => {
+    http.request(new URL(url, B), { headers, method }, (res) => {
+      res.resume()
+      resolve({ status: res.statusCode, cookie: res.headers['set-cookie']?.[0] ?? '' })
+    }).on('error', reject).end()
   })
-  req.on('error', reject)
+const withCookie = async (cookie, base = B) => (await fetch(`${base}/api/state`, { headers: { cookie: cookie.split(';')[0] } })).status
+
+describe('who gets in', () => {
+  it('refuses the API without the session token, a foreign Host, a write without our header, and paths outside dist', async () => {
+    for (const headers of [{}, { 'x-rightmd-token': 'nope' }, { cookie: `mir_${PORT}=nope` }]) {
+      for (const p of ['/api/state', '/api/events', '/api/quotes/pending', '/api/file?path=a.md']) assert.equal((await fetch(B + p, { headers })).status, 401, p)
+    }
+    const { 'x-rightmd-token': _, ...noToken } = H
+    assert.equal((await fetch(`${B}/api/quote`, { method: 'POST', headers: noToken, body: '{"text":"x"}' })).status, 401)
+    for (const p of ['/', '/api/health']) assert.equal((await raw(p, { host: 'evil.example', ...T })).status, 403, p)
+    for (const p of ['/api/quote', '/api/open-link', '/api/lang']) assert.equal((await post(p, {}, T)).status, 403, p)
+    assert.equal((await raw('/..%2Fdist-evil/x.html')).status, 403)
+    assert.equal((await raw('/api/health', T, 'HEAD')).status, 200)
+  })
+
+  it('trades a link’s token, or a ticket once, for a strict HttpOnly cookie', async () => {
+    const open = (t, init = {}) => fetch(`${B}/?t=${t}&file=a.md`, { redirect: 'manual', ...init })
+    const r = await open(TOKEN)
+    assert.deepEqual([r.status, r.headers.get('location')], [302, '/?file=a.md'])
+    const [cookie] = r.headers.getSetCookie()
+    assert.match(cookie, new RegExp(`^mir_${PORT}=.*HttpOnly.*SameSite=Strict`))
+    assert.equal(await withCookie(cookie), 200)
+
+    const { ticket } = (await post('/api/open-link')).body
+    assert.notEqual(ticket, TOKEN)
+    assert.equal((await open(ticket, { method: 'HEAD' })).status, 401, 'a preview does not spend it')
+    assert.equal((await open(ticket)).status, 302)
+    const spent = await open(ticket, { headers: { 'accept-language': 'en' } })
+    assert.equal(spent.status, 401)
+    assert.match(await spent.text(), /^Editor link expired/)
+    assert.match(await (await open(ticket, { headers: { 'accept-language': 'zh-CN' } })).text(), /^编辑器链接已失效/)
+    assert.equal((await open(ticket, { headers: { cookie: cookie.split(';')[0] } })).status, 302, 'a page already in may reload')
+  })
+
+  it('an armed preview lets one same-origin page in', async () => {
+    const claim = (site) => raw('/api/preview-claim', { 'sec-fetch-site': site })
+    assert.equal((await claim('same-origin')).status, 401)
+    await post('/api/preview-arm')
+    assert.equal((await claim('cross-site')).status, 401)
+    const { status, cookie } = await claim('same-origin')
+    assert.deepEqual([status, await withCookie(cookie)], [204, 200])
+    assert.equal((await claim('same-origin')).status, 401)
+  })
+
+  it('a preview relay on another port has its own gate and forwards to the bridge', async (t) => {
+    const port = await freePort()
+    const relay = (await import('./relay.mjs')).startRelay(port)
+    t.after(() => (relay.close(), relay.closeAllConnections()))
+    await once(relay, 'listening')
+    const base = `http://127.0.0.1:${port}`
+    assert.equal((await fetch(`${base}/api/state`, { headers: T })).status, 401)
+    const { cookie } = await raw(`${base}/api/preview-claim`, { 'sec-fetch-site': 'same-origin' })
+    assert.equal(await withCookie(cookie, base), 200)
+    const body = JSON.stringify({ source: 'a.md', text: 'relayed' })
+    const { id } = await (await fetch(`${base}/api/quote`, { method: 'POST', headers: { 'x-rightmd': '1', cookie: cookie.split(';')[0] }, body })).json()
+    assert.ok((await call('/api/quotes')).body.quotes.some((q) => q.id === id))
+    await post('/api/quotes/ack', { ids: [id] })
+  })
 })
-const assertAssetHeaders = (res) => {
-  assert.equal(res.headers.get('content-security-policy'), "default-src 'none'; style-src 'unsafe-inline'; sandbox")
-  assert.equal(res.headers.get('x-content-type-options'), 'nosniff')
+
+describe('files', () => {
+  it('saves over what was read, and answers a stale, second or late save with a conflict', async () => {
+    await write('a.md', 'start\n', { mode: 0o600 })
+    const { body: f } = await get('a.md')
+    assert.deepEqual([f.content, /^[0-9a-f]{16}$/.test(f.hash)], ['start\n', true])
+    const first = await put({ path: 'a.md', content: 'window A\n', baseHash: f.hash })
+    assert.equal(first.status, 200)
+    assert.equal((await fs.stat(at('a.md'))).mode & 0o777, 0o600, 'permissions are kept')
+    const second = await put({ path: 'a.md', content: 'window B\n', baseHash: f.hash })
+    assert.deepEqual([second.status, second.body.diskContent, await read('a.md')], [409, 'window A\n', 'window A\n'])
+    await write('a.md', 'external\n')
+    const stale = await put({ path: 'a.md', content: 'mine\n', baseHash: first.body.hash })
+    assert.deepEqual([stale.status, stale.body.diskContent], [409, 'external\n'])
+    assert.equal((await put({ path: 'a.md', content: 'mine\n', baseHash: first.body.hash, force: true })).status, 200)
+    assert.equal(await read('a.md'), 'mine\n')
+
+    await fs.mkdir(at('gone'))
+    await write('gone/a.md', 'here\n')
+    const { body: g } = await get('gone/a.md')
+    await fs.rm(at('gone'), { recursive: true })
+    const missing = await put({ path: 'gone/a.md', content: 'x', baseHash: g.hash })
+    assert.deepEqual([missing.status, missing.body.missing], [409, true])
+    await assert.rejects(fs.stat(at('gone')))
+  })
+
+  it('concurrent saves are serialized: one wins, no temporary files stay', async () => {
+    await write('c.md', 'start\n')
+    const { body: f } = await get('c.md')
+    const rs = await Promise.all([1, 2, 3, 4].map((n) => put({ path: 'c.md', content: `writer ${n}\n`, baseHash: f.hash })))
+    assert.deepEqual(rs.map((r) => r.status).sort(), [200, 409, 409, 409])
+    assert.equal((await get('c.md')).body.hash, rs.find((r) => r.status === 200).body.hash)
+    assert.deepEqual((await fs.readdir(dir)).filter((n) => n.includes('.rightmd-')), [])
+  })
+
+  it('serves only Markdown and text, whatever a link is called', async () => {
+    await write('secret.txt', 'plain\n')
+    await write('target.markdown', 'old\n')
+    await fs.symlink('secret.txt', at('link.md'))
+    await fs.symlink('absent.txt', at('dangling.md'))
+    await fs.symlink('target.markdown', at('good.md'))
+    assert.equal((await get('/etc/passwd')).status, 400)
+    assert.equal((await get('secret.txt')).body.content, 'plain\n')
+    assert.equal((await get('link.md')).status, 400)
+    for (const name of ['link.md', 'dangling.md']) assert.equal((await put({ path: name, content: 'x' })).status, 400, name)
+    assert.equal((await post('/api/current', { path: 'dangling.md', create: true })).status, 400)
+    assert.equal(await read('secret.txt'), 'plain\n')
+    await assert.rejects(fs.stat(at('absent.txt')))
+    assert.equal((await put({ path: 'good.md', content: 'new\n' })).status, 200)
+    assert.deepEqual([await read('target.markdown'), await fs.readlink(at('good.md'))], ['new\n', 'target.markdown'])
+  })
+
+  it('images are sandboxed, and nothing else passes for one', async () => {
+    await write('image.svg', '<svg xmlns="http://www.w3.org/2000/svg"/>')
+    await fs.symlink('secret.txt', at('fake.png'))
+    for (const [src, status] of [['image.svg', 200], ['fake.png', 400], ['secret.txt', 400]]) {
+      const res = await fetch(`${B}/api/asset?base=a.md&src=${src}`, { headers: T })
+      await res.arrayBuffer()
+      assert.equal(res.status, status, src)
+      assert.equal(res.headers.get('content-security-policy'), "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+      assert.equal(res.headers.get('x-content-type-options'), 'nosniff')
+    }
+  })
+
+  it('a file that is not UTF-8 is read-only, a byte order mark is kept, and size is limited', async () => {
+    const bytes = Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a])
+    await write('latin1.md', bytes)
+    const { body: l } = await get('latin1.md')
+    assert.equal(l.readOnly, 'encoding')
+    assert.equal((await put({ path: 'latin1.md', content: 'x', baseHash: l.hash, force: true })).status, 415)
+    assert.deepEqual(await fs.readFile(at('latin1.md')), bytes)
+    await write('bom.md', '\uFEFF# T\n')
+    const { body: b } = await get('bom.md')
+    assert.equal((await put({ path: 'bom.md', content: `${b.content}more\n`, baseHash: b.hash })).status, 200)
+    assert.equal(await read('bom.md'), '\uFEFF# T\nmore\n')
+    const limit = 8 * 1024 * 1024
+    assert.equal((await put({ path: 'big.md', content: '\n'.repeat(limit) })).status, 200)
+    assert.equal((await put({ path: 'big.md', content: 'c'.repeat(limit + 1) })).status, 413)
+  })
+})
+
+describe('quotes', () => {
+  const pending = async (root = dir) => (await call(`/api/quotes/pending?root=${encodeURIComponent(root)}`)).body.quotes
+  const lookup = (ref, root = dir) => call('/api/quote?' + new URLSearchParams({ ref, root }))
+  const refs = (quotes) => quotes.map((q) => q.ref)
+
+  it('reach the composer queue and MCP separately, clipboard ones only MCP, and stay findable by reference', async () => {
+    const q = (extra) => post('/api/quote', { source: 'a.md', text: 'words', lines: '2-3', ...extra }).then((r) => r.body)
+    const one = await q({ prompt: '改成表格' })
+    const two = await q()
+    const copy = await q({ mode: 'clipboard' })
+    assert.deepEqual(refs([one, two, copy]), ['‹a.md:2-3›', '‹a.md:2-3 #2›', '‹a.md:2-3 #3›'])
+    const { quotes } = (await call('/api/quotes')).body
+    assert.deepEqual(quotes.map((x) => [x.id, x.prompt, x.mode]), [[one.id, '改成表格', 'insert'], [two.id, '', 'insert']])
+    await post('/api/quotes/ack', { ids: [two.id] })
+    assert.deepEqual(refs((await post('/api/quotes/take', { root: dir })).body.quotes), [one.ref, copy.ref])
+    assert.deepEqual(await pending(), [])
+    assert.deepEqual((await call('/api/quotes')).body.quotes.map((x) => x.id), [one.id], 'taking leaves the composer queue')
+    for (const { ref } of [one, two, copy]) assert.equal((await lookup(ref)).body.quote.text, 'words')
+    assert.equal((await lookup('‹missing.md›')).status, 404)
+    await post('/api/quotes/ack', { ids: [one.id] })
+  })
+
+  it('belong to the workspace they were made in', async (t) => {
+    t.after(() => post('/api/root', { root: dir }))
+    await post('/api/root', { root: outside })
+    const { ref } = (await post('/api/quote', { source: 'a.md', text: 'elsewhere', mode: 'clipboard' })).body
+    assert.equal((await lookup(ref)).status, 404)
+    assert.deepEqual([refs(await pending()), refs(await pending(outside))], [[], [ref]])
+    for (const root of ['', '  ', 42, undefined]) assert.equal((await post('/api/root', { root })).status, 400)
+  })
+
+  it('for a T3 Code thread go to that thread and never wait for an agent', async () => {
+    const send = (thread) => post('/api/quote', { source: 'a.md', text: 'one\n\ntwo', prompt: 'Fix', lines: '3-5', heading: '# T', thread, lang: 'zh' })
+    const sent = await send('mcp:abc-1')
+    assert.deepEqual([sent.status, sent.body.thread], [200, 'mcp:abc-1'])
+    assert.equal(await read('t3/sent'), `send\nmcp:abc-1\n-\nⓉ 文字选区 ${sent.body.ref} · # T\n> one\n>\n> two\n\nFix`)
+    assert.equal((await lookup(sent.body.ref)).body.quote.text, 'one\n\ntwo')
+    assert.equal((await send('gone')).status, 502)
+    assert.equal((await send('-rf')).status, 400)
+    assert.deepEqual([await pending(), (await call('/api/quotes')).body.quotes], [[], []])
+  })
+
+  it('the 51st waiting for the chat is refused; none accepted is dropped', async (t) => {
+    t.after(() => void (store.state.quotes = []))
+    const statuses = []
+    for (let n = 0; n < 51; n++) statuses.push((await post('/api/quote', { text: `q${n}`, source: 'full.md' })).status)
+    assert.deepEqual([statuses.lastIndexOf(200), statuses[50], store.state.quotes.length], [49, 429, 50])
+    assert.equal((await post('/api/quote', { text: 'copy', mode: 'clipboard' })).status, 200)
+  })
+
+  it('history keeps the last 50 for a day, and a reference is never given out twice', (t) => {
+    const clip = (source, text = '') => store.enqueueQuote({ source, lines: '1', text, mode: 'clipboard' })
+    const first = clip('reuse.md', 'old')
+    const seen = new Set([first.ref])
+    for (let n = 0; n < 5200; n++) seen.add(clip(`label-${n}.md`).ref)
+    assert.equal(seen.size, 5201)
+    assert.equal(store.pendingQuotes(dir).length, 50)
+    const again = clip('reuse.md', 'new')
+    assert.equal(seen.has(again.ref), false)
+    assert.deepEqual([store.quoteByRef(first.ref, dir), store.quoteByRef(again.ref, dir).text], [undefined, 'new'])
+    assert.match(clip('/private/tmp/deep/notes.md').ref, /^‹notes\.md:1/, 'a file outside goes by its name')
+    const now = Date.now()
+    t.mock.method(Date, 'now', () => now + 24 * 60 * 60 * 1000)
+    assert.deepEqual(store.pendingQuotes(dir), [])
+  })
+})
+
+// Collects what one open editor page is told.
+async function listen(t, name) {
+  const ctrl = new AbortController()
+  t.after(() => ctrl.abort())
+  const res = await fetch(`${B}/api/events${name ? `?path=${name}` : ''}`, { signal: ctrl.signal, headers: T })
+  const events = []
+  ;(async () => {
+    let buf = ''
+    for await (const chunk of res.body.pipeThrough(new TextDecoderStream())) {
+      const frames = (buf + chunk).split('\n\n')
+      buf = frames.pop()
+      for (const f of frames) if (f.startsWith('data: ')) events.push(JSON.parse(f.slice(6)))
+    }
+  })().catch(() => {})
+  await until(() => events.length)
+  return { events, changes: () => events.filter((e) => e.type === 'file-changed').map((e) => e.content), close: () => ctrl.abort() }
 }
 
-before(async () => {
-  dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rightmd-'))
-  await fs.writeFile(path.join(dir, 'a.md'), '# Title\n\n* one\n* two\n')
-  await fs.writeFile(path.join(dir, 'secret.txt'), 'plain text fixture\n')
-  await fs.symlink('secret.txt', path.join(dir, 'a-link.md'))
-  await fs.symlink('secret.txt', path.join(dir, 'a-link.png'))
-  // A stand-in for T3 Code's CLI: it records what it was asked to send.
-  await fs.mkdir(path.join(dir, 't3bin'))
-  await fs.writeFile(
-    path.join(dir, 't3bin', 't3'),
-    '#!/bin/sh\nd=$(dirname "$0")\nif [ "$3" = "gone" ]; then echo "thread not found" >&2; exit 1; fi\nprintf "%s\\n" "$@" > "$d/args"\ncat > "$d/stdin"\n',
-    { mode: 0o755 },
-  )
-  child = spawn(process.execPath, [path.join(HERE, 'index.mjs')], {
-    env: { ...process.env, RIGHTMD_PORT: String(PORT), RIGHTMD_ROOT: dir, RIGHTMD_TOKEN: TOKEN, HOME: dir, T3CODE_CLI_PATH: path.join(dir, 't3bin', 't3') },
-  })
-  await new Promise((res, rej) => {
-    child.stdout.on('data', (d) => String(d).includes('RIGHTMD_READY') && res())
-    child.on('exit', rej)
-  })
-})
-after(async () => {
-  child.kill()
-  await fs.rm(dir, { recursive: true, force: true })
-})
+it('open, locate and settings reach the open pages', async (t) => {
+  assert.equal((await state()).composer, false)
+  const page = await listen(t)
+  await call('/api/quotes?mod=test')
+  assert.deepEqual([(await state()).composer, (await state()).editors], [true, 1])
+  assert.equal((await post('/api/current', { path: 'notes/new.md', create: true })).body.editors, 1)
+  assert.deepEqual([await read('notes/new.md'), (await state()).current], ['', at('notes/new.md')])
+  await write('other.md', '# Other\n\nthree\n')
+  assert.deepEqual((await post('/api/locate', { path: 'other.md', lines: '3' })).body, { ok: true, path: at('other.md'), rel: 'other.md', editors: 1 })
+  assert.equal((await state()).current, at('other.md'))
+  await until(() => page.events.some((e) => e.type === 'locate'))
+  assert.deepEqual(page.events.slice(1).map((e) => e.type), ['open', 'open', 'locate'])
+  for (const bad of [{ text: ' ' }, {}, { lines: '3; rm' }, { lines: '0' }, { lines: '7-2' }]) assert.equal((await post('/api/locate', { path: 'other.md', ...bad })).status, 400, JSON.stringify(bad))
+  assert.equal((await post('/api/locate', { path: 'nope.md', text: 'x' })).status, 404)
+  page.close()
+  await until(async () => (await state()).editors === 0)
 
-test('read returns content and hash', async () => {
-  const r = await j('/api/file?path=a.md')
-  assert.equal(r.status, 200)
-  assert.equal(r.body.content, '# Title\n\n* one\n* two\n')
-  assert.match(r.body.hash, /^[0-9a-f]{16}$/)
-})
-
-test('write with matching baseHash succeeds; stale baseHash after external edit -> 409', async () => {
-  const { body: f } = await j('/api/file?path=a.md')
-  const w = await put({ path: 'a.md', content: '# Title\n\nmine\n', baseHash: f.hash })
-  assert.equal(w.status, 200)
-  assert.equal(await fs.readFile(path.join(dir, 'a.md'), 'utf8'), '# Title\n\nmine\n')
-  await fs.writeFile(path.join(dir, 'a.md'), '# Title\n\nexternal\n')
-  const stale = await put({ path: 'a.md', content: '# Title\n\nmine again\n', baseHash: w.body.hash })
-  assert.equal(stale.status, 409)
-  assert.equal(stale.body.diskContent, '# Title\n\nexternal\n')
-  const forced = await put({ path: 'a.md', content: '# Title\n\nforced\n', baseHash: w.body.hash, force: true })
-  assert.equal(forced.status, 200)
-})
-
-test('mutations without the bridge header or with a foreign Host are refused', async () => {
-  const noHeader = await post('/api/quote', { text: 'x' }, { 'content-type': 'application/json' })
-  assert.equal(noHeader.status, 403)
-  assert.equal(await getStatus('/api/health', { host: 'evil.example' }), 403)
-})
-
-test('static requests with a foreign Host are refused', async () => {
-  assert.equal(await getStatus('/', { host: 'evil.example' }), 403)
-})
-
-test('static paths outside dist are refused even for a sibling with the same prefix', async () => {
-  assert.equal(await getStatus('/..%2Fdist-evil/placeholder.html'), 403)
-})
-
-test('non-markdown paths are refused', async () => {
-  const r = await j('/api/file?path=' + encodeURIComponent('/etc/passwd'))
-  assert.equal(r.status, 400)
-})
-
-test('GET refuses a Markdown symlink to a text file and accepts the text path itself', async () => {
-  assert.equal((await j('/api/file?path=a-link.md')).status, 400)
-  const text = await j('/api/file?path=secret.txt')
-  assert.equal(text.status, 200)
-  assert.equal(text.body.content, 'plain text fixture\n')
-})
-
-test('PUT refuses a Markdown symlink to a text file', async () => {
-  const r = await put({ path: 'a-link.md', content: '# Updated\n' })
-  assert.equal(r.status, 400)
-  assert.equal(await fs.readlink(path.join(dir, 'a-link.md')), 'secret.txt')
-  assert.equal(await fs.readFile(path.join(dir, 'secret.txt'), 'utf8'), 'plain text fixture\n')
-})
-
-test('PUT refuses a dangling symlink when resolving a new file path', async () => {
-  await fs.symlink('absent.txt', path.join(dir, 'dangling.md'))
-  const r = await put({ path: 'dangling.md', content: '# New\n' })
-  assert.equal(r.status, 400)
-  assert.equal(await fs.readlink(path.join(dir, 'dangling.md')), 'absent.txt')
-})
-
-test('PUT saves to the resolved Markdown target and preserves the symlink', async () => {
-  await fs.writeFile(path.join(dir, 'target.markdown'), '# Original\n')
-  await fs.symlink('target.markdown', path.join(dir, 'edit-link.md'))
-  const r = await put({ path: 'edit-link.md', content: '# Updated\n' })
-  assert.equal(r.status, 200)
-  assert.equal(await fs.readFile(path.join(dir, 'target.markdown'), 'utf8'), '# Updated\n')
-  assert.equal(await fs.readlink(path.join(dir, 'edit-link.md')), 'target.markdown')
-})
-
-test('asset requests refuse a symlink with a non-image target', async () => {
-  const res = await fetch(B + '/api/asset?base=a.md&src=a-link.png', { headers: T })
-  await res.arrayBuffer()
-  assert.equal(res.status, 400)
-  assertAssetHeaders(res)
-})
-
-test('asset responses are sandboxed and SVGs are served inline', async () => {
-  await fs.writeFile(path.join(dir, 'image.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>')
-  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/f2sAAAAASUVORK5CYII=', 'base64')
-  await fs.writeFile(path.join(dir, 'image.png'), png)
-  for (const [name, type, disposition] of [
-    ['image.svg', 'image/svg+xml', 'inline'],
-    ['image.png', 'image/png', null],
-  ]) {
-    const res = await fetch(B + '/api/asset?base=a.md&src=' + name, { headers: T })
-    await res.arrayBuffer()
-    assert.equal(res.status, 200)
-    assert.equal(res.headers.get('content-type'), type)
-    assertAssetHeaders(res)
-    assert.equal(res.headers.get('content-disposition'), disposition)
+  for (const lang of ['zh', null]) {
+    await post('/api/lang', { lang })
+    assert.equal((await state()).lang, lang)
   }
-})
-
-test('editor state reports a recent composer poll and active SSE connections', async () => {
-  assert.equal((await j('/api/state')).body.composer, false)
-  await j('/api/quotes')
-  assert.equal((await j('/api/state')).body.composer, false)
-  const controller = new AbortController()
-  try {
-    const stream = await fetch(B + '/api/events', { headers: T, signal: controller.signal })
-    assert.equal(stream.status, 200)
-    await j('/api/quotes?mod=test')
-    const { body } = await j('/api/state')
-    assert.equal(body.composer, true)
-    assert.equal(body.editors, 1)
-  } finally {
-    controller.abort()
-  }
-})
-
-test('quote queue: enqueue, list, ack', async () => {
-  const q = await post('/api/quote', { source: 'a.md', text: 'forced', prompt: '改成表格', lines: '3', heading: '# Title' })
-  assert.equal(q.status, 200)
-  const list = await j('/api/quotes')
-  const mine = list.body.quotes.find((x) => x.id === q.body.id)
-  assert.equal(mine.source, 'a.md')
-  assert.equal(mine.prompt, '改成表格')
-  assert.equal(mine.mode, 'insert')
-  await post('/api/quotes/ack', { ids: [q.body.id] })
-  const after = await j('/api/quotes')
-  assert.equal(after.body.quotes.some((x) => x.id === q.body.id), false)
-})
-
-test('clipboard quotes have distinct stable references and skip the composer queue', async () => {
-  const select = (text) => post('/api/quote', { source: 'a.md', text, lines: '2-3', mode: 'clipboard' })
-  const first = await select('first selection')
-  const second = await select('replacement selection')
-  assert.equal(first.status, 200)
-  assert.equal(first.body.ref, '‹a.md:2-3›')
-  assert.notEqual(first.body.ref, second.body.ref)
-  assert.equal(first.body.queued, 0)
-  assert.equal((await j('/api/quotes')).body.quotes.length, 0)
-  const lookup = (ref) => '/api/quote?' + new URLSearchParams({ ref })
-  assert.equal((await j(lookup(first.body.ref))).body.quote.text, 'first selection')
-  assert.equal((await j(lookup(second.body.ref))).body.quote.text, 'replacement selection')
-  assert.equal((await j(lookup('‹missing.md›'))).status, 404)
-  assert.equal((await fetch(B + lookup(first.body.ref))).status, 401)
-  assert.equal((await fetch(B + '/api/quotes/pending')).status, 401)
-  assert.equal((await post('/api/quotes/take', {}, T)).status, 403)
-  await post('/api/quotes/take', { root: dir })
-})
-
-test('a quote for a T3 Code thread is sent to that thread and kept for lookup', async () => {
-  const r = await post('/api/quote', { source: 'a.md', text: 'one\n\ntwo', prompt: '改成表格', lines: '3-5', heading: '# Title', thread: 'mcp:abc-1', lang: 'zh' })
-  assert.equal(r.status, 200)
-  assert.equal(r.body.thread, 'mcp:abc-1')
-  assert.equal(await fs.readFile(path.join(dir, 't3bin', 'args'), 'utf8'), 'thread\nsend\nmcp:abc-1\n-\n')
-  assert.equal(
-    await fs.readFile(path.join(dir, 't3bin', 'stdin'), 'utf8'),
-    `Ⓣ 文字选区 ${r.body.ref} · # Title\n> one\n>\n> two\n\n改成表格`,
-  )
-  assert.equal((await j('/api/quotes')).body.quotes.length, 0)
-  assert.equal((await j('/api/quote?' + new URLSearchParams({ ref: r.body.ref }))).body.quote.text, 'one\n\ntwo')
-  assert.equal((await post('/api/quote', { source: 'a.md', text: 'x', thread: '-rf' })).status, 400)
-  // sent already: no agent may take it as a pending selection, even when the send failed
-  const pending = () => j('/api/quotes/pending?' + new URLSearchParams({ root: dir }))
-  assert.equal((await pending()).body.quotes.some((q) => q.ref === r.body.ref), false)
-  const gone = await post('/api/quote', { source: 'a.md', text: 'x', thread: 'gone' })
-  assert.equal(gone.status, 502)
-  assert.match(gone.body.error, /thread not found/)
-  assert.equal((await pending()).body.quotes.length, 0)
-  await post('/api/quotes/take', { root: dir })
-})
-
-test('taking MCP quotes leaves the composer queue intact and preserves lookup after either delivery', async () => {
-  const create = (lines) => post('/api/quote', { source: 'a.md', text: 'deliver both ways', lines })
-  const mcp = (await create('4')).body
-  const composer = (await create('5')).body
-  const pending = '/api/quotes/pending?' + new URLSearchParams({ root: dir })
-  const peek = await j(pending)
-  assert.equal(peek.status, 200)
-  assert.deepEqual(peek.body.quotes.map((q) => q.id), [mcp.id, composer.id])
-  await post('/api/quotes/ack', { ids: [composer.id] })
-  const taken = await post('/api/quotes/take', { root: dir })
-  assert.deepEqual(taken.body.quotes.map((q) => q.id), [mcp.id])
-  assert.deepEqual((await j(pending)).body.quotes, [])
-  assert.deepEqual((await j('/api/quotes')).body.quotes.map((q) => q.id), [mcp.id])
-  for (const { ref } of [mcp, composer]) {
-    assert.equal((await j('/api/quote?' + new URLSearchParams({ ref }))).body.quote.ref, ref)
-  }
-  await post('/api/quotes/ack', { ids: [mcp.id] })
-})
-
-test('selection lookup and take use the root where each quote was created', async () => {
-  const one = await fs.mkdtemp(path.join(dir, 'workspace-one-'))
-  const two = await fs.mkdtemp(path.join(dir, 'workspace-two-'))
-  try {
-    await post('/api/root', { root: one })
-    const first = (await post('/api/quote', { source: 'a.md', text: 'root one' })).body
-    await post('/api/root', { root: two })
-    const second = (await post('/api/quote', { source: 'a.md', text: 'root two' })).body
-    const legacy = await j('/api/quotes')
-    assert.deepEqual(legacy.body.quotes.map((q) => q.root), [one, two])
-    const ref = '/api/quote?' + new URLSearchParams({ ref: first.ref, root: two })
-    assert.equal((await j(ref)).status, 404)
-    assert.equal((await post('/api/quotes/take', { root: two })).body.quotes[0].ref, second.ref)
-    assert.equal((await post('/api/quotes/take', { root: one })).body.quotes[0].ref, first.ref)
-    await post('/api/quotes/ack', { ids: [first.id, second.id] })
-  } finally {
-    await post('/api/root', { root: dir })
-  }
-})
-
-test('quote history retains the last 50 for 24 hours without evicting queued composer quotes', async (t) => {
-  const store = await import('./store.mjs')
-  const now = Date.now()
-  const clock = t.mock.method(Date, 'now', () => now)
-  const composer = store.enqueueQuote({ source: 'history.md', mode: 'insert' })
-  for (let n = 0; n < 50; n++) store.enqueueQuote({ source: `history-${n}.md`, mode: 'clipboard' })
-  assert.equal(store.quoteByRef(composer.ref, store.getRoot()), undefined)
-  assert.equal(store.pendingQuotes(store.getRoot()).length, 50)
-  assert.deepEqual(store.state.quotes, [composer])
-  clock.mock.mockImplementation(() => now + 24 * 60 * 60 * 1000)
-  assert.deepEqual(store.pendingQuotes(store.getRoot()), [])
-  assert.equal(store.quoteByRef('‹history-0.md›', store.getRoot()), undefined)
-  assert.deepEqual(store.state.quotes, [composer])
-  store.state.lastPollAt = Date.now() - 3000
-  assert.equal(store.composerActive(), false)
-})
-
-test('a reference is never handed to a second passage, even after its quote left the history', async () => {
-  const store = await import('./store.mjs')
-  const first = store.enqueueQuote({ source: 'reuse.md', lines: '1', text: 'old', mode: 'clipboard' })
-  for (let n = 0; n < 50; n++) store.enqueueQuote({ source: `reuse-${n}.md`, mode: 'clipboard' })
-  assert.equal(store.quoteByRef(first.ref, store.getRoot()), undefined)
-  const again = store.enqueueQuote({ source: 'reuse.md', lines: '1', text: 'new', mode: 'clipboard' })
-  assert.notEqual(again.ref, first.ref)
-  assert.equal(store.quoteByRef(first.ref, store.getRoot()), undefined)
-  assert.equal(store.quoteByRef(again.ref, store.getRoot()).text, 'new')
-})
-
-test('a file outside the workspace is referenced by its name, not its full path', async () => {
-  const store = await import('./store.mjs')
-  const outside = '/private/tmp/elsewhere/deep/notes-outside.md'
-  const q = store.enqueueQuote({ source: outside, lines: '7', text: '苹果', mode: 'clipboard' })
-  assert.equal(q.ref, '‹notes-outside.md:7›')
-  assert.equal(q.source, outside)
-  assert.equal(store.quoteByRef(q.ref, store.getRoot()).source, outside)
-  const twin = store.enqueueQuote({ source: '/private/tmp/other/notes-outside.md', lines: '7', text: 'x', mode: 'clipboard' })
-  assert.equal(twin.ref, '‹notes-outside.md:7 #2›')
-})
-
-test('only our latest write is an echo, and only until someone else writes', async () => {
-  const store = await import('./store.mjs')
-  store.rememberSelfWrite('/tmp/self.md', 'hash-a')
-  store.rememberSelfWrite('/tmp/self.md', 'hash-b')
-  assert.equal(store.isSelfWrite('/tmp/self.md', 'hash-b'), true)
-  assert.equal(store.isSelfWrite('/tmp/self.md', 'hash-a'), false) // an older save put back is not ours
-  store.forgetSelfWrites('/tmp/self.md') // what the watcher does on an outside change
-  assert.equal(store.isSelfWrite('/tmp/self.md', 'hash-b'), false)
-})
-
-test('a reference stays retired after thousands of other labels', async () => {
-  const store = await import('./store.mjs')
-  const first = store.enqueueQuote({ source: 'repeat.md', text: 'old', mode: 'clipboard' })
-  const seen = new Set([first.ref])
-  for (let n = 0; n < 5200; n++) {
-    const { ref } = store.enqueueQuote({ source: `label-${n}.md`, mode: 'clipboard' })
-    assert.equal(seen.has(ref), false)
-    seen.add(ref)
-  }
-  const again = store.enqueueQuote({ source: 'repeat.md', text: 'new', mode: 'clipboard' })
-  assert.equal(seen.has(again.ref), false)
-  assert.equal(store.quoteByRef(first.ref, store.getRoot()), undefined)
-  assert.equal(store.quoteByRef(again.ref, store.getRoot()).text, 'new')
-})
-
-test('an authenticated open link exchanges a single-use ticket for the editor cookie', async () => {
-  assert.equal((await post('/api/open-link', {}, T)).status, 403)
-  const ticket = await post('/api/open-link', {})
-  assert.equal(ticket.status, 200)
-  assert.notEqual(ticket.body.ticket, TOKEN)
-  const url = B + '/?' + new URLSearchParams({ t: ticket.body.ticket, file: 'a.md', lines: '2' })
-  assert.equal((await fetch(url, { method: 'HEAD', redirect: 'manual' })).status, 401)
-  const first = await fetch(url, { redirect: 'manual' })
-  assert.equal(first.status, 302)
-  assert.equal(first.headers.get('location'), '/?file=a.md&lines=2')
-  const cookie = first.headers.getSetCookie()[0].split(';')[0]
-  assert.equal((await fetch(B + '/api/state', { headers: { cookie } })).status, 200)
-  assert.equal((await fetch(url, { redirect: 'manual' })).status, 401)
-  // the page that is already in may reload with its spent ticket still in the address
-  const reload = await fetch(url, { redirect: 'manual', headers: { cookie } })
-  assert.equal(reload.status, 302)
-  assert.equal(reload.headers.get('location'), '/?file=a.md&lines=2')
-})
-
-test('SSE reports external edits but not our own writes', async () => {
-  const { body: f } = await j('/api/file?path=a.md')
-  const ctrl = new AbortController()
-  const res = await fetch(`${B}/api/events?path=a.md`, { signal: ctrl.signal, headers: T })
-  const events = []
-  const reader = (async () => {
-    const dec = new TextDecoder()
-    let buf = ''
-    try {
-      for await (const chunk of res.body) {
-        buf += dec.decode(chunk, { stream: true })
-        let i
-        while ((i = buf.indexOf('\n\n')) >= 0) {
-          const line = buf.slice(0, i)
-          buf = buf.slice(i + 2)
-          if (line.startsWith('data: ')) events.push(JSON.parse(line.slice(6)))
-        }
-      }
-    } catch {}
-  })()
-  await sleep(200)
-  await put({ path: 'a.md', content: '# Title\n\nself write\n', baseHash: f.hash })
-  await sleep(700)
-  assert.equal(events.filter((e) => e.type === 'file-changed').length, 0, 'own write must not echo')
-  await fs.writeFile(path.join(dir, 'a.md'), '# Title\n\nfrom claude\n')
-  await sleep(700)
-  const changed = events.filter((e) => e.type === 'file-changed')
-  assert.equal(changed.length, 1)
-  assert.equal(changed[0].content, '# Title\n\nfrom claude\n')
-  ctrl.abort()
-  await reader
-})
-
-test('open/current broadcasts and can create a new file', async () => {
-  const r = await post('/api/current', { path: 'notes/new.md', create: true })
-  assert.equal(r.status, 200)
-  assert.equal(await fs.readFile(path.join(dir, 'notes/new.md'), 'utf8'), '')
-  const st = await j('/api/state')
-  assert.equal(st.body.current, path.join(dir, 'notes/new.md'))
-})
-
-test('open/current says how many open editors switched to the file', async () => {
-  const ctrl = new AbortController()
-  const res = await fetch(`${B}/api/events`, { signal: ctrl.signal, headers: T })
-  const drained = res.body.pipeTo(new WritableStream()).catch(() => {})
-  await sleep(200)
-  assert.equal((await post('/api/current', { path: 'a.md' })).body.editors, 1)
-  ctrl.abort()
-  await drained
-  await sleep(200)
-  assert.equal((await post('/api/current', { path: 'a.md' })).body.editors, 0)
-})
-
-test('a second window saving from a stale baseHash right after another window saved -> 409', async () => {
-  await fs.writeFile(path.join(dir, 'w.md'), 'base\n')
-  const { body: f } = await j('/api/file?path=w.md')
-  const a = await put({ path: 'w.md', content: 'window A\n', baseHash: f.hash })
-  assert.equal(a.status, 200)
-  const b = await put({ path: 'w.md', content: 'window B\n', baseHash: f.hash })
-  assert.equal(b.status, 409)
-  assert.equal(b.body.diskContent, 'window A\n')
-  assert.equal(await fs.readFile(path.join(dir, 'w.md'), 'utf8'), 'window A\n')
-})
-
-test('saving a file that was deleted while editing -> 409 missing; force recreates it', async () => {
-  await fs.writeFile(path.join(dir, 'gone.md'), 'here\n')
-  const { body: f } = await j('/api/file?path=gone.md')
-  await fs.rm(path.join(dir, 'gone.md'))
-  const r = await put({ path: 'gone.md', content: 'mine\n', baseHash: f.hash })
-  assert.equal(r.status, 409)
-  assert.equal(r.body.missing, true)
-  await assert.rejects(fs.stat(path.join(dir, 'gone.md')))
-  const forced = await put({ path: 'gone.md', content: 'mine\n', baseHash: f.hash, force: true })
-  assert.equal(forced.status, 200)
-  assert.equal(await fs.readFile(path.join(dir, 'gone.md'), 'utf8'), 'mine\n')
-})
-
-test('saving after the parent directory was deleted still reports a missing file conflict', async () => {
-  await fs.mkdir(path.join(dir, 'removed'))
-  await fs.writeFile(path.join(dir, 'removed/a.md'), 'here\n')
-  const { body: f } = await j('/api/file?path=removed/a.md')
-  await fs.rm(path.join(dir, 'removed'), { recursive: true })
-  const r = await put({ path: 'removed/a.md', content: 'mine\n', baseHash: f.hash })
-  assert.equal(r.status, 409)
-  assert.equal(r.body.missing, true)
-})
-
-test('concurrent PUTs on one path are serialized: one wins, the other gets 409, no temp files left', async () => {
-  await fs.writeFile(path.join(dir, 'c.md'), 'start\n')
-  const { body: f } = await j('/api/file?path=c.md')
-  const rs = await Promise.all([1, 2, 3, 4].map((n) => put({ path: 'c.md', content: `writer ${n}\n`, baseHash: f.hash })))
-  const ok = rs.filter((r) => r.status === 200)
-  assert.equal(ok.length, 1)
-  assert.equal(rs.filter((r) => r.status === 409).length, 3)
-  const disk = await fs.readFile(path.join(dir, 'c.md'), 'utf8')
-  const { body: after } = await j('/api/file?path=c.md')
-  assert.equal(after.hash, ok[0].body.hash)
-  assert.match(disk, /^writer [1-4]\n$/)
-  const leftovers = (await fs.readdir(dir)).filter((n) => n.includes('.rightmd-'))
-  assert.deepEqual(leftovers, [])
-})
-
-test('locate refuses an empty passage and accepts text or a line range', async () => {
-  assert.equal((await post('/api/locate', { path: 'a.md', text: '   ' })).status, 400)
-  assert.equal((await post('/api/locate', { path: 'a.md' })).status, 400)
-  assert.equal((await post('/api/locate', { path: 'a.md', text: 'one' })).status, 200)
-  assert.equal((await post('/api/locate', { path: 'a.md', text: '', lines: '3' })).status, 200)
-})
-
-test('api calls without the session token, or with a wrong one, are refused', async () => {
-  const none = await fetch(B + '/api/state')
-  assert.equal(none.status, 401)
-  const wrong = await fetch(B + '/api/state', { headers: { 'x-rightmd-token': 'nope' } })
-  assert.equal(wrong.status, 401)
-  const sse = await fetch(B + '/api/events')
-  assert.equal(sse.status, 401)
-  const write = await fetch(B + '/api/quote', { method: 'POST', headers: { 'content-type': 'application/json', 'x-rightmd': '1' }, body: JSON.stringify({ text: 'x' }) })
-  assert.equal(write.status, 401)
-})
-
-test('the /?t= link trades the token for a strict HttpOnly cookie that then authorizes /api', async () => {
-  const bad = await fetch(B + '/?t=nope', { redirect: 'manual' })
-  assert.equal(bad.status, 401)
-  const r = await fetch(B + '/?t=' + TOKEN + '&file=a.md', { redirect: 'manual' })
-  assert.equal(r.status, 302)
-  assert.equal(r.headers.get('location'), '/?file=a.md')
-  const cookie = r.headers.getSetCookie()[0]
-  assert.ok(cookie.startsWith(`mir_${PORT}=`))
-  assert.match(cookie, /HttpOnly/)
-  assert.match(cookie, /SameSite=Strict/)
-  const st = await fetch(B + '/api/state', { headers: { cookie: cookie.split(';')[0] } })
-  assert.equal(st.status, 200)
-})
-
-test('the server writes its token to a 0600 file under HOME', async () => {
-  const file = path.join(dir, '.rightmd', `token-${PORT}`)
-  assert.equal((await fs.readFile(file, 'utf8')).trim(), TOKEN)
-  assert.equal((await fs.stat(file)).mode & 0o777, 0o600)
-})
-
-test('locate refuses a missing file and a malformed line range', async () => {
-  const missing = await post('/api/locate', { path: 'nope.md', text: 'x' })
-  assert.equal(missing.status, 404)
-  const bad = await post('/api/locate', { path: 'a.md', lines: '3; rm' })
-  assert.equal(bad.status, 400)
-})
-
-test('locate in another file makes it current and accepts a line range alone', async () => {
-  await fs.writeFile(path.join(dir, 'other.md'), '# Other\n\nline three\n')
-  const r = await post('/api/locate', { path: 'other.md', lines: '3' })
-  assert.equal(r.status, 200)
-  assert.deepEqual(r.body, { ok: true, path: path.join(dir, 'other.md'), rel: 'other.md', editors: 0 })
-  const st = await j('/api/state')
-  assert.equal(st.body.current, path.join(dir, 'other.md'))
-})
-
-test('preview-arm grants a single-use cookie to a same-origin claim and refuses cross-site requests', async () => {
-  const raw = (pathname, headers = {}) => new Promise((resolve, reject) => {
-    const req = http.get({ host: '127.0.0.1', port: PORT, path: pathname, headers }, (res) => {
-      res.resume()
-      resolve({ status: res.statusCode, cookie: res.headers['set-cookie']?.[0] || '' })
-    })
-    req.on('error', reject)
-  })
-  assert.equal((await raw('/api/preview-claim', { 'sec-fetch-site': 'same-origin' })).status, 401)
-  assert.equal((await post('/api/preview-arm', {})).status, 200)
-  assert.equal((await raw('/api/preview-claim', { 'sec-fetch-site': 'cross-site' })).status, 401)
-  const claimed = await raw('/api/preview-claim', { 'sec-fetch-site': 'same-origin' })
-  assert.equal(claimed.status, 204)
-  assert.match(claimed.cookie, /HttpOnly/)
-  assert.match(claimed.cookie, /SameSite=Strict/)
-  assert.equal((await raw('/api/preview-claim', { 'sec-fetch-site': 'same-origin' })).status, 401)
-  const st = await fetch(B + '/api/state', { headers: { cookie: claimed.cookie.split(';')[0] } })
-  assert.equal(st.status, 200)
-})
-
-test('HEAD /api/health answers like GET', async () => {
-  const status = await new Promise((resolve, reject) => {
-    const req = http.request({ host: '127.0.0.1', port: PORT, path: '/api/health', method: 'HEAD', headers: T }, (res) => {
-      res.resume()
-      resolve(res.statusCode)
-    })
-    req.on('error', reject)
-    req.end()
-  })
-  assert.equal(status, 200)
-})
-
-test('an unchanged PUT does not swallow a pending external change', async () => {
-  await fs.writeFile(path.join(dir, 'echo.md'), 'one\n')
-  const { body: f } = await j('/api/file?path=echo.md')
-  const ctrl = new AbortController()
-  const res = await fetch(`${B}/api/events?path=echo.md`, { signal: ctrl.signal, headers: T })
-  const events = []
-  const reader = (async () => {
-    const dec = new TextDecoder()
-    let buf = ''
-    try {
-      for await (const chunk of res.body) {
-        buf += dec.decode(chunk, { stream: true })
-        let i
-        while ((i = buf.indexOf('\n\n')) >= 0) {
-          const line = buf.slice(0, i)
-          buf = buf.slice(i + 2)
-          if (line.startsWith('data: ')) events.push(JSON.parse(line.slice(6)))
-        }
-      }
-    } catch {}
-  })()
-  await sleep(200)
-  await fs.writeFile(path.join(dir, 'echo.md'), 'two\n')
-  // Same content as disk, still inside the 250ms watcher debounce: the PUT
-  // reports "unchanged" and must not mark the external change as seen.
-  const same = await put({ path: 'echo.md', content: 'two\n', baseHash: f.hash })
-  assert.equal(same.status, 200)
-  assert.equal(same.body.unchanged, true)
-  await sleep(700)
-  const changed = events.filter((e) => e.type === 'file-changed')
-  assert.equal(changed.length, 1)
-  assert.equal(changed[0].content, 'two\n')
-  ctrl.abort()
-  await reader
-})
-
-test('creating a file through a dangling symlink is refused and writes nothing', async () => {
-  await fs.symlink('absent-create.txt', path.join(dir, 'dangling-create.md'))
-  const r = await post('/api/current', { path: 'dangling-create.md', create: true })
-  assert.equal(r.status, 400)
-  assert.equal(await fs.readlink(path.join(dir, 'dangling-create.md')), 'absent-create.txt')
-  await assert.rejects(fs.stat(path.join(dir, 'absent-create.txt')))
-})
-
-test('the CLI starts when the entry point is reached through a symlink', async () => {
-  const link = path.join(dir, 'start-link.mjs')
-  await fs.symlink(path.join(HERE, 'index.mjs'), link)
-  const port = PORT + 4
-  const child = spawn(process.execPath, [link], {
-    env: { ...process.env, RIGHTMD_PORT: String(port), RIGHTMD_ROOT: dir, HOME: dir },
-  })
-  try {
-    await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('no RIGHTMD_READY')), 5000)
-      child.stdout.on('data', (d) => {
-        if (String(d).includes('RIGHTMD_READY')) {
-          clearTimeout(timer)
-          resolve()
-        }
-      })
-      child.on('exit', (code) => {
-        clearTimeout(timer)
-        reject(new Error(`exited ${code}`))
-      })
-    })
-  } finally {
-    child.kill()
-  }
-})
-
-test('keep-alive relay on an assigned preview port gates access and forwards quotes to the primary bridge', async () => {
-  const relayPort = PORT + 1
-  const relay = spawn(process.execPath, [path.join(HERE, 'index.mjs'), '--keep-alive'], {
-    env: { ...process.env, PORT: String(relayPort), RIGHTMD_PORT: String(PORT), RIGHTMD_ROOT: dir, HOME: dir },
-  })
-  try {
-    await new Promise((res, rej) => {
-      relay.stdout.on('data', (d) => String(d).includes('RIGHTMD_RELAY') && res())
-      relay.on('exit', rej)
-    })
-    assert.equal((await fetch(`http://127.0.0.1:${relayPort}/api/state`)).status, 401)
-    const claim = await new Promise((resolve, reject) => {
-      const req = http.get({ host: '127.0.0.1', port: relayPort, path: '/api/preview-claim', headers: { 'sec-fetch-site': 'same-origin' } }, (res) => {
-        res.resume()
-        resolve({ status: res.statusCode, cookie: res.headers['set-cookie']?.[0] || '' })
-      })
-      req.on('error', reject)
-    })
-    assert.equal(claim.status, 204)
-    const cookie = claim.cookie.split(';')[0]
-    const q = await fetch(`http://127.0.0.1:${relayPort}/api/quote`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-rightmd': '1', cookie },
-      body: JSON.stringify({ source: 'a.md', text: 'relayed quote', prompt: 'via preview' }),
-    })
-    assert.equal(q.status, 200)
-    const qBody = await q.json()
-    const list = await j('/api/quotes')
-    assert.equal(list.body.quotes.some((x) => x.id === qBody.id && x.prompt === 'via preview'), true)
-    await post('/api/quotes/ack', { ids: [qBody.id] })
-  } finally {
-    relay.kill()
-  }
-})
-
-test('saving keeps the original file permissions', async () => {
-  const file = path.join(dir, 'private.md')
-  await fs.writeFile(file, 'secret\n', { mode: 0o600 })
-  await fs.chmod(file, 0o600)
-  const { body: f } = await j('/api/file?path=private.md')
-  const r = await put({ path: 'private.md', content: 'still secret\n', baseHash: f.hash })
-  assert.equal(r.status, 200)
-  assert.equal((await fs.stat(file)).mode & 0o777, 0o600)
-})
-
-test('SSE reports an edit made through the real path of a symlinked file', async () => {
-  // Outside the root, so no watcher on the root directory can see it by accident.
-  const elsewhere = await fs.mkdtemp(path.join(os.tmpdir(), 'rightmd-target-'))
-  await fs.writeFile(path.join(elsewhere, 'real.md'), 'one\n')
-  await fs.symlink(path.join(elsewhere, 'real.md'), path.join(dir, 'via-link.md'))
-  await j('/api/file?path=via-link.md')
-  // macOS reports the link's own creation late; let it drain so it cannot
-  // stand in for the edit below.
-  await sleep(1200)
-  const ctrl = new AbortController()
-  const res = await fetch(`${B}/api/events?path=via-link.md`, { signal: ctrl.signal, headers: T })
-  const events = []
-  const reader = (async () => {
-    const dec = new TextDecoder()
-    let buf = ''
-    try {
-      for await (const chunk of res.body) {
-        buf += dec.decode(chunk, { stream: true })
-        let i
-        while ((i = buf.indexOf('\n\n')) >= 0) {
-          const line = buf.slice(0, i)
-          buf = buf.slice(i + 2)
-          if (line.startsWith('data: ')) events.push(JSON.parse(line.slice(6)))
-        }
-      }
-    } catch {}
-  })()
-  await sleep(200)
-  await fs.writeFile(path.join(elsewhere, 'real.md'), 'two\n')
-  await sleep(700)
-  const changed = events.filter((e) => e.type === 'file-changed')
-  assert.equal(changed.length, 1)
-  assert.equal(changed[0].content, 'two\n')
-  assert.equal(changed[0].path, path.join(dir, 'via-link.md'))
-  ctrl.abort()
-  await reader
-  await fs.rm(elsewhere, { recursive: true, force: true })
-})
-
-test('/api/root refuses an empty or missing root', async () => {
-  const before = (await j('/api/state')).body.root
-  for (const body of [{}, { root: '' }, { root: '   ' }, { root: 42 }]) {
-    const r = await post('/api/root', body)
-    assert.equal(r.status, 400, JSON.stringify(body))
-  }
-  assert.equal((await j('/api/state')).body.root, before)
-})
-
-test('/api/locate refuses line 0 and reversed ranges', async () => {
-  for (const lines of ['0', '0-3', '7-2']) {
-    const r = await post('/api/locate', { path: 'a.md', lines })
-    assert.equal(r.status, 400, lines)
-  }
-  assert.equal((await post('/api/locate', { path: 'a.md', lines: '1-2' })).status, 200)
-})
-
-
-test('bridge configuration reads legacy environment variables only when the new names are absent', () => {
-  const config = fileURLToPath(new URL('./config.mjs', import.meta.url))
-  const args = ['--input-type=module', '-e', 'const { PORT, ROOT, TOKEN } = await import(process.argv[1]); console.log(JSON.stringify({ PORT, ROOT, TOKEN }))', config]
-  const oldest = { EDIT_IN_CLAUDE_PORT: '4581', EDIT_IN_CLAUDE_ROOT: '/oldest', EDIT_IN_CLAUDE_TOKEN: 'oldest' }
-  const older = { MARKITRIGHT_PORT: '4583', MARKITRIGHT_ROOT: '/older', MARKITRIGHT_TOKEN: 'older' }
-  const current = { RIGHTMD_PORT: '4582', RIGHTMD_ROOT: '/current', RIGHTMD_TOKEN: '' }
-  const read = (env) => JSON.parse(execFileSync(process.execPath, args, { env, encoding: 'utf8' }))
-  assert.deepEqual(read(oldest), { PORT: 4581, ROOT: '/oldest', TOKEN: 'oldest' })
-  assert.deepEqual(read({ ...oldest, ...older }), { PORT: 4583, ROOT: '/older', TOKEN: 'older' })
-  assert.deepEqual(read({ ...oldest, ...older, ...current }), { PORT: 4582, ROOT: '/current', TOKEN: '' })
-  assert.deepEqual(read({ ...oldest, RIGHTMD_ROOT: '/current' }), { PORT: 4581, ROOT: '/current', TOKEN: 'oldest' })
-})
-
-// Collects the events of one path until stop() is called.
-async function listen(file) {
-  const ctrl = new AbortController()
-  const res = await fetch(`${B}/api/events?path=${file}`, { signal: ctrl.signal, headers: T })
-  const events = []
-  const reader = (async () => {
-    const dec = new TextDecoder()
-    let buf = ''
-    try {
-      for await (const chunk of res.body) {
-        buf += dec.decode(chunk, { stream: true })
-        let i
-        while ((i = buf.indexOf('\n\n')) >= 0) {
-          const line = buf.slice(0, i)
-          buf = buf.slice(i + 2)
-          if (line.startsWith('data: ')) events.push(JSON.parse(line.slice(6)))
-        }
-      }
-    } catch {}
-  })()
-  return { events, stop: () => (ctrl.abort(), reader) }
-}
-
-test('an older save put back by someone else reaches the editor', async () => {
-  await fs.writeFile(path.join(dir, 'restore.md'), 'start\n')
-  const { body: f } = await j('/api/file?path=restore.md')
-  const sse = await listen('restore.md')
-  await sleep(200)
-  const a = await put({ path: 'restore.md', content: 'save A\n', baseHash: f.hash })
-  const b = await put({ path: 'restore.md', content: 'save B\n', baseHash: a.body.hash })
-  assert.equal(b.status, 200)
-  await fs.writeFile(path.join(dir, 'restore.md'), 'save A\n')
-  await sleep(700)
-  const changed = sse.events.filter((e) => e.type === 'file-changed')
-  assert.deepEqual(changed.map((e) => e.content), ['save A\n'])
-  await sse.stop()
-})
-
-test('a file that is not UTF-8 is shown read-only and saving leaves its bytes alone', async () => {
-  const bytes = Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a])
-  await fs.writeFile(path.join(dir, 'legacy.md'), bytes)
-  const { status, body } = await j('/api/file?path=legacy.md')
-  assert.equal(status, 200)
-  assert.equal(body.readOnly, 'encoding')
-  for (const force of [false, true]) {
-    const w = await put({ path: 'legacy.md', content: body.content + 'tail', baseHash: body.hash, force })
-    assert.equal(w.status, 415)
-  }
-  assert.deepEqual(await fs.readFile(path.join(dir, 'legacy.md')), bytes)
-  // a byte order mark is text, and goes back as it came
-  await fs.writeFile(path.join(dir, 'bom.md'), '\uFEFF# Title\n')
-  const bom = (await j('/api/file?path=bom.md')).body
-  assert.equal(bom.readOnly, undefined)
-  assert.equal((await put({ path: 'bom.md', content: bom.content + 'more\n', baseHash: bom.hash })).status, 200)
-  assert.deepEqual([...(await fs.readFile(path.join(dir, 'bom.md'))).subarray(0, 3)], [0xef, 0xbb, 0xbf])
-})
-
-test('a file at the size limit can be saved, and one past it cannot', async () => {
-  const limit = 8 * 1024 * 1024
-  await fs.writeFile(path.join(dir, 'big.md'), 'a'.repeat(limit))
-  const { body: big } = await j('/api/file?path=big.md')
-  const edited = await put({ path: 'big.md', content: 'b' + '\n'.repeat(limit - 1), baseHash: big.hash })
-  assert.equal(edited.status, 200)
-  const over = await put({ path: 'big.md', content: 'c'.repeat(limit + 1), baseHash: edited.body.hash })
-  assert.equal(over.status, 413)
-})
-
-test('the 51st selection waiting for the chat is refused, and none is dropped', async () => {
-  const before = (await j('/api/state')).body
-  const waiting = async () => (await post('/api/quote', { text: 'probe', mode: 'clipboard' })).body.queued
-  const room = 50 - (await waiting())
-  for (let n = 0; n < room; n++) assert.equal((await post('/api/quote', { text: `q${n}`, source: 'a.md' })).status, 200)
-  const full = await post('/api/quote', { text: 'one too many', source: 'a.md' })
-  assert.equal(full.status, 429)
-  assert.equal(await waiting(), 50)
-  // clipboard quotes do not use the queue
-  assert.equal((await post('/api/quote', { text: 'copy', mode: 'clipboard' })).status, 200)
-  assert.ok(before)
-})
-
-test('the editor page tells the bridge its language, and /api/state hands it on', async () => {
-  assert.equal((await j('/api/state')).body.lang, null)
-  assert.deepEqual((await post('/api/lang', { lang: 'zh' })).body, { lang: 'zh' })
-  assert.equal((await j('/api/state')).body.lang, 'zh')
   assert.equal((await post('/api/lang', { lang: 'fr' })).status, 400)
-  assert.equal((await j('/api/state')).body.lang, 'zh')
-  assert.equal((await post('/api/lang', { lang: 'en' }, { 'content-type': 'application/json', ...T })).status, 403)
-  await post('/api/lang', { lang: null })
-  assert.equal((await j('/api/state')).body.lang, null)
-  // the token is needed: a page of another site cannot set it
-  assert.equal((await fetch(B + '/api/lang', { method: 'POST', headers: { 'content-type': 'application/json', 'x-rightmd': '1' }, body: '{"lang":"en"}' })).status, 401)
 })
 
-test('an expired editor link says so in the browser’s language', async () => {
-  const en = await fetch(B + '/?t=spent', { redirect: 'manual', headers: { 'accept-language': 'en-US,en;q=0.9' } })
-  assert.equal(en.status, 401)
-  assert.match(await en.text(), /^Editor link expired/)
-  const zh = await fetch(B + '/?t=spent', { redirect: 'manual', headers: { 'accept-language': 'zh-CN,zh;q=0.9' } })
-  assert.match(await zh.text(), /^编辑器链接已失效/)
+// A change is reported 250 ms after the last write, so these wait side by side.
+describe('changes on disk', { concurrency: true }, () => {
+  const DEBOUNCED = 400
+  const opened = async (t, name, text = 'start\n') => {
+    if (text) await write(name, text)
+    const { body } = await get(name)
+    return { hash: body.hash, page: await listen(t, name) }
+  }
+
+  it('our own save is not echoed, an outside edit is', async (t) => {
+    const { hash, page } = await opened(t, 'self.md')
+    await put({ path: 'self.md', content: 'ours\n', baseHash: hash })
+    await sleep(DEBOUNCED)
+    assert.deepEqual(page.changes(), [])
+    await write('self.md', 'theirs\n')
+    await until(() => page.changes().length)
+    assert.deepEqual(page.changes(), ['theirs\n'])
+  })
+
+  it('an earlier save of ours put back by someone else is reported', async (t) => {
+    const { hash, page } = await opened(t, 'restore.md')
+    const a = await put({ path: 'restore.md', content: 'A\n', baseHash: hash })
+    await put({ path: 'restore.md', content: 'B\n', baseHash: a.body.hash })
+    await write('restore.md', 'A\n')
+    await until(() => page.changes().length)
+    assert.deepEqual(page.changes(), ['A\n'])
+  })
+
+  it('a save that changes nothing does not swallow an edit still waiting to be reported', async (t) => {
+    const { hash, page } = await opened(t, 'echo.md')
+    await write('echo.md', 'two\n')
+    assert.equal((await put({ path: 'echo.md', content: 'two\n', baseHash: hash })).body.unchanged, true)
+    await until(() => page.changes().length)
+    assert.deepEqual(page.changes(), ['two\n'])
+  })
+
+  it('an edit through the real path of a linked file is reported under the link', async (t) => {
+    const { page } = await opened(t, 'via-link.md', null)
+    await sleep(DEBOUNCED)
+    await fs.writeFile(path.join(outside, 'real.md'), 'two\n')
+    await until(() => page.changes().length)
+    assert.deepEqual(page.events.filter((e) => e.type === 'file-changed').map((e) => [e.path, e.content]), [[at('via-link.md'), 'two\n']])
+  })
+})
+
+test('run through a link, as a global install is, the CLI starts and writes a private token file', async (t) => {
+  const link = at('start-link.mjs')
+  await fs.symlink(fileURLToPath(new URL('./index.mjs', import.meta.url)), link)
+  const port = await freePort()
+  const child = spawn(process.execPath, [link], { env: { ...process.env, RIGHTMD_PORT: String(port), RIGHTMD_TOKEN: '' }, stdio: ['ignore', 'pipe', 'inherit'] })
+  t.after(() => child.kill())
+  const [line] = await Promise.race([once(child.stdout, 'data'), once(child, 'exit')])
+  assert.match(String(line), /^RIGHTMD_READY /)
+  const file = at(`.rightmd/token-${port}`)
+  assert.equal((await fs.stat(file)).mode & 0o777, 0o600)
+  const headers = { 'x-rightmd-token': (await fs.readFile(file, 'utf8')).trim() }
+  assert.equal((await (await fetch(`http://127.0.0.1:${port}/api/health`, { headers })).json()).pid, child.pid)
+})
+
+test('environment variables of earlier names count only when the current one is absent', async () => {
+  const { readBridgeEnv } = await import('./product.mjs')
+  const env = { EDIT_IN_CLAUDE_PORT: '1', MARKITRIGHT_PORT: '2', RIGHTMD_ROOT: '/now', MARKITRIGHT_ROOT: '/old', RIGHTMD_TOKEN: '', MARKITRIGHT_TOKEN: 'old' }
+  assert.deepEqual(['PORT', 'ROOT', 'TOKEN'].map((k) => readBridgeEnv(`RIGHTMD_${k}`, env)), ['2', '/now', ''])
 })

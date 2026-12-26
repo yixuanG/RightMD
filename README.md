@@ -27,7 +27,7 @@ When you write a spec or design doc with a coding agent, the file lives in one a
 
 ## Features
 
-- **WYSIWYG editing** with [Milkdown Crepe](https://milkdown.dev/): tabs, `⌘P` quick open and create, heading outline, read-only source view, Mermaid and LaTeX previews, autosave after 1.2 s.
+- **WYSIWYG editing** with [Milkdown Crepe](https://milkdown.dev/): tabs, `⌘P` quick open and create, heading outline, collapsible `<details>` toggles, read-only source view, Mermaid and LaTeX previews, autosave after 1.2 s.
 - **Quote to chat (`⌘L`)**: select text, write one instruction. The agent gets the exact passage with its file, nearest heading and line range.
 - **Jump back**: the agent calls `md_locate` after an edit; the editor opens the file, scrolls to the passage and flashes it.
 - **Minimal diffs**: untouched blocks and YAML frontmatter are written back byte for byte; only edited blocks are re-serialized.
@@ -159,6 +159,7 @@ Open the printed URL once; the token is exchanged for a session cookie.
 | `⌘L` / `Ctrl+L` | Quote the selection |
 | `Enter` / `⌘Enter` | In the quote popover: add to chat (or copy the reference) / send now |
 | `Shift+Enter` / `⌥Enter` | New line inside a table cell (`<br>`); in the quote popover, `Shift+Enter` adds a new line |
+| `/toggle` | Insert a collapsible toggle (`<details>`); `Enter` in its title moves to the body, `⌘Enter` / `Ctrl+Enter` leaves it |
 | `Esc` | Close the popover or dialog |
 | `⌘P` / `Ctrl+P` | Quick open or create a file |
 | `⌘S` / `Ctrl+S` | Save now |

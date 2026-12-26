@@ -14,11 +14,9 @@ const T3X_PURE = '/Users/mac/t3code-extensions/host/pure.js'
 const T3X_ASAR_LIB = '/Users/mac/t3code-extensions/lib/asar.cjs'
 const T3_APP_ASAR = '/Users/mac/Applications/T3 Code Extensions.app/Contents/Resources/app.asar'
 
-function loadT3xPure() {
-  if (!fs.existsSync(T3X_PURE)) return null
-  const require = createRequire(import.meta.url)
-  return require(T3X_PURE)
-}
+const require = createRequire(import.meta.url)
+// Checks against T3 Code Extensions itself, where it is installed; skipped elsewhere (CI).
+const needs = (...files) => ({ skip: !files.every((f) => fs.existsSync(f)) && 'T3 Code Extensions is not on this machine' })
 
 describe('t3code build & t3code-extensions host contract', () => {
   it('contains all manifest-declared dist artifacts within t3code-extensions size limits', () => {
@@ -47,10 +45,8 @@ describe('t3code build & t3code-extensions host contract', () => {
     assert.ok(fs.existsSync(path.join(DIST, 'rightmd-t3code.zip')), 'zip archive missing')
   })
 
-  it('passes real t3code-extensions t3xCheckManifest and t3xUnzip validation', async () => {
-    const pure = loadT3xPure()
-    if (!pure) return // skip only on machines without local t3code-extensions repo
-
+  it('passes real t3code-extensions t3xCheckManifest and t3xUnzip validation', needs(T3X_PURE), async () => {
+    const pure = require(T3X_PURE)
     const zipBytes = new Uint8Array(fs.readFileSync(path.join(DIST, 'rightmd-t3code.zip')))
     const unzipped = await pure.t3xUnzip(zipBytes)
     assert.ok(unzipped instanceof Map, 't3xUnzip returns a Map')
@@ -143,6 +139,10 @@ describe('t3code build & t3code-extensions host contract', () => {
           `${scheme}/${theme} must explicitly define --rmd-selected`,
         )
       }
+    }
+    // The locate flash, its restart class, its code-block form, and the still version of it
+    for (const rule of ['@keyframes rmd-flash-a', '@keyframes rmd-flash-b', '@keyframes rmd-flash-block-a', '.mir-flash-alt', '.rmd-cm-flash', 'prefers-reduced-motion']) {
+      assert.ok(css.includes(rule), `missing ${rule}`)
     }
   })
 
@@ -260,9 +260,7 @@ describe('t3code build & t3code-extensions host contract', () => {
     for (const d of disposers) d()
   })
 
-  it('verifies installed T3 Code Extensions.app app.asar contract', () => {
-    if (!fs.existsSync(T3_APP_ASAR) || !fs.existsSync(T3X_ASAR_LIB)) return
-    const require = createRequire(import.meta.url)
+  it('verifies installed T3 Code Extensions.app app.asar contract', needs(T3_APP_ASAR, T3X_ASAR_LIB), () => {
     const { readAsar } = require(T3X_ASAR_LIB)
     const asar = readAsar(T3_APP_ASAR)
     const keys = [...asar.files.keys()]

@@ -1,6 +1,6 @@
 {
   "name": "rightmd",
-  "version": "0.4.4",
+  "version": "0.4.5",
   "description": "WYSIWYG Markdown side editor for coding agents: point at a passage, the agent edits it, you see it live",
   "license": "MIT",
   "author": "Yixuan Guo",
@@ -55,10 +55,10 @@
     "install-mod": "node scripts/install-mod.mjs",
     "install-harness": "node scripts/install.mjs",
     "mcp": "node adapters/mcp/server.mjs",
-    "test": "node --test server/*.test.mjs test/*.test.mjs",
+    "test": "node --test server/*.test.mjs test/*.test.mjs t3code/test/*.test.mjs",
     "test:t3": "node --test t3code/test/*.test.mjs",
     "smoke": "node scripts/smoke.mjs",
-    "check": "npm run build && npm run build:t3 && npm test && npm run test:t3",
+    "check": "npm run build && npm run build:t3 && npm test",
     "demo": "node demo/build.mjs",
     "prepack": "npm run build"
   },

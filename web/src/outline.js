@@ -1,4 +1,5 @@
 // Heading outline. A side rail on wide panes, an overlay drawer on narrow ones.
+import { expandDetailsAt, forEachBlock } from './details.js'
 import { $, h, scrollBehavior } from './dom.js'
 import { app } from './state.js'
 import { t } from './i18n.js'
@@ -31,7 +32,7 @@ export function createOutline(ctx) {
     if (o.hidden || !app.crepe) return
     const view = ctx.editor.view()
     const items = []
-    view.state.doc.forEach((n, off) => {
+    forEachBlock(view.state.doc, (n, off) => {
       if (n.type.name === 'heading' && n.textContent.trim())
         items.push({ level: n.attrs.level || 1, text: n.textContent, pos: off })
     })
@@ -48,6 +49,7 @@ export function createOutline(ctx) {
                 title: it.text,
                 onclick: () => {
                   if (!$('#source').hidden) ctx.source.toggle()
+                  expandDetailsAt(view, it.pos)
                   view.nodeDOM(it.pos)?.scrollIntoView?.({ behavior: scrollBehavior(), block: 'start' })
                   if (narrowPane.matches) {
                     toggle(false)

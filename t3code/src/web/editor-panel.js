@@ -11,11 +11,12 @@ import { Decoration, DecorationSet } from '@milkdown/kit/prose/view'
 
 import { iconClose, iconCode, iconFiles, iconOutline, iconSend, iconSettings, iconSpark } from '../../../web/src/icons.js'
 import { createBlockHandleMenu, defaultBlockHandlePlacement } from '../../../web/src/block-menu.js'
+import { addToggleSlashItem, expandDetailsAt, forEachBlock, headingAbove, resetDetails, useDetails, whileSettling } from '../../../web/src/details.js'
 import { useTableBreaks } from '../../../web/src/table-breaks.js'
 import { resetTableWidths, useTableWidths } from '../../../web/src/table-widths.js'
 import { buildRightMdToolbar } from '../../../web/src/toolbar-blocks.js'
 import { findLocateMatch } from '../../../web/src/locate-match.js'
-import { Preserver, codeBlockLines, lineAt, lineDiff, normLine, quoteLines, splitFrontmatter, tableRowLines } from '../../../web/src/preserve.js'
+import { Preserver, codeBlockLines, lineAt, lineDiff, normLine, quoteLines, sourceBlockAt, splitFrontmatter, tableRowLines } from '../../../web/src/preserve.js'
 import { languages } from './cm-languages.js'
 import { createMermaidRenderer } from './mermaid.js'
 
@@ -489,6 +490,7 @@ export function createEditorPanel({
               return defaultBlockHandlePlacement(deriveCtx)
             },
           },
+          buildMenu: (builder) => addToggleSlashItem(builder, { t }),
         },
         [Crepe.Feature.Toolbar]: {
           buildToolbar: (builder) => {
@@ -504,6 +506,7 @@ export function createEditorPanel({
         },
       },
     })
+    useDetails(crepe.editor, { t })
     useTableBreaks(crepe.editor)
     useTableWidths(crepe.editor, {
       getResizeTitle: () => t('table.resizeTitle'),
@@ -523,7 +526,7 @@ export function createEditorPanel({
   }
 
   // ---- Selection Extraction (1:1 parity with web/src/editor.js) ----
-  function codeLines(out, $from, $to, toIdx) {
+  function codeLines(out, $from, $to, toIdx, blockAt) {
     const inCode = ($pos) => $pos.parent.type.name === 'code_block'
     const row = ($pos) => $pos.parent.textContent.slice(0, $pos.parentOffset).split('\n').length - 1
     const atEnd = ($pos) => $pos.parentOffset === $pos.parent.content.size
@@ -542,8 +545,9 @@ export function createEditorPanel({
       return codeBlockLines(out, $pos.index(0), $pos.parent.textContent, nth, seen)
     }
     const tableRow = ($pos) => {
-      if ($pos.depth < 2 || $pos.node(1).type.name !== 'table') return undefined
-      return tableRowLines(out, $pos.index(0), $pos.node(1).childCount)?.[$pos.index(1)]
+      const { range, node, depth } = blockAt($pos)
+      if ($pos.depth <= depth || node?.type.name !== 'table') return undefined
+      return tableRowLines({ text: out.text, blocks: [range] }, 0, node.childCount)?.[$pos.index(depth)]
     }
     const exact = {}
     const head = find($from)
@@ -563,7 +567,7 @@ export function createEditorPanel({
   function currentSelection() {
     if (!state.crepe || state.loading || state.sourceOpen) return null
     const v = view()
-    const { from, to, $from, $to, empty } = v.state.selection
+    const { from, to, $from, $to, empty, node } = v.state.selection
     if (empty) return null
     const md = state.crepe.editor.action(getMarkdown({ from, to })).trim()
     const plain = v.state.doc.textBetween(from, to, '\n', ' ').trim()
@@ -576,17 +580,18 @@ export function createEditorPanel({
     )
     const out = output()
     const includesClosingFence = $to.parent.type.name !== 'code_block' || $to.parentOffset === $to.parent.content.size
-    const lines = quoteLines(out, fromIdx, toIdx, text, includesClosingFence, codeLines(out, $from, $to, toIdx))
-    let heading
-    const doc = v.state.doc
-    for (let i = fromIdx; i >= 0; i--) {
-      const n = doc.child(i)
-      if (n.type.name === 'heading') {
-        heading = `${'#'.repeat(n.attrs.level || 1)} ${n.textContent}`
-        break
-      }
+    const blockAt = ($pos) => sourceBlockAt(out, v.state.doc, $pos, state.preserver.parse)
+    const exact = codeLines(out, $from, $to, toIdx, blockAt)
+    // A toggle picked as a whole includes its closing tag, which holds no words to match.
+    const start = blockAt($from)
+    let end = $to.index(0) === toIdx ? blockAt($to) : { range: out.blocks[toIdx] }
+    if (node?.type.name === 'details' && start.node === node && start.range) {
+      end = start
+      exact.start = lineAt(out.text, start.range[0])
+      exact.end = lineAt(out.text, start.range[1])
     }
-    return { from, to, text, lines, heading, view: v }
+    const lines = quoteLines({ text: out.text, blocks: [start.range, end.range] }, 0, 1, text, includesClosingFence, exact)
+    return { from, to, text, lines, heading: headingAbove(v.state.doc, $from), view: v }
   }
 
   // ---- Outline & Source ----
@@ -594,7 +599,7 @@ export function createEditorPanel({
     if (!state.outlineOpen || !state.crepe) return
     const v = view()
     const items = []
-    v.state.doc.forEach((n, off) => {
+    forEachBlock(v.state.doc, (n, off) => {
       if (n.type.name === 'heading' && n.textContent.trim()) {
         items.push({ level: n.attrs.level || 1, text: n.textContent, pos: off })
       }
@@ -613,6 +618,7 @@ export function createEditorPanel({
                 title: it.text,
                 onclick: () => {
                   if (state.sourceOpen) toggleSource(false)
+                  expandDetailsAt(v, it.pos)
                   v.nodeDOM(it.pos)?.scrollIntoView?.({ behavior: scrollBehavior(), block: 'start' })
                   if (overlayRoot.clientWidth < 640) toggleOutline(false)
                 },
@@ -838,7 +844,10 @@ export function createEditorPanel({
     try {
       const body = splitFrontmatter(file.content).body.replace(/\r\n/g, '\n')
       if (sameFile) {
-        if (!options.refresh || options.forceReload) resetTableWidths(view())
+        if (!options.refresh || options.forceReload) {
+          resetTableWidths(view())
+          resetDetails(view())
+        }
         state.crepe.editor.action(replaceAll(body))
       } else {
         await mountCrepe(body, file.path, root)
@@ -958,7 +967,7 @@ export function createEditorPanel({
         }
       }
     }
-    const match = findLocateMatch(doc, { text, lines, out })
+    const match = findLocateMatch(doc, { text, lines, out, parse: state.preserver?.parse })
     if (!match) {
       toast(lines && !text ? t('locate.noText') : t('locate.notFound'))
       return false
@@ -966,46 +975,54 @@ export function createEditorPanel({
 
     flashAlt = !flashAlt
     const altSuffix = flashAlt ? ' mir-flash-alt' : ''
-    let meta = null
-    let target = null
+    let meta
+    let pos
+    let codeLines // first and last line to flash in the code block at `pos`
 
     if (match.kind === 'inline') {
       meta = { from: match.from, to: match.to, cls: `mir-flash${altSuffix}` }
-      const node = v.domAtPos(match.from).node
-      target = node.nodeType === 1 ? node : node.parentElement
+      pos = match.from
     } else if (match.kind === 'code') {
       meta = { blocks: [[match.pos, match.pos + match.nodeSize]], cls: `mir-flash-block${altSuffix}` }
-      const blockDom = v.nodeDOM(match.pos)
-      target = applyCodeLineFlashes(blockDom, match.lineStart, match.lineEnd, flashAlt) || blockDom
+      pos = match.pos
+      codeLines = [match.lineStart, match.lineEnd]
     } else if (match.kind === 'blocks') {
       meta = { blocks: match.blocks, cls: `mir-flash-block${altSuffix}` }
-      const firstBlockPos = match.blocks[0][0]
-      const blockDom = v.nodeDOM(firstBlockPos)
-      target = blockDom
+      pos = match.blocks[0][0]
       // If a single line-range hit lands inside a fenced code_block, also flash matching CodeMirror lines
       if (lines && out && match.blocks.length === 1) {
-        const node = doc.nodeAt(firstBlockPos)
+        const node = doc.nodeAt(pos)
         if (node && (node.type.name === 'code_block' || node.type.name === 'codeBlock')) {
-          let blockIdx = -1
-          doc.forEach((_n, pos, index) => {
-            if (pos === firstBlockPos) blockIdx = index
-          })
-          const range = blockIdx >= 0 ? out.blocks[blockIdx] : null
-          if (range) {
-            const topLine = lineAt(out.text, range[0])
+          if (match.range) {
+            const topLine = lineAt(out.text, match.range[0])
             const [l1, l2 = l1] = String(lines).split('-').map(Number)
-            if (Number.isInteger(l1) && Number.isInteger(l2)) {
-              const lineTarget = applyCodeLineFlashes(blockDom, l1 - (topLine + 1), l2 - (topLine + 1), flashAlt)
-              if (lineTarget) target = lineTarget
-            }
+            if (Number.isInteger(l1) && Number.isInteger(l2)) codeLines = [l1 - (topLine + 1), l2 - (topLine + 1)]
           }
         }
       }
     }
 
     clearTimeout(locateClearTimer)
+    const opened = expandDetailsAt(v, pos)
     v.dispatch(v.state.tr.setMeta(hlKey, meta))
-    revealElement(v, target)
+    // Only now: a mark in a table draws the whole table anew, and the old element is gone.
+    const dom = match.kind === 'inline' ? v.domAtPos(pos).node : v.nodeDOM(pos)
+    const target = dom?.nodeType === 3 ? dom.parentElement : dom
+    const flashLines = codeLines && (() => applyCodeLineFlashes(target, ...codeLines, flashAlt))
+    let line = flashLines?.()
+    revealElement(v, line || target)
+    if (opened && flashLines) {
+      const run = locateRun
+      whileSettling(
+        () => run === locateRun && !v.isDestroyed,
+        () => {
+          clearCodeFlashes()
+          const now = flashLines()
+          if (now && now !== line) now.scrollIntoView?.({ behavior: scrollBehavior(), block: 'center' })
+          line = now
+        },
+      )
+    }
     locateClearTimer = setTimeout(() => {
       clearCodeFlashes()
       if (!v.isDestroyed) v.dispatch(v.state.tr.setMeta(hlKey, null))
@@ -1374,6 +1391,7 @@ export function createEditorPanel({
       idx = ((nextIdx % matches.length) + matches.length) % matches.length
       countEl.textContent = `${idx + 1} / ${matches.length}`
       const hit = matches[idx]
+      expandDetailsAt(v, hit.from)
       v.dispatch(v.state.tr.setMeta(hlKey, { from: hit.from, to: hit.to, cls: 'mir-hl' }))
       const domNode = v.domAtPos(hit.from).node
       const target = domNode.nodeType === 1 ? domNode : domNode.parentElement

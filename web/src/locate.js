@@ -1,6 +1,7 @@
 // Jump back to a passage: /md-locate from the mod, or the locate event from
 // another window. Matches the excerpt block by block, falling back to a line
 // range mapped through the preserver's block table.
+import { expandDetailsAt, whileSettling } from './details.js'
 import { $, scrollBehavior, toast } from './dom.js'
 import { hlKey } from './editor.js'
 import { findLocateMatch } from './locate-match.js'
@@ -88,48 +89,56 @@ export function createLocate(ctx) {
         if (!text) return toast(t('locate.noLine'))
       }
     }
-    const match = findLocateMatch(doc, { text, lines, out })
+    const match = findLocateMatch(doc, { text, lines, out, parse: app.preserver?.parse })
     if (!match) return toast(lines && !text ? t('locate.noText') : t('locate.notFound'))
 
     flashAlt = !flashAlt
     const altSuffix = flashAlt ? ' mir-flash-alt' : ''
     let meta
-    let target
+    let pos
+    let codeLines // first and last line to flash in the code block at `pos`
     if (match.kind === 'inline') {
       meta = { from: match.from, to: match.to, cls: `mir-flash${altSuffix}` }
-      const node = view.domAtPos(match.from).node
-      target = node.nodeType === 1 ? node : node.parentElement
+      pos = match.from
     } else if (match.kind === 'code') {
       meta = { blocks: [[match.pos, match.pos + match.nodeSize]], cls: `mir-flash-block${altSuffix}` }
-      const blockDom = view.nodeDOM(match.pos)
-      target = applyCodeLineFlashes(blockDom, match.lineStart, match.lineEnd, flashAlt) || blockDom
+      pos = match.pos
+      codeLines = [match.lineStart, match.lineEnd]
     } else if (match.kind === 'blocks') {
       meta = { blocks: match.blocks, cls: `mir-flash-block${altSuffix}` }
-      const firstBlockPos = match.blocks[0][0]
-      const blockDom = view.nodeDOM(firstBlockPos)
-      target = blockDom
+      pos = match.blocks[0][0]
       if (lines && out && match.blocks.length === 1) {
-        const node = doc.nodeAt(firstBlockPos)
+        const node = doc.nodeAt(pos)
         if (node && (node.type.name === 'code_block' || node.type.name === 'codeBlock')) {
-          let blockIdx = -1
-          doc.forEach((_n, pos, index) => {
-            if (pos === firstBlockPos) blockIdx = index
-          })
-          const range = blockIdx >= 0 ? out.blocks[blockIdx] : null
-          if (range) {
-            const topLine = lineAt(out.text, range[0])
+          if (match.range) {
+            const topLine = lineAt(out.text, match.range[0])
             const [l1, l2 = l1] = String(lines).split('-').map(Number)
-            if (Number.isInteger(l1) && Number.isInteger(l2)) {
-              const lineTarget = applyCodeLineFlashes(blockDom, l1 - (topLine + 1), l2 - (topLine + 1), flashAlt)
-              if (lineTarget) target = lineTarget
-            }
+            if (Number.isInteger(l1) && Number.isInteger(l2)) codeLines = [l1 - (topLine + 1), l2 - (topLine + 1)]
           }
         }
       }
     }
     clearTimeout(clearTimer)
+    const opened = expandDetailsAt(view, pos)
     view.dispatch(view.state.tr.setMeta(hlKey, meta))
-    reveal(view, target)
+    // Only now: a mark in a table draws the whole table anew, and the old element is gone.
+    const dom = match.kind === 'inline' ? view.domAtPos(pos).node : view.nodeDOM(pos)
+    const target = dom?.nodeType === 3 ? dom.parentElement : dom
+    const flashLines = codeLines && (() => applyCodeLineFlashes(target, ...codeLines, flashAlt))
+    let line = flashLines?.()
+    reveal(view, line || target)
+    if (opened && flashLines) {
+      const run = latest
+      whileSettling(
+        () => run === latest && !view.isDestroyed,
+        () => {
+          clearCodeFlashes()
+          const now = flashLines()
+          if (now && now !== line) now.scrollIntoView?.({ behavior: scrollBehavior(), block: 'center' })
+          line = now
+        },
+      )
+    }
     clearTimer = setTimeout(() => {
       clearCodeFlashes()
       if (!view.isDestroyed) view.dispatch(view.state.tr.setMeta(hlKey, null))

@@ -4,6 +4,22 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+## [0.4.5] - 2026-12-26
+
+### Added
+
+- Collapsible toggles: `<details>` / `<summary>` blocks now open as real, editable toggles in standalone RightMD and the T3 Code extension (`web/src/details.js`, `web/src/details-markdown.js`) instead of literal HTML, in every common layout, nested, and inside quotes and list items. Unclosed tags and tags in code stay as they are.
+- Insert one with `/toggle`, or turn any block into one (and back) from the left block handle. In a summary, `Enter` moves on to the body and `Backspace` at the start takes the toggle apart; `⌘Enter` leaves it.
+- Opening and closing a toggle never changes the file, and what is open stays open across edits by you or an agent. `<details open>` starts open. Locating a passage, find, and the outline open the toggle that hides it.
+- Editing inside a toggle rewrites only the block that changed, also when the toggle sits in a list or a quote. Quotes from a toggle and `lines` lookups name the exact lines in it.
+
+### Fixed
+
+- Locating a passage in a table scrolls to it again.
+- Editing an indented code block or list no longer changes how the rest of it is indented, and two lists in a row stay two lists when a file is written out whole.
+
 ## [0.4.4] - 2026-12-25
 
 ### Added
@@ -260,7 +276,13 @@ First public snapshot, published as **EditInClaude** (`edit-in-claude`).
 `md-bridge` server still holds port 4517, stop it (`lsof -ti tcp:4517 | xargs kill`)
 and reload the session. The old `~/.claude/md-bridge/` directory can be deleted.
 
-[Unreleased]: https://github.com/yixuanG/rightmd/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/yixuanG/rightmd/compare/v0.4.5...HEAD
+[0.4.5]: https://github.com/yixuanG/rightmd/compare/v0.4.4...v0.4.5
+[0.4.4]: https://github.com/yixuanG/rightmd/compare/v0.4.3...v0.4.4
+[0.4.3]: https://github.com/yixuanG/rightmd/compare/v0.4.2...v0.4.3
+[0.4.2]: https://github.com/yixuanG/rightmd/compare/v0.4.1...v0.4.2
+[0.4.1]: https://github.com/yixuanG/rightmd/compare/v0.4.0...v0.4.1
+[0.4.0]: https://github.com/yixuanG/rightmd/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/yixuanG/rightmd/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/yixuanG/rightmd/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/yixuanG/rightmd/releases/tag/v0.1.0
