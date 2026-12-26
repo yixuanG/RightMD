@@ -7,16 +7,15 @@
 // - Duplicate text disambiguation using source line ranges
 // - Markdown table rows (stripping delimiter rows & splitting cells on |)
 // - CodeMirror code_block line-level matching (where PM inline decorations are invisible)
-import { normLine } from './preserve.js'
+// - <details>/<summary> tags around a passage, and passages inside a toggle by source line
+import { LAYOUT_TAG_AT, detailsSourceParts, normLine } from './preserve.js'
 
 const MARKER = /^\s*(?:[#>]+|[*+-](?:\s+\[[ xX]\])?|\d+[.)]|\|)\s*/
 const STRIP_CHAR_RE = /[*_`~|\\]/
-const BR_TAG_AT_RE = /^<br\s*\/?\s*>/i
-const BR_ONLY_RE = /^<br\s*\/?\s*>$/i
 const TABLE_RULE = /^\s*\|?[\s:|-]*-[\s:|-]*$/
 const FENCE_LINE = /^\s*(?:`{3,}|~{3,})[\w-]*\s*$/
 
-function normalizeWithMap(raw, stripMarker = false, stripBr = true) {
+function normalizeWithMap(raw, stripMarker = false, stripTags = true) {
   let start = 0
   if (stripMarker) {
     const m = MARKER.exec(raw)
@@ -28,11 +27,11 @@ function normalizeWithMap(raw, stripMarker = false, stripBr = true) {
   let i = start
   while (i < raw.length) {
     const ch = raw[i]
-    if (stripBr && ch === '<') {
-      const brMatch = BR_TAG_AT_RE.exec(raw.slice(i))
-      if (brMatch) {
+    if (stripTags && ch === '<') {
+      const tag = LAYOUT_TAG_AT.exec(raw.slice(i))
+      if (tag) {
         const wsStart = i
-        i += brMatch[0].length
+        i += tag[0].length
         while (i < raw.length && /\s/.test(raw[i])) i++
         if (norm.length > 0 && norm[norm.length - 1] !== ' ') {
           norm += ' '
@@ -81,9 +80,10 @@ export function findNormalizedSpan(rawText, needle, { fromEnd = false, rawNeedle
   const want = normLine(String(needle || ''))
   if (!want) return null
 
-  const stripBr = !BR_ONLY_RE.test(want)
+  // `want` still has its tags only when it is nothing but tags; look for those literally.
+  const stripTags = !LAYOUT_TAG_AT.test(want)
   for (const stripMarker of [false, true]) {
-    const { norm, starts, ends } = normalizeWithMap(rawText, stripMarker, stripBr)
+    const { norm, starts, ends } = normalizeWithMap(rawText, stripMarker, stripTags)
     const at = fromEnd ? norm.lastIndexOf(want) : norm.indexOf(want)
     if (at >= 0) {
       return { start: starts[at], end: ends[at + want.length - 1] }
@@ -129,7 +129,9 @@ export function textOffsetToPmPos(node, blockPos, targetOffset, isEnd = false) {
   return Math.min(Math.max(result, minPos), maxPos)
 }
 
-export function linesToBlockRanges(doc, lines, out) {
+// The blocks a source line range covers: [{ from, to, range }], `range` being offsets into
+// out.text. Inside a toggle these are the blocks of its body, given `parse`.
+function linesToBlocks(doc, lines, out, parse) {
   if (!lines || !out?.text || !out?.blocks) return null
   const [first, last = first] = String(lines).split('-').map(Number)
   if (!Number.isInteger(first) || !Number.isInteger(last) || first < 1 || last < first) return null
@@ -138,24 +140,36 @@ export function linesToBlockRanges(doc, lines, out) {
   const clampedLast = Math.min(last, rows.length)
   const start = first === 1 ? 0 : rows.slice(0, first - 1).join('\n').length + 1
   const end = rows.slice(0, clampedLast).join('\n').length
+  const covers = ([s, e]) => s <= end && e > start
+  const narrow = (block, parts) => {
+    const hits = parts?.filter((p) => covers(p.range))
+    if (!hits?.length || hits.length === parts.length) return [block]
+    return hits.flatMap((p) => narrow(p, p.parts))
+  }
   const blocks = []
   let closest = null
   let closestDist = Infinity
   doc.forEach((node, pos, index) => {
     const range = out.blocks[index]
     if (!range) return
-    if (range[0] <= end && range[1] > start) {
-      blocks.push([pos, pos + node.nodeSize])
+    const block = { from: pos, to: pos + node.nodeSize, range }
+    if (covers(range)) {
+      const parts = node.type?.name === 'details' ? detailsSourceParts(out.text, range, node, pos, parse) : null
+      blocks.push(...narrow(block, parts))
     } else {
       const dist = range[1] <= start ? start - range[1] : range[0] - end
       if (dist < closestDist) {
         closestDist = dist
-        closest = [pos, pos + node.nodeSize]
+        closest = block
       }
     }
   })
   if (blocks.length) return blocks
   return closest ? [closest] : null
+}
+
+export function linesToBlockRanges(doc, lines, out, parse) {
+  return linesToBlocks(doc, lines, out, parse)?.map((b) => [b.from, b.to]) ?? null
 }
 
 function isCodeBlockNode(node) {
@@ -337,8 +351,11 @@ function pickBestCandidate(candidates, preferredBlocks) {
   return best
 }
 
-export function findLocateMatch(doc, { text = '', lines = undefined, out = null } = {}) {
-  const preferredBlocks = lines ? linesToBlockRanges(doc, lines, out) : null
+// `parse` turns Markdown into mdast the way the editor does; with it, line ranges reach the
+// blocks inside a toggle. A block match also carries the first block's source `range`.
+export function findLocateMatch(doc, { text = '', lines = undefined, out = null, parse = undefined } = {}) {
+  const lineBlocks = lines ? linesToBlocks(doc, lines, out, parse) : null
+  const preferredBlocks = lineBlocks?.map((b) => [b.from, b.to]) ?? null
   const textblocks = []
   doc.descendants((node, pos) => {
     if (!node.isTextblock) return true
@@ -358,7 +375,7 @@ export function findLocateMatch(doc, { text = '', lines = undefined, out = null 
   }
 
   if (preferredBlocks?.length) {
-    return { kind: 'blocks', blocks: preferredBlocks }
+    return { kind: 'blocks', blocks: preferredBlocks, range: lineBlocks[0].range }
   }
   return null
 }

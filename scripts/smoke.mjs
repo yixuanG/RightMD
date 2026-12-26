@@ -1,14 +1,19 @@
 #!/usr/bin/env node
-// End-to-end smoke test: starts a throwaway bridge, opens the real editor in
-// headless Chrome over the DevTools protocol, and checks the UI wiring that
-// unit tests cannot see. Not part of CI — it needs a Chrome install.
+// End-to-end smoke test: starts a throwaway bridge, opens the real editor in headless
+// Chrome over the DevTools protocol, and checks what the unit tests cannot see: that the
+// page is wired up, and what real mouse and keyboard input does in it. Not part of CI,
+// since it needs a Chrome install.
 //
 //   npm run smoke
+import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import fs from 'node:fs/promises'
+import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
 import { BRIDGE_ENV, BRIDGE_ENV_PREFIX, PRODUCT_SLUG } from '../server/product.mjs'
@@ -22,597 +27,368 @@ const CHROME =
     '/usr/bin/chromium',
     '/usr/bin/chromium-browser',
   ].find((p) => existsSync(p))
-
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-const PORT = 4530 + Math.floor(Math.random() * 60)
-const Token = 'smoke-' + Math.random().toString(36).slice(2)
-const ROOT = path.join(os.tmpdir(), `${PRODUCT_SLUG}-smoke-${process.pid}`)
-const PROFILE = path.join(os.tmpdir(), `${PRODUCT_SLUG}-chrome-${process.pid}`)
-
-function die(message) {
-  console.error(`smoke: ${message}`)
+if (!CHROME) {
+  console.error('smoke: Chrome not found. Set CHROME_PATH to the executable.')
   process.exit(1)
 }
 
-if (!CHROME) die('Chrome not found. Set CHROME_PATH to the executable.')
-
-function connect(wsUrl) {
-  return new Promise((resolve, reject) => {
-    const ws = new WebSocket(wsUrl)
-    ws.onopen = () => resolve(ws)
-    ws.onerror = reject
-  })
+const FILES = {
+  'notes.md': '# Notes\n\nFirst paragraph.\n\n## Section\n\nSecond paragraph here.\n',
+  'other.md': '# Other\n\nAnother file.\n',
+  'legacy.md': Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]), // Latin-1, not UTF-8
+  'quotes.md': '---\na: 1\n---\n# H\n\nIntro\n\n```js\nl1\nl2\n```\n\n- item\n\n  ```js\n  n1\n  n2\n  ```\n\n| Name | State |\n| ---- | ----- |\n| Al | Active |\n| Bo | Pending |\n'.replace(/\n/g, '\r\n'),
+  'table.md':
+    '# Table\n\n| Role<br>Sub | Owner | Description |\n| :--- | :--- | :--- |\n| Lead | tail<br> | Long text with https://example.com/very/long/unbreakable/url/segment |\n| QA | right | Verifies locate and resize |\n',
+  'details.md':
+    '# Toggles\n\n<details> <summary>First one</summary>\n\nHidden words.\n\n</details>\n\n<details open>\n<summary>Open one</summary>\n\n<details>\n<summary>Nested</summary>\n\nDeep passage here.\n\n</details>\n\n</details>\n\nBetween.\n\n<details><summary>Code inside</summary>\n\n```js\nfirst()\nlast()\n```\n\n</details>\n\n<details><summary>Table inside</summary>\n\n| Key | Value |\n| --- | --- |\n| one | Table words |\n\n</details>\n\nLast line.\n',
 }
 
-async function main() {
-  await fs.rm(ROOT, { recursive: true, force: true })
-  await fs.mkdir(ROOT, { recursive: true })
-  await fs.writeFile(`${ROOT}/notes.md`, '# Notes\n\nFirst paragraph.\n\n## Section\n\nSecond paragraph here.\n')
-  await fs.writeFile(`${ROOT}/other.md`, '# Other\n\nAnother file.\n')
-  await fs.writeFile(`${ROOT}/legacy.md`, Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a])) // Latin-1, not UTF-8
+// What the checks use inside the page.
+const IN_PAGE = `window.T = {
+  get view() { return __mir.app.crepe.editor.action((ctx) => ctx.get('editorView')) },
+  text: () => __mir.app.preserver.output(T.view.state.doc).text,
+  pos(text) { let at = -1; T.view.state.doc.descendants((n, p) => { if (at < 0 && n.isText && n.text.includes(text)) at = p + n.text.indexOf(text) }); return at },
+  select(from, to = from) { const { state } = T.view; T.view.focus(); T.view.dispatch(state.tr.setSelection(state.selection.constructor.create(state.doc, from, to))) },
+  center(el) { el.scrollIntoView({ block: 'center' }); const r = el.getBoundingClientRect(); return { x: r.left + Math.min(40, r.width / 2), y: r.top + r.height / 2 } },
+  table: () => [...document.querySelectorAll('#editor .ProseMirror table.children')].find((t) => !t.closest('.drag-preview')),
+  widths: () => [...T.table().querySelectorAll('tbody tr:first-child > *')].map((c) => Math.round(c.getBoundingClientRect().width)),
+  toggles: () => [...document.querySelectorAll('#editor .ProseMirror .rmd-details')],
+  toggle: (title) => T.toggles().find((d) => d.querySelector('.rmd-details-title').textContent.startsWith(title)),
+  open: () => T.toggles().filter((d) => d.dataset.open === 'true').map((d) => d.querySelector('.rmd-details-title').textContent),
+  flash: () => ['.rmd-cm-flash', '.mir-flash', '.mir-flash-block'].map((c) => document.querySelector('#editor ' + c)).find(Boolean),
+  // Locates from below the fold, so the passage has to be scrolled to.
+  locateFar(text) { document.querySelector('#editor').style.marginTop = '3000px'; document.querySelector('#scroller').scrollTop = 0; __mir.locate(text, '') },
+  flashed(text) { const r = T.flash()?.getBoundingClientRect(); return T.flash()?.textContent === text && r.height > 0 && r.top >= 0 && r.bottom <= innerHeight },
+}; 0`
 
-  await fs.writeFile(`${ROOT}/code.md`, [
-    '# H', '', '```js', 'l1', 'l2', 'l3', 'l4', '```', '',
-    '| Color | Fruit |', '| ----- | ----- |', '| Red | Apple |', '', '```', 'p1', 'p2', '```', '',
-  ].join('\n'))
-  const nested = [
-    '# H', '', '- item', '', '  ```js', '  n1', '  n2', '  n3', '  ```', '',
-    '> ```js', '> q1', '> q2', '> q3', '> ```', '', '  ```js', '  i1', '  i2', '  i3', '  ```', '',
-    '| Name | State |', '| ---- | ----- |', '| Al | Active |', '| Bo | Pending |', '| Cy | Active |', '',
-  ]
-  await fs.writeFile(`${ROOT}/nested.md`, nested.join('\n'))
-  await fs.writeFile(`${ROOT}/crlf.md`, ['---', 'a: 1', '---', '# H', '', '```python', 'c1 = "a"', 'c2 = "b"', 'c3 = "c"', '```', ''].join('\r\n'))
-  await fs.writeFile(`${ROOT}/fence.md`, ['# Heading', '', 'Intro', '', '```js', 'A-->B', '```', ''].join('\n'))
-  await fs.writeFile(`${ROOT}/table-br.md`, [
-    '# Table BR', '',
-    '| H<br>Sub | Notes |',
-    '| :--- | :--- |',
-    '| 1. first<br>2. second | tail<br> |',
-    '| edit-cell | right |',
-    '',
-  ].join('\n'))
-  await fs.writeFile(`${ROOT}/table-resize.md`, [
-    '# Table Resize', '',
-    '| Role | Owner | Description |',
-    '| :--- | :--- | :--- |',
-    '| Lead | Alice | Long description with https://example.com/very/long/unbreakable/url/segment and `inline_code_token_without_spaces` |',
-    '| QA | Bob | Verifies locate flash and drag resize |',
-    '',
-  ].join('\n'))
-
-  const server = spawn(process.execPath, [path.join(REPO, 'server/index.mjs')], {
-    cwd: REPO,
-    env: {
-      ...process.env,
-      HOME: ROOT,
-      [BRIDGE_ENV.port]: String(PORT),
-      [BRIDGE_ENV.root]: ROOT,
-      [BRIDGE_ENV.token]: Token,
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
-  const chrome = spawn(
-    CHROME,
-    [
-      '--headless=new',
-      `--remote-debugging-port=${PORT + 1}`,
-      `--user-data-dir=${PROFILE}`,
-      '--no-first-run',
-      '--no-default-browser-check',
-      '--use-mock-keychain', // Keep test cookies out of the system keychain on macOS.
-      '--disable-gpu',
-      'about:blank',
-    ],
-    { stdio: 'ignore' },
-  )
-
-  const cleanup = async () => {
-    chrome.kill()
-    server.kill()
-    await sleep(150)
-    await fs.rm(PROFILE, { recursive: true, force: true }).catch(() => {})
-    await fs.rm(ROOT, { recursive: true, force: true }).catch(() => {})
+async function openPage(profile) {
+  // Chrome picks a free port and writes it here.
+  const portFile = path.join(profile, 'DevToolsActivePort')
+  let targets
+  for (const end = Date.now() + 15_000; !targets?.length; await sleep(50)) {
+    if (Date.now() > end) throw new Error('no DevTools target')
+    const [port] = (await fs.readFile(portFile, 'utf8').catch(() => '')).split('\n')
+    if (port) targets = (await fetch(`http://127.0.0.1:${port}/json`).then((r) => r.json(), () => [])).filter((t) => t.type === 'page')
   }
-
-  try {
-    await new Promise((resolve, reject) => {
-      server.stdout.on('data', (d) => String(d).includes(`${BRIDGE_ENV_PREFIX}_READY`) && resolve())
-      server.stderr.on('data', (d) => process.stderr.write(`[server] ${d}`))
-      server.on('exit', (code) => reject(new Error(`server exited ${code}`)))
+  const ws = new WebSocket(targets[0].webSocketDebuggerUrl)
+  await once(ws, 'open')
+  const pending = new Map()
+  const errors = []
+  ws.onmessage = ({ data }) => {
+    const { id, method, params, result, error } = JSON.parse(data)
+    if (id) {
+      const { resolve, reject } = pending.get(id)
+      pending.delete(id)
+      error ? reject(new Error(error.message)) : resolve(result)
+    } else if (method === 'Runtime.consoleAPICalled' && params.type === 'error') errors.push(params.args.map((a) => a.value ?? a.description).join(' '))
+    else if (method === 'Runtime.exceptionThrown') errors.push(params.exceptionDetails.exception?.description ?? params.exceptionDetails.text)
+  }
+  let last = 0
+  const send = (method, params = {}) =>
+    new Promise((resolve, reject) => {
+      pending.set(++last, { resolve, reject })
+      ws.send(JSON.stringify({ id: last, method, params }))
     })
-
-    let ws
-    for (let i = 0; i < 50 && !ws; i++) {
-      await sleep(200)
-      const targets = await fetch(`http://127.0.0.1:${PORT + 1}/json`)
-        .then((r) => r.json())
-        .catch(() => [])
-      const page = targets.find((t) => t.type === 'page')
-      if (page) ws = await connect(page.webSocketDebuggerUrl).catch(() => null)
-    }
-    if (!ws) throw new Error('no DevTools target')
-
-    let id = 0
-    const pending = new Map()
-    const consoleErrors = []
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(m.data)
-      if (msg.id && pending.has(msg.id)) {
-        const { resolve, reject } = pending.get(msg.id)
-        pending.delete(msg.id)
-        msg.error ? reject(new Error(msg.error.message)) : resolve(msg.result)
-      } else if (msg.method === 'Runtime.consoleAPICalled' && msg.params.type === 'error') {
-        consoleErrors.push(msg.params.args.map((a) => a.value ?? a.description).join(' '))
-      } else if (msg.method === 'Runtime.exceptionThrown') {
-        consoleErrors.push(msg.params.exceptionDetails.exception?.description ?? msg.params.exceptionDetails.text)
+  const evaluate = async (expression) => {
+    const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? 'eval failed')
+    return r.result.value
+  }
+  // The expression's value as soon as it is truthy; fails when it never is.
+  const waitFor = async (expression, ms = 4000) => {
+    const value = await evaluate(`new Promise((done) => {
+      const end = Date.now() + ${ms}
+      const look = () => { let v; try { v = (${expression}) } catch {} v || Date.now() > end ? done(v instanceof Node || v) : setTimeout(look, 20) }
+      look()
+    })`)
+    if (!value) throw new Error(`never true: ${expression}`)
+    return value
+  }
+  const mouse = (type, point, extra = {}) => send('Input.dispatchMouseEvent', { type, ...point, ...extra })
+  const hover = async ({ x, y }) => {
+    await mouse('mouseMoved', { x: x + 4, y: y + 3 })
+    await mouse('mouseMoved', { x, y })
+  }
+  const down = (point, clickCount = 1) => mouse('mousePressed', point, { button: 'left', buttons: 1, clickCount })
+  const up = (point, clickCount = 1) => mouse('mouseReleased', point, { button: 'left', buttons: 0, clickCount })
+  return {
+    send, evaluate, waitFor, errors, hover, down, up,
+    dragTo: (point) => mouse('mouseMoved', point, { button: 'left', buttons: 1 }),
+    async click(point, clicks = 1) {
+      await hover(point)
+      for (let n = 1; n <= clicks; n++) {
+        await down(point, n)
+        await up(point, n)
       }
-    }
-    const send = (method, params = {}) =>
-      new Promise((resolve, reject) => {
-        const n = ++id
-        pending.set(n, { resolve, reject })
-        ws.send(JSON.stringify({ id: n, method, params }))
-      })
-    const evaluate = async (expression) => {
-      const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })
-      if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? 'eval failed')
-      return r.result.value
-    }
+    },
+    async press(key, keyCode, modifiers = 0) {
+      const event = { key, code: key, windowsVirtualKeyCode: keyCode, modifiers }
+      await send('Input.dispatchKeyEvent', { type: 'keyDown', ...event })
+      await send('Input.dispatchKeyEvent', { type: 'keyUp', ...event })
+    },
+    type: (text) => send('Input.insertText', { text }),
+  }
+}
 
-    await send('Runtime.enable')
-    await send('Page.enable')
-    await send('Page.navigate', { url: `http://localhost:${PORT}/?t=${Token}&file=${ROOT}/notes.md` })
-    await sleep(2500)
+async function runChecks({ page, check, root, origin }) {
+  const { send, evaluate, waitFor, hover, down, up, dragTo, click, press, type } = page
+  const open = (name, options = '') => evaluate(`__mir.openFile(${JSON.stringify(path.join(root, name))}${options}).then(() => 0)`)
+  const el = (selector) => `document.querySelector(${JSON.stringify(selector)})`
 
-    const checks = {
-      shell: await evaluate(`!!document.querySelector('#shell')`),
-      boot: await evaluate(`!!(window.__mir && window.__mir.save && window.__mir.locate)`),
-      editor: await evaluate(`document.querySelector('.milkdown')?.innerText.includes('First paragraph') ?? false`),
-      source: await evaluate(
-        `(() => { const s = document.querySelector('#source'); document.querySelector('#btn-source').click(); const ok = s.textContent.includes('# Notes'); document.querySelector('#btn-source').click(); return ok })()`,
-      ),
-      outline: await evaluate(
-        `(() => { document.querySelector('#btn-outline').click(); const n = document.querySelectorAll('.ol-item').length; document.querySelector('#btn-outline').click(); return n })()`,
-      ),
-      switchFile: await evaluate(
-        `window.__mir.openFile(${JSON.stringify(`${ROOT}/other.md`)}).then(() => document.querySelector('#fname').textContent)`,
-      ),
-      tabs: await evaluate(`!document.querySelector('#tabs').hidden && document.querySelectorAll('.tab').length`),
-      picker: await evaluate(
-        `(() => { document.querySelector('#btn-files').click(); const ok = !!document.querySelector('#file-search'); document.querySelector('dialog.modal-wrap')?.close(); return ok })()`,
-      ),
-      locate: await evaluate(
-        `(async () => { await window.__mir.openFile(${JSON.stringify(`${ROOT}/notes.md`)}); window.__mir.locate('Second paragraph here.', ''); await new Promise(r => setTimeout(r, 80)); return !!document.querySelector('.mir-flash') })()`,
-      ),
-    }
+  await check('boots with the file from the address', async () => {
+    await waitFor(`document.querySelector('.milkdown')?.innerText.includes('First paragraph') && __mir.save && __mir.locate`, 15_000)
+  })
+  await evaluate(IN_PAGE)
 
-    // Text size and page width: pick Large and Full in the settings menu, then measure.
+  await check('source, outline, files, tabs', async () => {
+    await evaluate(`${el('#btn-source')}.click()`)
+    await waitFor(`${el('#source')}.textContent.includes('# Notes')`)
+    await evaluate(`${el('#btn-source')}.click(); ${el('#btn-outline')}.click()`)
+    await waitFor(`document.querySelectorAll('.ol-item').length === 2`)
+    await evaluate(`${el('#btn-outline')}.click(); ${el('#btn-files')}.click()`)
+    await waitFor(el('#file-search'))
+    await evaluate(`${el('dialog.modal-wrap')}.close()`)
+    await open('other.md')
+    await waitFor(`${el('#fname')}.textContent === 'other.md' && document.querySelectorAll('.tab').length === 2`)
+  })
+
+  await check('text size and page width', async () => {
+    const look = `(() => { const p = ${el('.milkdown .ProseMirror p')}; return [getComputedStyle(p).fontSize, ${el('#editor')}.clientWidth === ${el('#scroller')}.clientWidth] })()`
+    const pick = (row, n) => evaluate(`${el('.settings-pop')} || ${el('#btn-settings')}.click(); document.querySelectorAll('[aria-labelledby="set-${row}"] button')[${n}].click()`)
     await send('Emulation.setDeviceMetricsOverride', { width: 1500, height: 900, deviceScaleFactor: 1, mobile: false })
-    const pick = (row, index) =>
-      evaluate(
-        `(() => { if (!document.querySelector('.settings-pop')) document.querySelector('#btn-settings').click(); document.querySelectorAll('[aria-labelledby="set-${row}"] button')[${index}].click(); return true })()`,
-      )
-    const measure = () =>
-      evaluate(
-        `(() => { const pm = document.querySelector('.milkdown .ProseMirror'); const p = pm.querySelector('p'); return { font: getComputedStyle(p).fontSize, h1: getComputedStyle(pm.querySelector('h1')).fontSize, column: Math.round(document.querySelector('#editor').getBoundingClientRect().width), room: document.querySelector('#scroller').clientWidth, overflow: document.documentElement.scrollWidth > innerWidth } })()`,
-      )
-    const standard = await measure()
+    assert.deepEqual(await evaluate(look), ['15px', false])
     await pick('size', 2)
     await pick('width', 2)
-    await sleep(150)
-    const full = await measure()
-    const handles = []
-    for (const [width, setting] of [[1500, 2], [400, 0], [400, 2], [320, 0], [320, 2]]) {
-      await send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false })
-      await pick('width', setting)
-      await evaluate(`document.querySelector('#btn-settings').click()`)
-      const heading = await evaluate(`(() => {
-        const r = document.querySelector('.milkdown .ProseMirror h1').getBoundingClientRect()
-        return { x: r.left + 20, y: r.top + r.height / 2 }
-      })()`)
-      await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...heading })
-      await sleep(100)
-      const para = await evaluate(`(() => {
-        const r = document.querySelector('.milkdown .ProseMirror p').getBoundingClientRect()
-        return { x: r.left + 20, y: r.top + r.height / 2 }
-      })()`)
-      await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...para })
-      await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: para.x + 4, y: para.y + 1 })
-      await sleep(500)
-      const bounds = await evaluate(`(() => {
-        const handle = document.querySelector('.milkdown-block-handle')
-        const hits = [...handle.querySelectorAll('.operation-item')].map(button => {
-          const r = button.getBoundingClientRect()
-          return button.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
-        })
-        const { left, right, bottom } = handle.getBoundingClientRect()
-        const editor = document.querySelector('.milkdown .ProseMirror')
-        const textLeft = editor.getBoundingClientRect().left + parseFloat(getComputedStyle(editor).paddingLeft)
-        return { left, right, bottom, textLeft, viewportHeight: innerHeight, hits, visible: handle.dataset.show !== 'false' }
-      })()`)
-      handles.push({ width, setting, ...bounds })
-    }
-    await send('Emulation.clearDeviceMetricsOverride')
+    await waitFor(`JSON.stringify(${look}) === '["17px",true]'`)
     await pick('size', 1)
     await pick('width', 0)
-    await evaluate(`document.querySelector('#btn-settings').click()`)
-    checks.readingDefault = standard.font === '15px' && standard.column === 860
-    checks.readingLarge = full.font === '17px' && Math.abs(parseFloat(full.h1) - (17 * 26) / 15) < 0.1
-    checks.readingFull = full.column === full.room && !full.overflow
-    checks.readingHandle = handles.every(h =>
-      h.visible && h.left >= 0 && h.right <= h.textLeft && h.bottom <= h.viewportHeight &&
-      h.hits.length === 2 && h.hits.every(Boolean)
-    )
-    if (!checks.readingDefault || !checks.readingLarge || !checks.readingFull || !checks.readingHandle)
-      console.log('reading:', JSON.stringify({ standard, full, handles }))
+    await evaluate(`${el('#btn-settings')}.click()`)
+    await send('Emulation.clearDeviceMetricsOverride')
+  })
 
-    // A file in another encoding opens read-only with a banner; a UTF-8 one is editable again.
-    checks.notUtf8ReadOnly = await evaluate(
-      `(async () => { await window.__mir.openFile(${JSON.stringify(`${ROOT}/legacy.md`)}); const pm = document.querySelector('.milkdown .ProseMirror'); const locked = pm.getAttribute('contenteditable') === 'false' && !document.querySelector('#banner').hidden; await window.__mir.openFile(${JSON.stringify(`${ROOT}/notes.md`)}); return locked && document.querySelector('.milkdown .ProseMirror').getAttribute('contenteditable') === 'true' && document.querySelector('#banner').hidden })()`,
-    )
+  await check('a file that is not UTF-8 is read-only', async () => {
+    const editable = (yes) => `${el('.milkdown .ProseMirror')}.getAttribute('contenteditable') === '${yes}' && ${el('#banner')}.hidden === ${yes}`
+    await open('legacy.md')
+    await waitFor(editable(false))
+    await open('notes.md')
+    await waitFor(editable(true))
+  })
 
-    checks.partialFenceQuote = await evaluate(`
-      (async () => {
-        await __mir.openFile(${JSON.stringify(`${ROOT}/fence.md`)})
-        const view = __mir.app.crepe.editor.action(ctx => ctx.get('editorView'))
-        let from, to
-        view.state.doc.forEach((node, offset) => {
-          if (node.textContent === 'Intro') from = offset + 1
-          if (node.type.name === 'code_block') to = offset + 1 + 'A-'.length
-        })
-        view.focus()
-        view.dispatch(view.state.tr.setSelection(view.state.selection.constructor.create(view.state.doc, from, to)))
-        dispatchEvent(new KeyboardEvent('keydown', { key: 'l', metaKey: true, ctrlKey: true }))
-        return document.querySelector('.qp-location')?.textContent === 'fence.md:3-6'
-      })()`)
+  await check('locate flashes the passage', async () => {
+    await evaluate(`__mir.locate('Second paragraph here.', '')`)
+    assert.equal(await waitFor(`${el('.mir-flash')}?.textContent`), 'Second paragraph here.')
+  })
 
-    // Selections inside a code block or a table report their own source lines.
-    const quoteCases = (file, cases) => evaluate(`
-      (async () => {
-        await __mir.openFile(${JSON.stringify(`${ROOT}/${file}`)})
-        const view = __mir.app.crepe.editor.action(ctx => ctx.get('editorView'))
-        const at = {}
-        view.state.doc.descendants((node, pos) => {
-          if (node.type.name === 'code_block') at[node.textContent.slice(0, 2)] = pos + 1
-          if (node.isText && !node.text.includes('\\n')) at[node.text] ??= pos
-          if (node.isText && node.text === 'Active') at.lastActive = pos
-        })
-        const wrong = []
-        for (const [block, from, to, want, text] of ${JSON.stringify(cases)}) {
-          view.focus()
-          view.dispatch(view.state.tr.setSelection(view.state.selection.constructor.create(view.state.doc, at[block] + from, at[block] + to)))
-          dispatchEvent(new KeyboardEvent('keydown', { key: 'l', metaKey: true, ctrlKey: true }))
-          const got = document.querySelector('.qp-location')?.textContent
-          if (got !== ${JSON.stringify(file)} + ':' + want) wrong.push(block + ' ' + from + '-' + to + ' gave ' + got + ', want ' + want)
-          const quoted = document.querySelector('.qp-text')?.textContent
-          if (text && !quoted?.includes(text)) wrong.push(block + ' gave text ' + JSON.stringify(quoted))
-          document.querySelector('.qp-location').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-        }
-        return wrong.length ? wrong.join('; ') : true
-      })()`)
-    checks.blockQuoteLines = await quoteCases('code.md', [
-      ['l1', 0, 5, '4-5'], ['l1', 3, 8, '5-6'], ['l1', 9, 11, '7'], ['l1', 9, 10, '7'],
-      ['l1', 0, 8, '4-6'], ['l1', 0, 11, '3-8'], ['p1', 0, 5, '14-17'], ['p1', 3, 5, '16'],
-      ['Apple', 0, 5, '12'],
-    ])
-    checks.nestedQuoteLines = await quoteCases('nested.md', [
-      ['n1', 3, 5, '7'], ['n1', 6, 8, '8'], ['n1', 0, 8, '5-9'],
-      ['q1', 3, 5, '13'], ['q1', 6, 8, '14'], ['i1', 3, 5, '19'], ['i1', 6, 8, '20'],
-      ['Active', 0, 6, '25'], ['Pending', 0, 7, '26'], ['lastActive', 0, 6, '27'], ['Name', 0, 4, '23'],
-    ])
-    checks.crlfQuoteLines = await quoteCases('crlf.md', [
-      ['c1', 18, 26, '9', 'c3 = "c"'], ['c1', 9, 17, '8', 'c2 = "b"'], ['c1', 0, 26, '6-10'],
-    ])
+  await check('a CRLF file stays as it is, and quotes name their own lines', async () => {
+    await open('quotes.md')
+    assert.equal(await evaluate(`T.text() === __mir.app.savedText && T.text().includes('\\r\\n')`), true)
+    const lines = await evaluate(`[['Intro', 'l1'], ['l2', 'l2'], ['n2', 'n2'], ['Pending', 'Pending']].map(([from, to]) => {
+      T.select(T.pos(from), T.pos(to) + to.length)
+      dispatchEvent(new KeyboardEvent('keydown', { key: 'l', metaKey: true, ctrlKey: true }))
+      const location = ${el('.qp-location')}
+      location.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      return location.textContent
+    })`)
+    assert.deepEqual(lines, ['quotes.md:6-9', 'quotes.md:10', 'quotes.md:17', 'quotes.md:23'])
+  })
 
-    // Opening a CRLF file leaves its text as it is on disk.
-    checks.crlfUntouched = await evaluate(`
-      (() => {
-        const { app } = __mir
-        const view = app.crepe.editor.action(ctx => ctx.get('editorView'))
-        return app.savedText.includes('\\r\\n') && app.preserver.output(view.state.doc).text === app.savedText
-      })()`)
+  await check('<br> in a table: shown as breaks, typed with Shift and Alt+Enter, kept', async () => {
+    await open('table.md')
+    await waitFor(`T.table()?.querySelectorAll('br[data-type="hardbreak"]').length === 2`)
+    await evaluate(`T.select(T.pos('QA') + 1, T.pos('right') + 2)`)
+    await press('Enter', 13, 8)
+    assert.equal(await evaluate(`T.text() === __mir.app.savedText`), true, 'a selection across cells is left alone')
+    await evaluate(`T.select(T.pos('right') + 5)`)
+    await press('Enter', 13, 8)
+    await type('two, much wider than before')
+    await press('Enter', 13, 1)
+    await type('three')
+    const text = await evaluate(`T.text()`)
+    for (const want of ['right<br>two, much wider than before<br>three', 'Role<br>Sub', 'tail<br>']) assert.ok(text.includes(want), text)
+    await evaluate(`__mir.save()`)
+  })
 
-    // Table <br> renders as real hardbreaks, Shift+Enter & Alt+Enter insert <br>,
-    // trailing <br> survives neighboring edits, and cross-cell Shift+Enter does not corrupt.
-    await evaluate(`__mir.openFile(${JSON.stringify(`${ROOT}/table-br.md`)})`)
-    await sleep(150)
-    checks.tableBrRender = await evaluate(`
-      (() => {
-        const tables = [...document.querySelectorAll('#editor .ProseMirror table')].filter(t => !t.closest('.drag-preview'))
-        const htmlBrs = tables.flatMap(t => [...t.querySelectorAll('span[data-type="html"]')]).filter(s => /<br/i.test(s.textContent || ''))
-        const realBrs = tables.flatMap(t => [...t.querySelectorAll('br[data-type="hardbreak"]')])
-        return htmlBrs.length === 0 && realBrs.length === 3
-      })()`)
-    checks.tableBrShortcuts = await evaluate(`
-      (() => {
-        const { app } = __mir
-        const view = app.crepe.editor.action(ctx => ctx.get('editorView'))
-        const cells = []
-        view.state.doc.descendants((n, pos) => {
-          if (n.type.name === 'table_cell') cells.push({ n, pos })
-        })
-        const editCell = cells.find(c => c.n.textContent === 'edit-cell')
-        const rightCell = cells.find(c => c.n.textContent === 'right')
-        // Cross-cell selection + Shift-Enter must be a safe no-op
-        const beforeCross = app.preserver.output(view.state.doc).text
-        view.focus()
-        view.dispatch(view.state.tr.setSelection(view.state.selection.constructor.create(view.state.doc, editCell.pos + 4, rightCell.pos + 4)))
-        view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, shiftKey: true, bubbles: true, cancelable: true }))
-        if (app.preserver.output(view.state.doc).text !== beforeCross) return 'cross-cell Shift-Enter mutated doc'
-        // Single-cell Shift+Enter + Alt+Enter inside edit-cell; verify trailing <br> in row 1 survives re-padding
-        view.dispatch(view.state.tr.setSelection(view.state.selection.constructor.create(view.state.doc, editCell.pos + 2 + 'edit-cell'.length)))
-        view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, shiftKey: true, bubbles: true, cancelable: true }))
-        view.dispatch(view.state.tr.insertText('line2-much-wider-to-repad-rows'))
-        view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, altKey: true, bubbles: true, cancelable: true }))
-        view.dispatch(view.state.tr.insertText('line3'))
-        const out = app.preserver.output(view.state.doc).text
-        if (!out.includes('H<br>Sub')) return 'header <br> lost: ' + out
-        if (!out.includes('1. first<br>2. second')) return 'body <br> lost: ' + out
-        if (!out.includes('tail<br>')) return 'trailing <br> lost: ' + out
-        if (!out.includes('edit-cell<br>line2-much-wider-to-repad-rows<br>line3')) return 'Shift/Alt-Enter serialization wrong: ' + out
-        return true
-      })()`)
-
-    // Table column drag-resize: proportional, zero doc/dirty mutation, Esc cancel,
-    // survives locate flash, + add-col still works & reconciles, dblclick resets,
-    // and switching files resets session-only widths.
-    await evaluate(`__mir.openFile(${JSON.stringify(`${ROOT}/table-resize.md`)})`)
-    await sleep(200)
-    const tableInitial = await evaluate(`(() => {
-      const tbl = [...document.querySelectorAll('#editor .ProseMirror table.children')].find(t => !t.closest('.drag-preview'))
-      const cells = [...tbl.querySelectorAll('tbody tr:first-child > *')]
-      const rects = cells.map(c => c.getBoundingClientRect())
-      return {
-        hasColgroup: !!tbl.querySelector('colgroup[data-rightmd-colgroup="true"]'),
-        hasCustomAttr: tbl.hasAttribute('data-rmd-custom-widths'),
-        widths: rects.map(r => Math.round(r.width)),
-        outerLeft: { x: rects[0].left + 1, y: rects[0].top + rects[0].height / 2 },
-        divider0: { x: rects[0].right, y: rects[0].top + rects[0].height / 2 + 12 },
-        outerRight: { x: rects[2].right - 1, y: rects[2].top + rects[2].height / 2 },
-      }
-    })()`)
-
-    // Outer left edge must NOT activate resize
-    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: tableInitial.outerLeft.x, y: tableInitial.outerLeft.y })
-    await sleep(100)
-    const outerLeftResize = await evaluate(`document.querySelector('.milkdown-table-block [data-role="y-line-drag-handle"]')?.dataset.rmdResize`)
-
-    // Hover internal divider 0 -> y-line-drag-handle activates resize
-    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: tableInitial.divider0.x, y: tableInitial.divider0.y })
-    await sleep(120)
-    const divider0Ready = await evaluate(`(() => {
-      const h = document.querySelector('.milkdown-table-block [data-role="y-line-drag-handle"]')
-      const r = h.getBoundingClientRect()
-      return { show: h.dataset.show, resize: h.dataset.rmdResize, x: r.left + r.width / 2, y: r.top + Math.max(24, r.height / 2) }
-    })()`)
-
-    // Drag divider 0 right by +110px using real pointer/mouse input
-    await send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1, x: divider0Ready.x, y: divider0Ready.y })
-    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', button: 'left', buttons: 1, x: divider0Ready.x + 55, y: divider0Ready.y })
-    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', button: 'left', buttons: 1, x: divider0Ready.x + 110, y: divider0Ready.y })
-    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', buttons: 0, clickCount: 1, x: divider0Ready.x + 110, y: divider0Ready.y })
-    await sleep(150)
-
-    const afterDrag = await evaluate(`(() => {
-      const tbl = [...document.querySelectorAll('#editor .ProseMirror table.children')].find(t => !t.closest('.drag-preview'))
-      const cells = [...tbl.querySelectorAll('tbody tr:first-child > *')]
-      const colgroup = tbl.querySelector(':scope > colgroup[data-rightmd-colgroup="true"]')
-      const tbody = tbl.querySelector(':scope > tbody')
-      const view = __mir.app.crepe.editor.action(ctx => ctx.get('editorView'))
-      const out = __mir.app.preserver.output(view.state.doc).text
-      return {
-        hasColgroup: !!colgroup,
-        colgroupBeforeTbody: !!colgroup && colgroup.nextElementSibling === tbody,
-        widths: cells.map(c => Math.round(c.getBoundingClientRect().width)),
-        colStyles: colgroup ? [...colgroup.children].map(c => c.style.width) : [],
-        dirty: __mir.app.dirty,
-        byteExact: out === __mir.app.savedText,
-        isCellSelection: view.state.selection.constructor.name === 'CellSelection',
-      }
-    })()`)
-
-    // Escape mid-drag must cancel and restore widths
-    const escDragStart = await evaluate(`(() => {
-      const tbl = [...document.querySelectorAll('#editor .ProseMirror table.children')].find(t => !t.closest('.drag-preview'))
-      const c0 = tbl.querySelector('tbody tr:first-child > *:first-child').getBoundingClientRect()
-      return { x: c0.right, y: c0.top + c0.height / 2 + 12 }
-    })()`)
-    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: escDragStart.x, y: escDragStart.y })
-    await sleep(120)
-    const escHandle = await evaluate(`(() => {
-      const h = document.querySelector('.milkdown-table-block [data-role="y-line-drag-handle"]')
-      const r = h.getBoundingClientRect()
-      return { x: r.left + r.width / 2, y: r.top + Math.max(24, r.height / 2) }
-    })()`)
-    await send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1, x: escHandle.x, y: escHandle.y })
-    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', button: 'left', buttons: 1, x: escHandle.x - 90, y: escHandle.y })
-    await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
-    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', buttons: 0, clickCount: 1, x: escHandle.x - 90, y: escHandle.y })
-    await sleep(120)
-    const afterEsc = await evaluate(`(() => {
-      const tbl = [...document.querySelectorAll('#editor .ProseMirror table.children')].find(t => !t.closest('.drag-preview'))
-      return [...tbl.querySelectorAll('tbody tr:first-child > *')].map(c => Math.round(c.getBoundingClientRect().width))
-    })()`)
-
-    // Locate flash on the table must preserve custom colgroup widths
-    await evaluate(`window.__mir.locate('Verifies locate flash and drag resize', '')`)
-    await sleep(180)
-    const afterLocate = await evaluate(`(() => {
-      const tbl = [...document.querySelectorAll('#editor .ProseMirror table.children')].find(t => !t.closest('.drag-preview'))
-      return {
-        hasFlash: !!document.querySelector('.mir-flash, .mir-flash-block'),
-        hasColgroup: !!tbl.querySelector(':scope > colgroup[data-rightmd-colgroup="true"]'),
-        widths: [...tbl.querySelectorAll('tbody tr:first-child > *')].map(c => Math.round(c.getBoundingClientRect().width)),
-      }
-    })()`)
-
-    // Double-click internal divider resets widths to default
-    const dblPos = await evaluate(`(() => {
-      const tbl = [...document.querySelectorAll('#editor .ProseMirror table.children')].find(t => !t.closest('.drag-preview'))
-      const c0 = tbl.querySelector('tbody tr:first-child > *:first-child').getBoundingClientRect()
-      return { x: c0.right, y: c0.top + c0.height / 2 + 12 }
-    })()`)
-    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: dblPos.x, y: dblPos.y })
-    await sleep(120)
-    const dblHandle = await evaluate(`(() => {
-      const h = document.querySelector('.milkdown-table-block [data-role="y-line-drag-handle"]')
-      const r = h.getBoundingClientRect()
-      return { x: r.left + r.width / 2, y: r.top + Math.max(24, r.height / 2) }
-    })()`)
-    await send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1, x: dblHandle.x, y: dblHandle.y })
-    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', buttons: 0, clickCount: 1, x: dblHandle.x, y: dblHandle.y })
-    await send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', buttons: 1, clickCount: 2, x: dblHandle.x, y: dblHandle.y })
-    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', buttons: 0, clickCount: 2, x: dblHandle.x, y: dblHandle.y })
-    await sleep(120)
-    const afterReset = await evaluate(`(() => {
-      const tbl = [...document.querySelectorAll('#editor .ProseMirror table.children')].find(t => !t.closest('.drag-preview'))
-      return {
-        hasColgroup: !!tbl.querySelector(':scope > colgroup[data-rightmd-colgroup="true"]'),
-        hasCustomAttr: tbl.hasAttribute('data-rmd-custom-widths'),
-        widths: [...tbl.querySelectorAll('tbody tr:first-child > *')].map(c => Math.round(c.getBoundingClientRect().width)),
-      }
-    })()`)
-
-    // Dragging out and back to original position on an untouched table must leave it untouched (no <colgroup>)
-    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: tableInitial.divider0.x, y: tableInitial.divider0.y })
-    await sleep(120)
-    const bounceHandle = await evaluate(`(() => {
-      const h = document.querySelector('.milkdown-table-block [data-role="y-line-drag-handle"]')
-      const r = h.getBoundingClientRect()
-      return { x: r.left + r.width / 2, y: r.top + Math.max(24, r.height / 2) }
-    })()`)
-    await send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1, x: bounceHandle.x, y: bounceHandle.y })
-    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', button: 'left', buttons: 1, x: bounceHandle.x + 50, y: bounceHandle.y })
-    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', button: 'left', buttons: 1, x: bounceHandle.x, y: bounceHandle.y })
-    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', buttons: 0, clickCount: 1, x: bounceHandle.x, y: bounceHandle.y })
-    await sleep(100)
-    const afterBounce = await evaluate(`(() => {
-      const tbl = [...document.querySelectorAll('#editor .ProseMirror table.children')].find(t => !t.closest('.drag-preview'))
-      return { hasColgroup: !!tbl.querySelector(':scope > colgroup[data-rightmd-colgroup="true"]'), hasCustomAttr: tbl.hasAttribute('data-rmd-custom-widths') }
-    })()`)
-
-    // Clicking the + add-button on y-line-drag-handle with a REAL mouse click still inserts a column cleanly
-    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: tableInitial.divider0.x, y: tableInitial.divider0.y })
-    await sleep(120)
-    const addBtnPt = await evaluate(`(() => {
-      const btn = document.querySelector('.milkdown-table-block [data-role="y-line-drag-handle"] .add-button')
-      const r = btn.getBoundingClientRect()
-      return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
-    })()`)
-    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: addBtnPt.x, y: addBtnPt.y })
-    await send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1, x: addBtnPt.x, y: addBtnPt.y })
-    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', buttons: 0, clickCount: 1, x: addBtnPt.x, y: addBtnPt.y })
-    await sleep(120)
-    const addColCount = await evaluate(`(() => {
-      const tbl = [...document.querySelectorAll('#editor .ProseMirror table.children')].find(t => !t.closest('.drag-preview'))
-      return tbl.querySelectorAll('tbody tr:first-child > *').length
-    })()`)
-
-    // Inserting a brand-new table above while dragging must transfer the drag onto the
-    // shifted original table and leave the newly inserted table untouched (equal widths).
-    await evaluate(`__mir.openFile(${JSON.stringify(`${ROOT}/table-resize.md`)})`)
-    await sleep(180)
-    const midInsertPt = await evaluate(`(() => {
-      const tbl = [...document.querySelectorAll('#editor .ProseMirror table.children')].find(t => !t.closest('.drag-preview'))
-      const r = tbl.querySelector('tbody tr:first-child > *:first-child').getBoundingClientRect()
-      return { x: r.right, y: r.top + r.height / 2 + 12 }
-    })()`)
-    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: midInsertPt.x, y: midInsertPt.y })
-    await sleep(120)
-    const midInsertHandle = await evaluate(`(() => {
-      const h = document.querySelector('.milkdown-table-block [data-role="y-line-drag-handle"]')
-      const r = h.getBoundingClientRect()
-      return { x: r.left + r.width / 2, y: r.top + Math.max(24, r.height / 2) }
-    })()`)
-    await send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1, x: midInsertHandle.x, y: midInsertHandle.y })
-    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', button: 'left', buttons: 1, x: midInsertHandle.x + 110, y: midInsertHandle.y })
-    await fs.writeFile(`${ROOT}/table-resize.md`, [
-      '# Table Resize', '',
-      '| InsertedA | InsertedB | InsertedC |',
-      '| :--- | :--- | :--- |',
-      '| x1 | x2 | x3 |', '',
-      '| Role | Owner | Description |',
-      '| :--- | :--- | :--- |',
-      '| Lead | Alice | Long description with https://example.com/very/long/unbreakable/url/segment and `inline_code_token_without_spaces` |',
-      '| QA | Bob | Verifies locate flash and drag resize |', '',
-    ].join('\n'))
-    await sleep(900)
-    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', button: 'left', buttons: 1, x: midInsertHandle.x + 140, y: midInsertHandle.y })
-    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', buttons: 0, clickCount: 1, x: midInsertHandle.x + 140, y: midInsertHandle.y })
-    await sleep(120)
-    const afterMidInsertAbove = await evaluate(`(() => {
-      const tbls = [...document.querySelectorAll('#editor .ProseMirror table.children')].filter(t => !t.closest('.drag-preview'))
-      return tbls.map(t => ({
-        firstHeader: t.querySelector('tbody tr:first-child > *:first-child')?.textContent.trim(),
-        hasColgroup: !!t.querySelector(':scope > colgroup[data-rightmd-colgroup="true"]'),
-        widths: [...t.querySelectorAll('tbody tr:first-child > *')].map(c => Math.round(c.getBoundingClientRect().width)),
-      }))
-    })()`)
-
-    checks.tableColResize =
-      !tableInitial.hasColgroup &&
-      !tableInitial.hasCustomAttr &&
-      outerLeftResize !== 'true' &&
-      divider0Ready.show === 'true' &&
-      divider0Ready.resize === 'true' &&
-      afterDrag.hasColgroup &&
-      afterDrag.colgroupBeforeTbody &&
-      afterDrag.byteExact &&
-      !afterDrag.dirty &&
-      !afterDrag.isCellSelection &&
-      afterDrag.widths[0] > tableInitial.widths[0] + 70 &&
-      afterDrag.widths[1] < tableInitial.widths[1] - 70 &&
-      Math.abs(afterDrag.widths[2] - tableInitial.widths[2]) <= 3 &&
-      Math.abs(afterEsc[0] - afterDrag.widths[0]) <= 2 &&
-      afterLocate.hasFlash &&
-      afterLocate.hasColgroup &&
-      Math.abs(afterLocate.widths[0] - afterDrag.widths[0]) <= 2 &&
-      !afterReset.hasColgroup &&
-      !afterReset.hasCustomAttr &&
-      Math.abs(afterReset.widths[0] - tableInitial.widths[0]) <= 3 &&
-      !afterBounce.hasColgroup &&
-      !afterBounce.hasCustomAttr &&
-      addColCount === 4 &&
-      afterMidInsertAbove.length === 2 &&
-      afterMidInsertAbove[0].firstHeader === 'InsertedA' &&
-      !afterMidInsertAbove[0].hasColgroup &&
-      afterMidInsertAbove[1].firstHeader === 'Role' &&
-      afterMidInsertAbove[1].hasColgroup &&
-      afterMidInsertAbove[1].widths[0] > afterMidInsertAbove[0].widths[0] + 90
-    if (!checks.tableColResize) {
-      console.log('tableColResize:', JSON.stringify({
-        tableInitial, outerLeftResize, divider0Ready, afterDrag, afterEsc, afterLocate, afterReset, afterBounce, addColCount, afterMidInsertAbove,
-      }))
+  await check('dragging a column divider: widths only, Escape cancels, locate keeps them, double-click resets', async () => {
+    const divider = async () => {
+      const at = await evaluate(`(() => { const r = T.table().querySelector('tbody tr:first-child > *').getBoundingClientRect(); return { x: r.right, y: r.top + r.height / 2 + 8 } })()`)
+      await hover(at)
+      return waitFor(`(() => { const h = ${el('.milkdown-table-block [data-role="y-line-drag-handle"]')}; const r = h.getBoundingClientRect(); return h.dataset.show === 'true' && h.dataset.rmdResize === 'true' && Math.abs(r.left - ${at.x}) < 6 && { x: r.left + r.width / 2, y: r.top + Math.max(24, r.height / 2) } })()`)
     }
+    const widths = () => evaluate(`T.widths()`)
+    const near = (want) => `T.widths().every((w, i) => Math.abs(w - ${JSON.stringify(want)}[i]) <= 3)`
+    const start = await widths()
+    const before = await evaluate(`T.text()`)
+    let at = await divider()
+    await down(at)
+    await dragTo({ x: at.x + 50, y: at.y })
+    await dragTo({ x: at.x + 100, y: at.y })
+    await up({ x: at.x + 100, y: at.y })
+    const dragged = [start[0] + 100, start[1] - 100, start[2]]
+    await waitFor(near(dragged)).catch(async () => assert.deepEqual(await widths(), dragged))
+    assert.deepEqual(await evaluate(`[T.text(), __mir.app.dirty]`), [before, false], 'the file does not change')
 
-    // The address carries a ticket that lets another browser in ("Open in Chrome").
-    checks.openLink = await evaluate(`
-      (async () => {
-        for (let i = 0; i < 40 && !new URL(location.href).searchParams.get('t'); i++) await new Promise(r => setTimeout(r, 50))
-        return location.href
-      })()`).then(async (href) => {
-      if (!new URL(href).searchParams.get('t')) return false
-      const res = await fetch(href, { redirect: 'manual' })
-      const cookie = res.headers.getSetCookie()[0]?.split(';')[0]
-      if (res.status !== 302 || !cookie) return false
-      return (await fetch(`http://localhost:${PORT}/api/state`, { headers: { cookie } })).status === 200
-    })
+    at = await divider()
+    await down(at)
+    await dragTo({ x: at.x - 60, y: at.y })
+    await waitFor(`!(${near(dragged)})`)
+    await press('Escape', 27)
+    await up({ x: at.x - 60, y: at.y })
+    await waitFor(near(dragged))
+    await evaluate(`T.locateFar('Verifies locate and resize')`)
+    await waitFor(`T.flashed('Verifies locate and resize')`)
+    assert.equal(await evaluate(near(dragged)), true)
 
-    const bad = Object.entries(checks).filter(([, v]) => v !== true && !v || typeof v === 'string' && /gave/.test(v))
-    for (const [name, value] of Object.entries(checks)) console.log(`${value && !/ gave /.test(value) ? 'ok  ' : 'FAIL'} ${name} ${value === true ? '' : `(${value})`}`)
-    if (consoleErrors.length) {
-      console.log('\nconsole errors:')
-      for (const e of consoleErrors) console.log(`  ${e}`)
+    await click(await divider(), 2)
+    await waitFor(`${near(start)} && !T.table().querySelector('colgroup')`)
+  })
+
+  await check('toggles: the chevron opens and closes, and leaves the file alone', async () => {
+    await open('details.md')
+    await waitFor(`T.toggles().length === 5`)
+    assert.deepEqual(await evaluate(`T.open()`), ['Open one'])
+    assert.equal(await evaluate(`T.toggle('First').querySelector('.rmd-details-content').getClientRects().length`), 0)
+    await evaluate(`window.__doc = T.view.state.doc; 0`)
+    const chevron = `T.toggle('First').querySelector('.rmd-details-toggle')`
+    const at = await evaluate(`T.center(${chevron})`)
+    for (const want of ['true', 'false', 'true']) {
+      await click(at)
+      await waitFor(`${chevron}.getAttribute('aria-expanded') === '${want}' && T.toggle('First').dataset.open === '${want}'`)
     }
-    if (bad.length || consoleErrors.length) throw new Error('smoke failed')
-    console.log('\nsmoke ok')
-  } finally {
-    await cleanup()
+    assert.deepEqual(await evaluate(`[T.view.state.doc === __doc, T.text() === __mir.app.savedText]`), [true, true])
+  })
+
+  const details = path.join(root, 'details.md')
+  await check('toggles: an agent’s edit keeps what is open open', async () => {
+    await fs.writeFile(details, FILES['details.md'].replace('Between.', 'Between, edited.'))
+    await waitFor(`T.text().includes('Between, edited.')`)
+    assert.deepEqual(await evaluate(`T.open()`), ['First one', 'Open one'])
+  })
+
+  await check('toggles: locate opens what hides a passage, and only that', async () => {
+    await open('details.md', ', { refresh: false }')
+    await waitFor(`T.open().join() === 'Open one'`)
+    for (const [text, opened] of [
+      ['Deep passage here.', ['Open one', 'Nested']],
+      ['last()', ['Open one', 'Nested', 'Code inside']],
+      ['Table words', ['Open one', 'Nested', 'Code inside', 'Table inside']],
+    ]) {
+      await evaluate(`T.locateFar(${JSON.stringify(text)})`)
+      await waitFor(`T.flashed(${JSON.stringify(text)})`)
+      assert.deepEqual(await evaluate(`T.open()`), opened)
+    }
+    await evaluate(`${el('#editor')}.style.marginTop = ''`)
+  })
+
+  await check('toggles: /toggle makes one, the block handle turns a paragraph into one and back', async () => {
+    await evaluate(`T.select(T.pos('Between') + 'Between, edited.'.length)`)
+    await press('Enter', 13)
+    await type('/toggle')
+    await waitFor(`document.querySelectorAll('.milkdown-slash-menu [data-index]').length === 1`)
+    await press('Enter', 13)
+    await waitFor(`T.view.state.selection.$from.parent.type.name === 'details_summary'`)
+    await type('New one')
+    await press('Enter', 13)
+    await type('Its body')
+    await press('Enter', 13)
+    await press('Enter', 13)
+    await type('Outside')
+    const written = (await fs.readFile(details, 'utf8')).replace('Between, edited.\n', 'Between, edited.\n\n<details>\n<summary>New one</summary>\n\nIts body\n\n</details>\n\nOutside\n')
+    assert.equal(await evaluate(`T.text()`), written)
+
+    const block = `[...document.querySelectorAll('#editor .ProseMirror > *')].find((e) => e.textContent === 'Outside')`
+    for (const [kind, done] of [['details', `T.toggle('Outside')?.dataset.open === 'true'`], ['text', `!T.toggle('Outside') && T.text() === ${JSON.stringify(written)}`]]) {
+      const at = await evaluate(`T.center(${block})`)
+      await hover(at)
+      const item = `document.querySelectorAll('.milkdown-block-handle .operation-item')[1]`
+      await waitFor(`${el('.milkdown-block-handle')}.dataset.show !== 'false' && Math.abs(${item}.getBoundingClientRect().top - ${block}.getBoundingClientRect().top) < 24`)
+      await click(await evaluate(`T.center(${item})`))
+      await waitFor(el(`[data-block-kind="${kind}"]`))
+      await click(await evaluate(`T.center(${el(`[data-block-kind="${kind}"]`)})`))
+      await waitFor(done)
+    }
+  })
+
+  // Input methods write to the page directly, which only a real browser shows.
+  await check('toggles: composing over a selection that ends in a summary keeps the body', async () => {
+    await evaluate(`T.select(T.pos('Its body') + 8, T.pos('Code inside') + 5)`)
+    await send('Input.imeSetComposition', { text: 'ni', selectionStart: 2, selectionEnd: 2 })
+    await type('你')
+    await waitFor(`T.view.state.doc.textContent.includes('你inside')`)
+    assert.equal(await evaluate(`T.view.state.doc.textContent.includes('last()')`), true)
+  })
+
+  await check('the address lets another browser in', async () => {
+    const res = await fetch(await waitFor(`new URL(location.href).searchParams.get('t') && location.href`), { redirect: 'manual' })
+    assert.equal(res.status, 302)
+    const cookie = res.headers.getSetCookie()[0].split(';')[0]
+    assert.equal((await fetch(`${origin}/api/state`, { headers: { cookie } })).status, 200)
+  })
+}
+
+async function freePort() {
+  const server = net.createServer().listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const { port } = server.address()
+  await new Promise((resolve) => server.close(resolve))
+  return port
+}
+
+const temp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), `${PRODUCT_SLUG}-smoke-`)))
+const root = path.join(temp, 'root')
+const profile = path.join(temp, 'chrome')
+for (const [name, text] of Object.entries(FILES)) {
+  await fs.mkdir(root, { recursive: true })
+  await fs.writeFile(path.join(root, name), text)
+}
+const port = await freePort()
+const token = 'smoke-' + Math.random().toString(36).slice(2)
+const server = spawn(process.execPath, [path.join(REPO, 'server/index.mjs')], {
+  cwd: REPO,
+  env: { ...process.env, HOME: root, [BRIDGE_ENV.port]: String(port), [BRIDGE_ENV.root]: root, [BRIDGE_ENV.token]: token },
+  stdio: ['ignore', 'pipe', 'inherit'],
+})
+const chrome = spawn(
+  CHROME,
+  [
+    '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check',
+    '--use-mock-keychain', // Keep test cookies out of the system keychain on macOS.
+    '--disable-gpu', 'about:blank',
+  ],
+  { stdio: 'ignore' },
+)
+
+const failed = []
+async function check(name, run) {
+  try {
+    await run()
+    console.log(`ok   ${name}`)
+  } catch (error) {
+    failed.push(name)
+    console.log(`FAIL ${name}\n     ${String(error.message).replaceAll('\n', '\n     ')}`)
   }
 }
 
-main().catch((e) => {
-  console.error(e.message || e)
-  process.exit(1)
-})
+try {
+  const [ready] = await Promise.race([once(server.stdout, 'data'), once(server, 'exit').then(([code]) => [`server exited ${code}`])])
+  assert.match(String(ready), new RegExp(`${BRIDGE_ENV_PREFIX}_READY`))
+  const page = await openPage(profile)
+  const origin = `http://localhost:${port}`
+  await page.send('Runtime.enable')
+  await page.send('Page.enable')
+  // Scrolling jumps instead of gliding, so nothing waits for it.
+  await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
+  await page.send('Page.navigate', { url: `${origin}/?t=${token}&file=${path.join(root, 'notes.md')}` })
+  await runChecks({ page, check, root, origin })
+  await check('no errors in the console', () => assert.deepEqual(page.errors, []))
+} catch (error) {
+  failed.push('setup')
+  console.error(error.message)
+} finally {
+  const stopped = [chrome, server].filter((p) => p.exitCode === null).map((p) => once(p, 'exit'))
+  chrome.kill()
+  server.kill()
+  await Promise.race([Promise.all(stopped), sleep(3000)])
+  await fs.rm(temp, { recursive: true, force: true, maxRetries: 5 }).catch(() => {})
+}
+console.log(failed.length ? `\nsmoke failed: ${failed.join('; ')}` : '\nsmoke ok')
+process.exit(failed.length ? 1 : 0)

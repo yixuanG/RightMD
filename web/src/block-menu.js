@@ -4,10 +4,12 @@
 //
 // Clicking the 6-dot handle without dragging opens a compact vertical menu to
 // convert the block between Text, Heading 1–4, Bulleted list, Numbered list,
-// To-do list, Code, and Quote; dragging the handle continues to reorder blocks
+// To-do list, Toggle, Code, and Quote; dragging the handle continues to reorder blocks
 // natively via Milkdown's BlockProvider.
 import { Fragment } from '@milkdown/kit/prose/model'
 import { TextSelection } from '@milkdown/kit/prose/state'
+
+import { TOGGLE_GLYPH, markDetailsExpanded, unwrapDetails } from './details.js'
 
 const svg = (inner) =>
   `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`
@@ -73,6 +75,11 @@ export const BLOCK_MENU_ITEMS = [
     ),
   },
   {
+    kind: 'details',
+    labelKey: 'block.toggle',
+    icon: glyph(TOGGLE_GLYPH),
+  },
+  {
     kind: 'code_block',
     labelKey: 'block.code',
     icon: svg('<polyline points="8 7 3.5 12 8 17"/><polyline points="16 7 20.5 12 16 17"/><line x1="13.5" y1="5.5" x2="10.5" y2="18.5"/>'),
@@ -96,6 +103,7 @@ const CONVERTIBLE_TYPES = new Set([
   'bullet_list',
   'ordered_list',
   'list_item',
+  'details',
 ])
 
 export function isConvertibleBlock(node) {
@@ -111,6 +119,7 @@ export function detectBlockKind(doc, pos) {
   if (name === 'heading') return `h${Number(node.attrs?.level) || 1}`
   if (name === 'code_block') return 'code_block'
   if (name === 'blockquote') return 'blockquote'
+  if (name === 'details') return 'details'
   if (name === 'ordered_list') return 'ordered_list'
   if (name === 'bullet_list') {
     const first = node.firstChild
@@ -198,6 +207,56 @@ function cloneListWithItems(schema, templateList, items) {
   return templateList.type.create(listAttrs, mapped)
 }
 
+// Lines of plain text in a block, however deep they sit.
+function textLines(node) {
+  if (node.isTextblock) return node.textBetween(0, node.content.size, '', (leaf) => (leaf.type.name === 'hardbreak' ? '\n' : leaf.attrs?.value || '')).split('\n')
+  const lines = []
+  node.forEach((child) => lines.push(...textLines(child)))
+  return lines
+}
+
+// A toggle's blocks as list entries: a line of text each, lists it holds joined in, and
+// anything else (code, a table, a quote) kept whole under the entry before it.
+function toggleListEntries(blocks, schema) {
+  const entries = []
+  for (const block of blocks) {
+    if (block.type.name === 'paragraph' || block.type.name === 'heading') entries.push({ blocks: [makeParagraph(schema, block.content)], checked: null })
+    else if (block.type.name === 'bullet_list' || block.type.name === 'ordered_list') entries.push(...extractSourceParts(block, schema).listEntries)
+    else entries[entries.length - 1].blocks.push(block)
+  }
+  return entries
+}
+
+// Split a block into a toggle's summary and body: its first line, and everything after it.
+function toDetails(node, schema) {
+  const { details, details_summary: summaryType, details_content: contentType } = schema.nodes
+  if (!details || !summaryType || !contentType) return null
+  const name = node.type.name
+  const isLine = (n) => n?.type.name === 'paragraph' || n?.type.name === 'heading'
+  const childrenOf = (n) => {
+    const kids = []
+    n.forEach((child) => kids.push(child))
+    return kids
+  }
+  let title = Fragment.empty
+  let rest = []
+  if (isLine(node)) title = node.content
+  else if (name === 'code_block') {
+    const [first, ...lines] = node.textContent.split('\n')
+    if (first) title = Fragment.from(schema.text(first))
+    if (lines.length) rest = [node.type.create(node.attrs, lines.join('\n') ? schema.text(lines.join('\n')) : null)]
+  } else {
+    // A quote or list item gives up its first line; a list gives up its first item's.
+    const isList = name === 'bullet_list' || name === 'ordered_list'
+    const kids = childrenOf(isList ? node.firstChild : node)
+    if (isLine(kids[0])) title = kids.shift().content
+    rest = kids
+    if (isList && node.childCount > 1) rest.push(cloneListWithItems(schema, node, childrenOf(node).slice(1)))
+  }
+  const body = rest.length ? rest : [makeParagraph(schema, Fragment.empty)]
+  return markDetailsExpanded(details.create(null, [summaryType.create(null, title), contentType.create(null, body)]))
+}
+
 // Extract normalized content from a source node so it can be rebuilt as any targetKind.
 function extractSourceParts(node, schema) {
   const name = node.type.name
@@ -225,6 +284,16 @@ function extractSourceParts(node, schema) {
         checked: null,
       })),
       plainLines: rawLines,
+      existingId: '',
+    }
+  }
+  if (name === 'details') {
+    const blocks = unwrapDetails(node, schema)
+    return {
+      inlineFragments: [node.firstChild.content],
+      blocks,
+      listEntries: toggleListEntries(blocks, schema),
+      plainLines: blocks.flatMap(textLines),
       existingId: '',
     }
   }
@@ -303,6 +372,10 @@ function extractSourceParts(node, schema) {
 }
 
 function buildTargetNodes(schema, sourceNode, targetKind) {
+  if (targetKind === 'details') {
+    const toggle = toDetails(sourceNode, schema)
+    return toggle ? [toggle] : null
+  }
   const parts = extractSourceParts(sourceNode, schema)
   if (!parts) return null
 
@@ -315,6 +388,11 @@ function buildTargetNodes(schema, sourceNode, targetKind) {
     if (sourceNode.type.name === 'paragraph' || sourceNode.type.name === 'heading' || sourceNode.type.name === 'code_block') {
       const h = makeHeading(schema, level, parts.inlineFragments[0], parts.existingId)
       return h ? [h] : null
+    }
+    if (sourceNode.type.name === 'details') {
+      // The summary was the title of what follows; only it becomes the heading.
+      const h = makeHeading(schema, level, parts.inlineFragments[0])
+      return h ? [h, ...parts.blocks.slice(1)] : null
     }
     const out = []
     for (const b of parts.blocks) {

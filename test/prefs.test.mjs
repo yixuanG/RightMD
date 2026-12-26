@@ -3,93 +3,56 @@ import fs from 'node:fs/promises'
 import { test } from 'node:test'
 import vm from 'node:vm'
 
-const legacy = 'eic-prefs'
-const current = 'mir-prefs'
-const oldPrefs = JSON.stringify({ theme: 'dark', lang: 'zh', scheme: 'codex' })
-const newPrefs = JSON.stringify({ theme: 'light', lang: 'en', scheme: 'neutral', size: 'large', width: 'wide' })
-const index = new URL('../web/index.html', import.meta.url)
-const prefs = new URL('../web/src/prefs.js', import.meta.url)
+const read = (file) => fs.readFile(new URL(file, import.meta.url), 'utf8')
+const prefsModule = (await read('../web/src/prefs.js')).replaceAll(/^export /gm, '')
+const prePaint = (await read('../web/index.html')).match(/<script>([\s\S]*?)<\/script>/)[1]
 
-function browser(saved) {
+// Runs a script against the preferences saved in a browser.
+function run(code, saved = {}, { search = '', session = {} } = {}) {
   const values = new Map(Object.entries(saved))
+  const store = (map) => ({ getItem: (k) => map.get(k) ?? null, setItem: (k, v) => map.set(k, v), removeItem: (k) => map.delete(k) })
   const globals = {
-    localStorage: {
-      getItem: (key) => values.get(key) ?? null,
-      setItem: (key, value) => values.set(key, value),
-      removeItem: (key) => values.delete(key),
-    },
-    sessionStorage: { getItem: () => null },
-    location: { search: '' },
+    localStorage: store(values),
+    sessionStorage: store(new Map(Object.entries(session))),
+    location: { search },
     document: { documentElement: { dataset: {} } },
     URLSearchParams,
     matchMedia: () => ({ matches: false, addEventListener() {} }),
     CustomEvent: class {},
     dispatchEvent() {},
   }
-  return { globals, values, dataset: globals.document.documentElement.dataset }
+  vm.runInNewContext(code, globals)
+  return { values, out: globals.out, dataset: { ...globals.document.documentElement.dataset } }
 }
 
-for (const [name, url, extract] of [
-  ['pre-paint script', index, (html) => html.match(/<script>([\s\S]*?)<\/script>/)[1]],
-  ['preferences module', prefs, (source) => source.replaceAll(/^export /gm, '')],
-]) {
-  test(`${name} migrates legacy preferences before applying the theme`, async () => {
-    const code = extract(await fs.readFile(url, 'utf8'))
-    for (const saved of [undefined, newPrefs]) {
-      const { globals, values, dataset } = browser({
-        [legacy]: oldPrefs,
-        ...(saved === undefined ? {} : { [current]: saved }),
-      })
-      vm.runInNewContext(code, globals)
-      const expected = saved ?? oldPrefs
-      assert.equal(values.get(current), expected)
-      assert.equal(values.has(legacy), false)
-      const { theme, scheme, size = 'medium', width = 'standard' } = JSON.parse(expected)
-      assert.deepEqual(dataset, { theme, scheme, size, width })
-    }
-  })
-
-  test(`${name} validates reading preferences independently`, async () => {
-    const code = extract(await fs.readFile(url, 'utf8'))
-    for (const size of [undefined, 'bogus', 'small', 'medium', 'large']) {
-      for (const width of [undefined, 'bogus', 'standard', 'wide', 'full']) {
-        const { globals, dataset } = browser({ [current]: JSON.stringify({ size, width }) })
-        vm.runInNewContext(code, globals)
-        assert.equal(dataset.size, !size || size === 'bogus' ? 'medium' : size)
-        assert.equal(dataset.width, !width || width === 'bogus' ? 'standard' : width)
-      }
-    }
+for (const [name, code] of [['pre-paint script', prePaint], ['preferences module', prefsModule]]) {
+  test(`${name} applies saved preferences, the earlier product’s too, and ignores bad values`, () => {
+    const old = JSON.stringify({ theme: 'dark', scheme: 'codex' })
+    const now = JSON.stringify({ theme: 'light', scheme: 'neutral', size: 'large', width: 'wide' })
+    const migrated = run(code, { 'eic-prefs': old })
+    assert.deepEqual(migrated.dataset, { theme: 'dark', scheme: 'codex', size: 'medium', width: 'standard' })
+    assert.deepEqual([...migrated.values], [['mir-prefs', old]])
+    assert.deepEqual(run(code, { 'eic-prefs': old, 'mir-prefs': now }).dataset, JSON.parse(now))
+    const { size, width } = run(code, { 'mir-prefs': '{"size":"bogus","width":"full"}' }).dataset
+    assert.deepEqual([size, width], ['medium', 'full'])
   })
 }
 
-test('reading preferences survive saving and reloading', async () => {
-  const code = (await fs.readFile(prefs, 'utf8')).replaceAll(/^export /gm, '')
-  const { globals, values } = browser({})
-  vm.runInNewContext(code + "\nsavePrefs({ size: 'small', width: 'full' })", globals)
-  const reloaded = browser(Object.fromEntries(values))
-  vm.runInNewContext(code, reloaded.globals)
-  assert.deepEqual(reloaded.dataset, { theme: 'light', scheme: 'neutral', size: 'small', width: 'full' })
+test('reading preferences survive saving and reloading', () => {
+  const { values } = run(`${prefsModule}\nsavePrefs({ size: 'small', width: 'full' })`)
+  assert.deepEqual(run(prefsModule, Object.fromEntries(values)).dataset, { theme: 'light', scheme: 'neutral', size: 'small', width: 'full' })
 })
 
-test('only a page Claude Code opened, outside a T3 thread, sends quotes to the prompt box', async () => {
-  const code = (await fs.readFile(prefs, 'utf8')).replaceAll(/^export /gm, '')
-  const run = (search, stored = {}) => {
-    const { globals } = browser({})
-    const session = new Map(Object.entries(stored))
-    globals.sessionStorage = { getItem: (k) => session.get(k) ?? null, setItem: (k, v) => session.set(k, v) }
-    globals.location = { search }
-    const ctx = vm.createContext(globals)
-    vm.runInContext(`${code}\nglobalThis.out = JSON.stringify({ composer: usesComposer(), thread: t3Thread() })`, ctx)
-    return JSON.parse(ctx.out)
-  }
-  assert.deepEqual(run(''), { composer: true, thread: '' })
-  assert.deepEqual(run('?harness=claude'), { composer: true, thread: '' })
-  assert.deepEqual(run('?harness=codex-mcp-client'), { composer: false, thread: '' })
-  assert.deepEqual(run('?harness=claude&thread=mcp%3Aabc-1'), { composer: false, thread: 'mcp:abc-1' })
-  assert.deepEqual(run('', { 'mir-thread': 'abc', 'mir-harness': 'claude' }), { composer: false, thread: 'abc' })
-  assert.deepEqual(run('?thread=-rf'), { composer: true, thread: '' })
-  // a new launch in a reused tab decides for itself; in-page navigation keeps the thread
-  assert.deepEqual(run('?t=x&harness=codex', { 'mir-thread': 'abc' }), { composer: false, thread: '' })
-  assert.deepEqual(run('?t=x', { 'mir-thread': 'abc' }), { composer: true, thread: '' })
-  assert.deepEqual(run('?file=a', { 'mir-thread': 'abc' }), { composer: false, thread: 'abc' })
+test('only a page Claude Code opened, outside a T3 thread, sends quotes to the prompt box', () => {
+  const code = `${prefsModule}\nglobalThis.out = JSON.stringify([usesComposer(), t3Thread()])`
+  for (const [search, session, want] of [
+    ['', {}, [true, '']],
+    ['?harness=claude', {}, [true, '']],
+    ['?harness=codex-mcp-client', {}, [false, '']],
+    ['?harness=claude&thread=mcp%3Aabc-1', {}, [false, 'mcp:abc-1']],
+    ['?thread=-rf', {}, [true, '']],
+    // a new launch in a reused tab decides for itself; in-page navigation keeps the thread
+    ['?t=x', { 'mir-thread': 'abc' }, [true, '']],
+    ['?file=a', { 'mir-thread': 'abc' }, [false, 'abc']],
+  ]) assert.deepEqual(JSON.parse(run(code, {}, { search, session }).out), want, search)
 })

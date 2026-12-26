@@ -27,7 +27,7 @@ Agent 侧边栏 `.md` 实时编辑器<br>
 
 ## 功能
 
-- **所见即所得编辑**：基于 [Milkdown Crepe](https://milkdown.dev/)。多标签页、`⌘P` 快速打开或新建、标题大纲、只读源码视图、Mermaid 和 LaTeX 预览，停笔 1.2 秒自动保存。
+- **所见即所得编辑**：基于 [Milkdown Crepe](https://milkdown.dev/)。多标签页、`⌘P` 快速打开或新建、标题大纲、可折叠的 `<details>` 块、只读源码视图、Mermaid 和 LaTeX 预览，停笔 1.2 秒自动保存。
 - **引用进对话（`⌘L`）**：选中文字，写一句要求。Agent 拿到的是原文本身，带文件路径、所属标题和行号。
 - **跳回改动处**：Agent 改完调用 `md_locate`，编辑器打开对应文件，滚到那一段并闪烁高亮。
 - **diff 尽量小**：没动过的块和 YAML frontmatter 按原字节写回，只重新生成改过的块。
@@ -159,6 +159,7 @@ echo "http://127.0.0.1:4517/?t=$(cat ~/.rightmd/token-4517)"
 | `⌘L` / `Ctrl+L` | 引用选中的文字 |
 | `Enter` / `⌘Enter` | 在引用浮窗里：加入对话（或复制引用）/ 直接发送 |
 | `Shift+Enter` / `⌥Enter` | 在表格单元格内换行（`<br>`）；在引用浮窗里 `Shift+Enter` 换行 |
+| `/toggle` | 插入折叠块（`<details>`）；在标题里按 `Enter` 进入正文，`⌘Enter` / `Ctrl+Enter` 离开折叠块 |
 | `Esc` | 关闭浮窗或弹窗 |
 | `⌘P` / `Ctrl+P` | 快速打开或新建文件 |
 | `⌘S` / `Ctrl+S` | 立即保存 |

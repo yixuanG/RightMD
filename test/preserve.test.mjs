@@ -1,64 +1,53 @@
+// Writing back only what was edited, and naming the source lines of a selection.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+
 import { lcsMatch, pairEdited, mergeLines, lineDiff, quoteLines, codeBlockLines, tableRowLines, splitFrontmatter } from '../web/src/preserve.js'
+import { editor } from './helpers/milkdown.mjs'
 
-test('pairEdited pairs edited blocks between LCS anchors', () => {
-  const base = ['a', 'b', 'c', 'd']
-  const cur = ['a', 'B', 'c', 'd']
-  const m = lcsMatch(base, cur)
-  assert.deepEqual([...pairEdited(m, base.length, cur.length)], [[1, 1]])
+test('a file is written back byte for byte, and an edit changes only its own lines', () => {
+  const body = '# T #\n\n* odd\n+ mixed\n    * nested\n\nSome __bold__ and _it_\\\nnext\n\n1)  one\n2)  two\n\n| a | b |\n|-|:-:|\n| 1 | 2 |\n\n```js\nlet a\n```\n\n[ref]: http://x.y\n\n<div>\nraw\n</div>\n\n---\n\nedit me\n\nend'
+  const wrap = [(s) => s, (s) => `${s}\n`, (s) => `---\ntitle: x\n---\n${s}\n`, (s) => `\uFEFF${s}\n`, (s) => `---\na: 1\n---\n${s}\n`.replace(/\n/g, '\r\n')]
+  for (const [i, make] of wrap.entries()) {
+    const source = make(body)
+    const e = editor(source)
+    assert.equal(e.preserver.isMapped, true, `${i}: ${e.preserver.unmappedReason}`)
+    assert.equal(e.out().text, source, `untouched ${i}`)
+    e.append('edit me', '!')
+    assert.equal(e.out().text, source.replace('edit me', 'edit me!'), `edited ${i}`)
+  }
 })
 
-test('pairEdited leaves inserted blocks unpaired', () => {
-  const base = ['a', 'c']
-  const cur = ['a', 'new', 'c']
-  const m = lcsMatch(base, cur)
-  assert.equal(pairEdited(m, base.length, cur.length).size, 0)
+test('an indented block keeps its indentation, on every line', () => {
+  const code = editor('  ```py\n  def f():\n    return 1\n  ```\n')
+  code.append('return 1', '2')
+  assert.equal(code.out().text, '  ```py\n  def f():\n    return 12\n  ```\n')
+  const list = editor('gone\n\n  - a\n  - b\n')
+  list.view.dispatch(list.view.state.tr.delete(0, 6))
+  assert.equal(list.out().text, '  - a\n  - b\n')
 })
 
-test('pairEdited pairs in order when a gap has more current blocks', () => {
-  const base = ['a', 'b', 'z']
-  const cur = ['a', 'B1', 'B2', 'z']
-  const m = lcsMatch(base, cur)
-  assert.deepEqual([...pairEdited(m, base.length, cur.length)], [[1, 1]])
+test('pairEdited pairs edited blocks between unchanged ones and leaves inserted ones alone', () => {
+  const pairs = (base, cur) => [...pairEdited(lcsMatch(base, cur), base.length, cur.length)]
+  assert.deepEqual(pairs(['a', 'b', 'c', 'd'], ['a', 'B', 'c', 'd']), [[1, 1]])
+  assert.deepEqual(pairs(['a', 'c'], ['a', 'new', 'c']), [])
+  assert.deepEqual(pairs(['a', 'b', 'z'], ['a', 'B1', 'B2', 'z']), [[1, 1]])
 })
 
-test('mergeLines keeps untouched nested list lines byte-for-byte', () => {
-  const orig = '* 第一项\n* 第二项\n    * 嵌套项'
-  const baseSer = '* 第一项\n* 第二项\n  * 嵌套项'
-  const curSer = '* 第一项\n* 第二项（改）\n  * 嵌套项'
-  assert.equal(mergeLines(orig, baseSer, curSer), '* 第一项\n* 第二项（改）\n    * 嵌套项')
-})
-
-test('mergeLines keeps the original list marker on an edited line', () => {
-  const orig = '- one\n- two'
-  const baseSer = '* one\n* two'
-  const curSer = '* one\n* two!'
-  assert.equal(mergeLines(orig, baseSer, curSer), '- one\n- two!')
-})
-
-test('mergeLines keeps ordered and quote prefixes', () => {
-  assert.equal(mergeLines('1)  first\n2)  second', '1. first\n2. second', '1. first\n2. second x'), '1)  first\n2)  second x')
-  assert.equal(mergeLines('>  quoted', '> quoted', '> quoted!'), '>  quoted!')
-})
-
-test('mergeLines falls back when line counts differ', () => {
-  const orig = '* a\n\n* b'
-  const baseSer = '* a\n* b'
-  const curSer = '* a\n* b!'
-  assert.equal(mergeLines(orig, baseSer, curSer), curSer)
-})
-
-test('mergeLines gives a new list item the siblings\' original bullet', () => {
-  assert.equal(mergeLines('- a\n- b', '* a\n* b', '* a\n* b\n* c'), '- a\n- b\n- c')
-})
-
-test('mergeLines gives a new nested item the original nested indent', () => {
-  assert.equal(mergeLines('* a\n    * b', '* a\n  * b', '* a\n  * b\n  * c'), '* a\n    * b\n    * c')
-})
-
-test('mergeLines leaves a new unprefixed line as serialized', () => {
-  assert.equal(mergeLines('- a', '* a', '* a\n\n  more'), '- a\n\n  more')
+test('mergeLines keeps the file’s own markers and untouched lines', () => {
+  const code = '```python\ndef f():\n    x = 2\n```'
+  for (const [name, orig, baseSer, curSer, want] of [
+    ['untouched nested line', '* 一\n* 二\n    * 嵌套', '* 一\n* 二\n  * 嵌套', '* 一\n* 二（改）\n  * 嵌套', '* 一\n* 二（改）\n    * 嵌套'],
+    ['edited bullet', '- one\n- two', '* one\n* two', '* one\n* two!', '- one\n- two!'],
+    ['ordered', '1)  first\n2)  second', '1. first\n2. second', '1. first\n2. second x', '1)  first\n2)  second x'],
+    ['quote', '>  quoted', '> quoted', '> quoted!', '>  quoted!'],
+    ['line counts differ', '* a\n\n* b', '* a\n* b', '* a\n* b!', '* a\n* b!'],
+    ['new item', '- a\n- b', '* a\n* b', '* a\n* b\n* c', '- a\n- b\n- c'],
+    ['new nested item', '* a\n    * b', '* a\n  * b', '* a\n  * b\n  * c', '* a\n    * b\n    * c'],
+    ['new unprefixed line', '- a', '* a', '* a\n\n  more', '- a\n\n  more'],
+    ['ticked task', '- [ ] a\n- [ ] b', '* [ ] a\n* [ ] b', '* [ ] a\n* [x] b', '- [ ] a\n- [x] b'],
+    ['code verbatim', '```python\ndef f():\n```', '```python\ndef f():\n```', code, code],
+  ]) assert.equal(mergeLines(orig, baseSer, curSer), want, name)
 })
 
 test('lineDiff marks additions and deletions', () => {
@@ -66,47 +55,13 @@ test('lineDiff marks additions and deletions', () => {
   assert.deepEqual(rows.map((r) => r.t + r.s), [' x', '+Y', '-y', ' z'])
 })
 
-test('mergeLines uses the exact editor text inside a fenced code block', () => {
-  const orig = '```python\ndef f():\n    return 1\n```'
-  const ser = '```python\ndef f():\n    return 1\n```'
-  const cur = '```python\ndef f():\n    x = 2\n    return 1\n```'
-  assert.equal(mergeLines(orig, ser, cur), cur)
-})
-
-test('mergeLines keeps the bullet when a task item is ticked', () => {
-  const orig = '- [ ] a\n- [ ] b'
-  const ser = '* [ ] a\n* [ ] b'
-  assert.equal(mergeLines(orig, ser, '* [ ] a\n* [x] b'), '- [ ] a\n- [x] b')
-})
-
-test('mergeLines gives a new ticked task item the siblings\' bullet', () => {
-  assert.equal(mergeLines('- [ ] a', '* [ ] a', '* [ ] a\n* [x] b'), '- [ ] a\n- [x] b')
-})
-
-test('splitFrontmatter keeps a BOM in the prefix so body offsets line up', () => {
-  const src = '﻿# 标题\n\n正文\n'
-  const { fm, body } = splitFrontmatter(src)
-  assert.equal(fm, '﻿')
-  assert.equal(body, '# 标题\n\n正文\n')
-  assert.equal(fm + body, src)
-})
-
-test('splitFrontmatter handles BOM + frontmatter', () => {
-  const src = '﻿---\ntitle: x\n---\n# H\n'
-  const { fm, body } = splitFrontmatter(src)
-  assert.equal(fm, '﻿---\ntitle: x\n---\n')
-  assert.equal(body, '# H\n')
-})
-
-test('splitFrontmatter closes an empty frontmatter on the very next line', () => {
-  const src = '---\n---\n正文\n\n---\n\n更多\n'
-  const { fm, body } = splitFrontmatter(src)
-  assert.equal(fm, '---\n---\n')
-  assert.equal(body, '正文\n\n---\n\n更多\n')
-})
-
-test('splitFrontmatter leaves a document without frontmatter alone', () => {
-  assert.deepEqual(splitFrontmatter('# H\n\n---\n\nx\n'), { fm: '', body: '# H\n\n---\n\nx\n' })
+test('splitFrontmatter keeps a BOM and the front matter in the prefix', () => {
+  for (const [fm, body] of [
+    ['\uFEFF', '# 标题\n\n正文\n'],
+    ['\uFEFF---\ntitle: x\n---\n', '# H\n'],
+    ['---\n---\n', '正文\n\n---\n\n更多\n'],
+    ['', '# H\n\n---\n\nx\n'],
+  ]) assert.deepEqual(splitFrontmatter(fm + body), { fm, body })
 })
 
 test('quoteLines counts the closing fence of a code block the selection ends with', () => {
