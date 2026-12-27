@@ -72,6 +72,8 @@ export function createEvents(ctx) {
         ],
         'warn',
       )
+    } else if (ev.type === 'root' && ev.root) {
+      app.root = ev.root
     } else if (ev.type === 'open' && ev.path !== app.path) {
       ctx.files.openFile(ev.path)
     } else if (ev.type === 'locate') {

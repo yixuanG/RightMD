@@ -41,6 +41,10 @@ const FILES = {
     '# Table\n\n| Role<br>Sub | Owner | Description |\n| :--- | :--- | :--- |\n| Lead | tail<br> | Long text with https://example.com/very/long/unbreakable/url/segment |\n| QA | right | Verifies locate and resize |\n',
   'details.md':
     '# Toggles\n\n<details> <summary>First one</summary>\n\nHidden words.\n\n</details>\n\n<details open>\n<summary>Open one</summary>\n\n<details>\n<summary>Nested</summary>\n\nDeep passage here.\n\n</details>\n\n</details>\n\nBetween.\n\n<details><summary>Code inside</summary>\n\n```js\nfirst()\nlast()\n```\n\n</details>\n\n<details><summary>Table inside</summary>\n\n| Key | Value |\n| --- | --- |\n| one | Table words |\n\n</details>\n\nLast line.\n',
+  'outline-links.md':
+    '# 通用篇大纲\n\n| 讲次 | 题目 | 主要内容 |\n| --- | --- | --- |\n| 开场 | [没人通知你的那次提拔](通用篇/00-没人通知你的那次提拔.md#背景) | 相对路径跳转与复制完整路径 |\n| 1 | [缺失文件](通用篇/99-不存在.md) | 缺失文件提示 |\n\n跳到[隐藏章节](#折叠内标题)。\n\n<details><summary>展开</summary>\n\n## 折叠内标题\n\n正文内容。\n\n</details>\n',
+  '通用篇/00-没人通知你的那次提拔.md':
+    '# 没人通知你的那次提拔\n\n引言。\n\n## 背景\n\n用了两年为什么还不放心。\n',
 }
 
 // What the checks use inside the page.
@@ -317,6 +321,46 @@ async function runChecks({ page, check, root, origin }) {
     assert.equal(await evaluate(`T.view.state.doc.textContent.includes('last()')`), true)
   })
 
+  await check('links: hover without focus, copy full path, open local doc + #heading, and same-doc anchor', async () => {
+    const outlinePath = path.join(root, 'outline-links.md')
+    const targetPath = path.join(root, '通用篇/00-没人通知你的那次提拔.md')
+    const btnCenter = (sel) => evaluate(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 } })()`)
+    await evaluate(`__mir.openFile(${JSON.stringify(outlinePath)})`)
+    await waitFor(`__mir.app.path === ${JSON.stringify(outlinePath)} && document.querySelector('#editor .ProseMirror a')`)
+
+    // Blur editor on purpose — tooltip must still show on hover!
+    await evaluate(`document.activeElement?.blur?.(); window.__copied = null; Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (s) => { window.__copied = s } } })`)
+    const linkCenter = await evaluate(`T.center([...document.querySelectorAll('#editor .ProseMirror a')].find((a) => a.textContent.includes('没人通知你的那次提拔')))`)
+    await hover(linkCenter)
+    await waitFor(`document.querySelector('.rmd-link-preview-host')?.dataset.show === 'true'`)
+    assert.equal(await evaluate(`Boolean(document.querySelector('.rmd-link-reveal') && !document.querySelector('.rmd-link-reveal').hidden)`), true)
+
+    // Copy button copies resolved full absolute path
+    await click(await btnCenter('.rmd-link-copy'))
+    await waitFor(`window.__copied === ${JSON.stringify(targetPath)}`)
+
+    // Missing file link shows error toast without leaving the document
+    const missingCenter = await evaluate(`T.center([...document.querySelectorAll('#editor .ProseMirror a')].find((a) => a.textContent.includes('缺失文件')))`)
+    await hover(missingCenter)
+    await waitFor(`document.querySelector('.rmd-link-label')?.textContent.includes('99-不存在.md')`)
+    await click(await btnCenter('.rmd-link-open'))
+    await waitFor(`document.querySelector('.toast.err') && __mir.app.path === ${JSON.stringify(outlinePath)}`)
+
+    // Same-doc #heading anchor opens collapsed toggle and flashes heading
+    const anchorCenter = await evaluate(`T.center([...document.querySelectorAll('#editor .ProseMirror a')].find((a) => a.textContent.includes('隐藏章节')))`)
+    await hover(anchorCenter)
+    await waitFor(`document.querySelector('.rmd-link-label')?.textContent === '#折叠内标题'`)
+    await click(await btnCenter('.rmd-link-open'))
+    await waitFor(`T.toggle('展开')?.dataset.open === 'true' && T.flash()?.textContent === '折叠内标题'`)
+
+    // Clicking local file link in tooltip opens the target file and jumps to #背景
+    const linkCenter2 = await evaluate(`T.center([...document.querySelectorAll('#editor .ProseMirror a')].find((a) => a.textContent.includes('没人通知你的那次提拔')))`)
+    await hover(linkCenter2)
+    await waitFor(`document.querySelector('.rmd-link-label')?.textContent.includes('00-没人通知你的那次提拔.md')`)
+    await click(await btnCenter('.rmd-link-open'))
+    await waitFor(`__mir.app.path === ${JSON.stringify(targetPath)} && T.flash()?.textContent === '背景'`)
+  })
+
   await check('the address lets another browser in', async () => {
     const res = await fetch(await waitFor(`new URL(location.href).searchParams.get('t') && location.href`), { redirect: 'manual' })
     assert.equal(res.status, 302)
@@ -337,8 +381,9 @@ const temp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), `${PRODUC
 const root = path.join(temp, 'root')
 const profile = path.join(temp, 'chrome')
 for (const [name, text] of Object.entries(FILES)) {
-  await fs.mkdir(root, { recursive: true })
-  await fs.writeFile(path.join(root, name), text)
+  const full = path.join(root, name)
+  await fs.mkdir(path.dirname(full), { recursive: true })
+  await fs.writeFile(full, text)
 }
 const port = await freePort()
 const token = 'smoke-' + Math.random().toString(36).slice(2)

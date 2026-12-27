@@ -8,10 +8,12 @@ import { $prose, getMarkdown, replaceAll } from '@milkdown/kit/utils'
 import { Plugin, PluginKey } from '@milkdown/kit/prose/state'
 import { Decoration, DecorationSet } from '@milkdown/kit/prose/view'
 
-import { $ } from './dom.js'
+import { $ , toast } from './dom.js'
+import { api } from './api.js'
 import { iconSpark } from './icons.js'
 import { createBlockHandleMenu, defaultBlockHandlePlacement } from './block-menu.js'
 import { addToggleSlashItem, headingAbove, resetDetails, useDetails } from './details.js'
+import { useLinks } from './links.js'
 import { useTableBreaks } from './table-breaks.js'
 import { resetTableWidths, useTableWidths } from './table-widths.js'
 import { buildRightMdToolbar } from './toolbar-blocks.js'
@@ -128,6 +130,57 @@ export function createEditor(ctx) {
     useTableBreaks(crepe.editor)
     useTableWidths(crepe.editor, {
       getResizeTitle: () => t('table.resizeTitle'),
+    })
+    const revealLink = async (target) => {
+      const base = app.path || assetBase
+      if (!base) return
+      try {
+        const res = await api.send('POST', '/api/reveal', { base, href: target.raw })
+        if (res.revealed === 'parent') toast(t('link.revealedParent'))
+        else if (res.kind === 'dir') toast(t('link.openedFolder', { name: res.name }))
+        else toast(t('link.revealedFile', { name: res.name }))
+      } catch (err) {
+        toast(t('link.revealFailed', { msg: err?.message || String(err) }), 'err')
+      }
+    }
+    useLinks(crepe.editor, {
+      getCurrentFile: () => app.path || assetBase,
+      getRootDir: () => app.root || '',
+      onToast: toast,
+      t,
+      onJumpAnchor: (target) => {
+        if (target.lines) ctx.locate.locate('', target.lines)
+        else if (target.fragment) ctx.locate.jumpToHeading(target.fragment)
+      },
+      onRevealFile: revealLink,
+      onOpenFile: async (target) => {
+        const base = app.path || assetBase
+        if (!base) return
+        let info
+        try {
+          info = await api.send('POST', '/api/link-resolve', { base, href: target.raw })
+        } catch (err) {
+          toast(t('toast.openFailed', { msg: err?.message || String(err) }), 'err')
+          return
+        }
+        if (!info?.exists) {
+          toast(t('link.notFound', { path: target.displayText || target.raw }), 'err')
+          return
+        }
+        if (info.kind === 'dir' || !info.isMarkdown) {
+          await revealLink(target)
+          return
+        }
+        if (info.path === app.path) {
+          if (target.lines) ctx.locate.locate('', target.lines)
+          else if (target.fragment) ctx.locate.jumpToHeading(target.fragment)
+          return
+        }
+        const ok = await ctx.files.openFile(info.path, { notify: true })
+        if (!ok) return
+        if (target.lines) requestAnimationFrame(() => ctx.locate.locate('', target.lines))
+        else if (target.fragment) requestAnimationFrame(() => ctx.locate.jumpToHeading(target.fragment))
+      },
     })
     crepe.editor.use(highlightPlugin)
     crepe.on((l) => {

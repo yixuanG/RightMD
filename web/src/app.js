@@ -44,7 +44,9 @@ export function createApp() {
     ctx.outline.syncPreference()
     const params = new URLSearchParams(location.search)
     const want = params.get('file')
-    const current = want || (await api.get('/api/state').catch(() => ({}))).current
+    const st = await api.get('/api/state').catch(() => ({}))
+    if (st.root) app.root = st.root
+    const current = want || st.current
     if (current) await ctx.files.openFile(current, { notify: !!want })
     else await ctx.empty.show()
     // ?lines=12 or 12-14 (the chat opened the file at a line): show that range once

@@ -103,6 +103,14 @@ export function createTransport(host) {
     return call('createFile', { root, path: filePath })
   }
 
+  async function resolveLink(root, base, href) {
+    return call('resolveLink', { root, base, href })
+  }
+
+  async function revealPath(root, base, href) {
+    return call('revealPath', { root, base, href })
+  }
+
   async function readAssetUrl(root, base, src) {
     const key = `${base}\0${src}`
     if (blobUrls.has(key)) return blobUrls.get(key)
@@ -221,6 +229,8 @@ export function createTransport(host) {
     readFile,
     writeFile,
     createFile,
+    resolveLink,
+    revealPath,
     readAssetUrl,
     revokeAssets,
     setWatchedPaths,

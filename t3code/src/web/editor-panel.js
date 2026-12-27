@@ -12,6 +12,7 @@ import { Decoration, DecorationSet } from '@milkdown/kit/prose/view'
 import { iconClose, iconCode, iconFiles, iconOutline, iconSend, iconSettings, iconSpark } from '../../../web/src/icons.js'
 import { createBlockHandleMenu, defaultBlockHandlePlacement } from '../../../web/src/block-menu.js'
 import { addToggleSlashItem, expandDetailsAt, forEachBlock, headingAbove, resetDetails, useDetails, whileSettling } from '../../../web/src/details.js'
+import { findHeadingPos, useLinks } from '../../../web/src/links.js'
 import { useTableBreaks } from '../../../web/src/table-breaks.js'
 import { resetTableWidths, useTableWidths } from '../../../web/src/table-widths.js'
 import { buildRightMdToolbar } from '../../../web/src/toolbar-blocks.js'
@@ -137,6 +138,7 @@ export function createEditorPanel({
   onDetachedToast,
   t,
   onSwitchFile,
+  onOpenLinkFile,
   onToggleT3Preview,
   onCloseSurface,
 }) {
@@ -511,6 +513,70 @@ export function createEditorPanel({
     useTableWidths(crepe.editor, {
       getResizeTitle: () => t('table.resizeTitle'),
       getCursorRoot: () => overlayRoot,
+    })
+    const revealLink = async (target) => {
+      const base = state.path || assetBase
+      const root = state.root || assetRoot
+      if (!base) return
+      try {
+        const res = await transport.revealPath(root, base, target.raw)
+        if (res.revealed === 'parent') toast(t('link.revealedParent'))
+        else if (res.kind === 'dir') toast(t('link.openedFolder', { name: res.name }))
+        else toast(t('link.revealedFile', { name: res.name }))
+      } catch (err) {
+        toast(t('link.revealFailed', { msg: err?.message || String(err) }), 'err')
+      }
+    }
+    useLinks(crepe.editor, {
+      getCurrentFile: () => state.path || assetBase,
+      getRootDir: () => state.root || assetRoot,
+      onToast: toast,
+      t,
+      onJumpAnchor: (target) => {
+        if (target.lines) locate('', target.lines)
+        else if (target.fragment) jumpToHeading(target.fragment)
+      },
+      onRevealFile: revealLink,
+      onOpenFile: async (target) => {
+        const base = state.path || assetBase
+        const root = state.root || assetRoot
+        if (!base) return
+        let info
+        try {
+          info = await transport.resolveLink(root, base, target.raw)
+        } catch (err) {
+          toast(t('toast.openFailed', { msg: err?.message || String(err) }), 'err')
+          return
+        }
+        if (!info?.exists) {
+          toast(t('link.notFound', { path: target.displayText || target.raw }), 'err')
+          return
+        }
+        if (info.kind === 'dir') {
+          await revealLink(target)
+          return
+        }
+        if (info.isMarkdown) {
+          if (info.path === state.path) {
+            if (target.lines) locate('', target.lines)
+            else if (target.fragment) jumpToHeading(target.fragment)
+            return
+          }
+          if (onOpenLinkFile) {
+            onOpenLinkFile(info.path, { lines: target.lines, heading: target.fragment, rootDir: root })
+          } else {
+            const ok = await openFile(root, info.path)
+            if (ok && target.lines) requestAnimationFrame(() => locate('', target.lines))
+            else if (ok && target.fragment) requestAnimationFrame(() => jumpToHeading(target.fragment))
+          }
+          return
+        }
+        if (info.inRoot && onOpenLinkFile) {
+          onOpenLinkFile(info.path, { lines: target.lines, rootDir: root })
+        } else {
+          await revealLink(target)
+        }
+      },
     })
     crepe.editor.use(highlightPlugin)
     crepe.on((l) => {
@@ -1023,6 +1089,37 @@ export function createEditorPanel({
         },
       )
     }
+    locateClearTimer = setTimeout(() => {
+      clearCodeFlashes()
+      if (!v.isDestroyed) v.dispatch(v.state.tr.setMeta(hlKey, null))
+    }, 2500)
+    return true
+  }
+
+  function jumpToHeading(fragment) {
+    if (!state.crepe || state.loading || state.disposed || !fragment) return false
+    if (state.sourceOpen) toggleSource(false)
+    closeQuotePopover()
+    clearCodeFlashes()
+    const v = view()
+    const hit = findHeadingPos(v.state.doc, fragment)
+    if (!hit) {
+      toast(t('link.headingNotFound', { heading: fragment }))
+      return false
+    }
+    flashAlt = !flashAlt
+    const altSuffix = flashAlt ? ' mir-flash-alt' : ''
+    clearTimeout(locateClearTimer)
+    expandDetailsAt(v, hit.pos)
+    v.dispatch(
+      v.state.tr.setMeta(hlKey, {
+        blocks: [[hit.pos, hit.pos + hit.node.nodeSize]],
+        cls: `mir-flash-block${altSuffix}`,
+      }),
+    )
+    const dom = v.nodeDOM(hit.pos)
+    const target = dom?.nodeType === 3 ? dom.parentElement : dom
+    revealElement(v, target)
     locateClearTimer = setTimeout(() => {
       clearCodeFlashes()
       if (!v.isDestroyed) v.dispatch(v.state.tr.setMeta(hlKey, null))
@@ -1687,6 +1784,7 @@ export function createEditorPanel({
     save,
     flushSave,
     locate,
+    jumpToHeading,
     openPicker,
     openQuotePopover,
     closeQuotePopover,

@@ -67,6 +67,30 @@ describe('extension server', { concurrency: true }, () => {
     await assert.rejects(asset(path.relative(root, path.join(outside, 'out.png'))), /escapes workspace root/)
   })
 
+  it('resolves local Markdown links and safely reveals files or parent directories', async (t) => {
+    const root = await tempDir(t)
+    const revealed = []
+    const core = createServerCore({ platform: 'darwin', revealRunner: (spec) => revealed.push(spec) })
+    t.after(() => core.dispose())
+    const at = (name) => path.join(root, name)
+    await fsp.mkdir(at('通用篇'), { recursive: true })
+    await fsp.writeFile(at('大纲.md'), '# 大纲\n')
+    await fsp.writeFile(at('通用篇/00-提拔.md'), '# 00\n')
+
+    const hit = await core.handlers.resolveLink({ root, base: at('大纲.md'), href: '通用篇/00-提拔.md#背景' })
+    assert.deepEqual([hit.exists, hit.kind, hit.isMarkdown, hit.inRoot], [true, 'file', true, true])
+
+    const rFile = await core.handlers.revealPath({ root, base: at('大纲.md'), href: '通用篇/00-提拔.md' })
+    assert.equal(rFile.revealed, 'target')
+    assert.deepEqual(revealed[0].args, ['-R', await fsp.realpath(at('通用篇/00-提拔.md'))])
+
+    const rParent = await core.handlers.revealPath({ root, base: at('大纲.md'), href: '通用篇/尚未创建.md' })
+    assert.equal(rParent.revealed, 'parent')
+    assert.deepEqual(revealed[1].args, ['-a', 'Finder', await fsp.realpath(at('通用篇'))])
+
+    await assert.rejects(core.handlers.resolveLink({ root, base: at('大纲.md'), href: 'https://example.com' }), /not a local file link/)
+  })
+
   it('moves files past the RPC limits in chunks', async (t) => {
     const { call, write } = await setup(t)
     await write('big.md', 'start\n')
