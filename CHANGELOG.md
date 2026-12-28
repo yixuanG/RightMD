@@ -6,6 +6,8 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.6] - 2026-12-28
+
 ### Added
 
 - Smart local document & file link preview bar (`web/src/links.js`, `server/link-target.mjs`) for both standalone RightMD and the T3 Code extension:
@@ -284,7 +286,8 @@ First public snapshot, published as **EditInClaude** (`edit-in-claude`).
 `md-bridge` server still holds port 4517, stop it (`lsof -ti tcp:4517 | xargs kill`)
 and reload the session. The old `~/.claude/md-bridge/` directory can be deleted.
 
-[Unreleased]: https://github.com/yixuanG/rightmd/compare/v0.4.5...HEAD
+[Unreleased]: https://github.com/yixuanG/rightmd/compare/v0.4.6...HEAD
+[0.4.6]: https://github.com/yixuanG/rightmd/compare/v0.4.5...v0.4.6
 [0.4.5]: https://github.com/yixuanG/rightmd/compare/v0.4.4...v0.4.5
 [0.4.4]: https://github.com/yixuanG/rightmd/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/yixuanG/rightmd/compare/v0.4.2...v0.4.3
