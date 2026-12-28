@@ -719,7 +719,10 @@ export function createOverlayManager({
         const pend = pendingLocate && pendingLocate.absPath === absPath ? pendingLocate : null
         if (pend) {
           pendingLocate = null
-          requestAnimationFrame(() => editorPanel.locate(pend.text, pend.lines))
+          requestAnimationFrame(() => {
+            if (pend.heading) editorPanel.jumpToHeading?.(pend.heading)
+            else editorPanel.locate(pend.text, pend.lines)
+          })
         } else if (targetLines) {
           requestAnimationFrame(() => editorPanel.locate('', targetLines))
         }
@@ -729,7 +732,10 @@ export function createOverlayManager({
         const pend = pendingLocate
         pendingLocate = null
         if (surface.revealRequestId != null) lastRevealId = surface.revealRequestId
-        requestAnimationFrame(() => editorPanel.locate(pend.text, pend.lines))
+        requestAnimationFrame(() => {
+          if (pend.heading) editorPanel.jumpToHeading?.(pend.heading)
+          else editorPanel.locate(pend.text, pend.lines)
+        })
       }
     } else if (revealChanged) {
       lastRevealId = surface.revealRequestId
@@ -747,7 +753,7 @@ export function createOverlayManager({
     sync()
   }
 
-  function openInRightPanel(relOrAbs, { text, lines, targetThreadRef, sourceRoot, sourceRootInferred = false } = {}) {
+  function openInRightPanel(relOrAbs, { text, lines, heading, targetThreadRef, sourceRoot, sourceRootInferred = false } = {}) {
     const thread = getThread()
     const store = getT3()?.rightPanelStore
     if (!thread?.ref || !thread.cwd || !store) return false
@@ -793,8 +799,8 @@ export function createOverlayManager({
     const sameWorkspace = !finalRoot || finalRoot.replace(/\/+$/, '') === thread.cwd.replace(/\/+$/, '')
     const rel = sameWorkspace ? mainRel : absPath
     previewBypass.delete(`${thread.threadKey}::${rel}`)
-    if (text || lines) {
-      pendingLocate = { absPath, text: text || '', lines }
+    if (text || lines || heading) {
+      pendingLocate = { absPath, text: text || '', lines, heading: heading || '' }
     }
     const parsedFirst = lines ? Number(String(lines).split('-')[0]) : NaN
     const revealLine = Number.isInteger(parsedFirst) && parsedFirst > 0 ? parsedFirst : undefined

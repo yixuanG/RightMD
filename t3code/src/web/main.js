@@ -179,6 +179,17 @@ export function activateRightMd(host) {
       const sourceRoot = opts?.rootDir || resolveCwdForRef(targetThreadRef)
       overlay?.openInRightPanel(resolveFileAbs(sourceRoot, rel), { targetThreadRef, sourceRoot })
     },
+    onOpenLinkFile: (absPath, opts) => {
+      const activeTarget = overlay?.getQuoteTarget?.()
+      const targetThreadRef = activeTarget?.isSideChat ? activeTarget.ref : currentThread?.ref
+      const sourceRoot = opts?.rootDir || resolveCwdForRef(targetThreadRef)
+      overlay?.openInRightPanel(absPath, {
+        lines: opts?.lines,
+        heading: opts?.heading,
+        targetThreadRef,
+        sourceRoot,
+      })
+    },
     onToggleT3Preview: () => {
       overlay?.toggleT3PreviewForCurrent()
     },

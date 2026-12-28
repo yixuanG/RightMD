@@ -92,7 +92,7 @@ describe('who gets in', () => {
     const { 'x-rightmd-token': _, ...noToken } = H
     assert.equal((await fetch(`${B}/api/quote`, { method: 'POST', headers: noToken, body: '{"text":"x"}' })).status, 401)
     for (const p of ['/', '/api/health']) assert.equal((await raw(p, { host: 'evil.example', ...T })).status, 403, p)
-    for (const p of ['/api/quote', '/api/open-link', '/api/lang']) assert.equal((await post(p, {}, T)).status, 403, p)
+    for (const p of ['/api/quote', '/api/open-link', '/api/lang', '/api/link-resolve', '/api/reveal']) assert.equal((await post(p, {}, T)).status, 403, p)
     assert.equal((await raw('/..%2Fdist-evil/x.html')).status, 403)
     assert.equal((await raw('/api/health', T, 'HEAD')).status, 200)
   })

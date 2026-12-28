@@ -3,6 +3,7 @@
 export const app = {
   crepe: null,
   preserver: null,
+  root: null,
   path: null,
   rel: null,
   name: null,

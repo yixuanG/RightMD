@@ -4,6 +4,7 @@
 import { expandDetailsAt, whileSettling } from './details.js'
 import { $, scrollBehavior, toast } from './dom.js'
 import { hlKey } from './editor.js'
+import { findHeadingPos } from './links.js'
 import { findLocateMatch } from './locate-match.js'
 import { lineAt } from './preserve.js'
 import { app } from './state.js'
@@ -145,5 +146,36 @@ export function createLocate(ctx) {
     }, 2500)
   }
 
-  return { locate, cancelPendingClear }
+  function jumpToHeading(fragment) {
+    if (!app.crepe || app.loading || !fragment) return false
+    if (!$('#source').hidden) ctx.source.toggle()
+    ctx.quote.close()
+    clearCodeFlashes()
+    const view = ctx.editor.view()
+    const hit = findHeadingPos(view.state.doc, fragment)
+    if (!hit) {
+      toast(t('link.headingNotFound', { heading: fragment }))
+      return false
+    }
+    flashAlt = !flashAlt
+    const altSuffix = flashAlt ? ' mir-flash-alt' : ''
+    clearTimeout(clearTimer)
+    expandDetailsAt(view, hit.pos)
+    view.dispatch(
+      view.state.tr.setMeta(hlKey, {
+        blocks: [[hit.pos, hit.pos + hit.node.nodeSize]],
+        cls: `mir-flash-block${altSuffix}`,
+      }),
+    )
+    const dom = view.nodeDOM(hit.pos)
+    const target = dom?.nodeType === 3 ? dom.parentElement : dom
+    reveal(view, target)
+    clearTimer = setTimeout(() => {
+      clearCodeFlashes()
+      if (!view.isDestroyed) view.dispatch(view.state.tr.setMeta(hlKey, null))
+    }, 2500)
+    return true
+  }
+
+  return { locate, jumpToHeading, cancelPendingClear }
 }

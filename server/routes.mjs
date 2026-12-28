@@ -13,6 +13,7 @@ import { MAX_BYTES, PREVIEW_ARM_MS } from './config.mjs'
 import { httpError } from './errors.mjs'
 import { readBody, send } from './http.mjs'
 import { readFile, writeFile } from './files.mjs'
+import { resolveLocalLink, revealLocalLink } from './link-target.mjs'
 import { listMarkdown, resolveFilePath, resolvePath } from './paths.mjs'
 import {
   ackQuotes,
@@ -336,6 +337,24 @@ export const routes = [
     },
   },
   { method: '*', path: '/api/noop', handler: ({ res }) => send(res, 204, '') },
+  {
+    method: 'POST',
+    path: '/api/link-resolve',
+    handler: async ({ res, body }) => {
+      const b = (await body()) ?? {}
+      const info = await resolveLocalLink({ root: getRoot(), base: b.base, href: b.href })
+      return send(res, 200, info)
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/reveal',
+    handler: async ({ res, body }) => {
+      const b = (await body()) ?? {}
+      const out = await revealLocalLink({ root: getRoot(), base: b.base, href: b.href })
+      return send(res, 200, out)
+    },
+  },
   {
     method: 'POST',
     path: '/api/locate',

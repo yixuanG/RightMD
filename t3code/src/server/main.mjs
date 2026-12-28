@@ -3,13 +3,16 @@
 // no TCP listener, no standalone daemon, no auth token files.
 // All mutable state is scoped to each activate(t3x) instance so disable ->
 // re-enable on the same ESM instance starts completely clean.
+import { execFile } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 const MD_EXT = new Set(['.md', '.markdown', '.mdx', '.txt'])
+const MAC_BUNDLE_RE = /\.(app|pkg|mpkg|prefpane|workflow|action|scptd|bundle|framework|kext|plugin|qlgenerator|saver|xpc|appex)$/i
 const IMG_MIME = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -51,7 +54,80 @@ function makeError(message, code) {
 }
 
 function expandHome(p) {
-  return p.replace(/^~(?=$|\/)/, process.env.HOME || os.homedir() || '~')
+  return p.replace(/^~(?=$|[\\/])/, process.env.HOME || os.homedir() || '~')
+}
+
+function safeDecodeHref(str) {
+  return String(str).replace(/(?:%[0-9A-Fa-f]{2})+/g, (seq) => {
+    try {
+      return decodeURIComponent(seq)
+    } catch {
+      return seq
+    }
+  })
+}
+
+function extractLocalHrefPath(rawHref) {
+  if (typeof rawHref !== 'string') return null
+  let s = rawHref.trim()
+  if (!s) return null
+  if (s.startsWith('<') && s.endsWith('>') && s.length > 2) s = s.slice(1, -1).trim()
+  if (!s || s.startsWith('#')) return null
+
+  const hasWinDrive = /^[A-Za-z]:[\\/]/.test(s)
+  if (!hasWinDrive && /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(s)) {
+    if (!/^file:/i.test(s)) return null
+    try {
+      const u = new URL(s)
+      if (u.protocol !== 'file:') return null
+      if (u.hostname && u.hostname !== 'localhost') return null
+      return fileURLToPath(u)
+    } catch {
+      return null
+    }
+  }
+
+  let body = s.split('#')[0].split('?')[0]
+  const lineSuffix = body.match(/^(.*):(\d+)(?:-(\d+))?$/)
+  if (lineSuffix && lineSuffix[1] && !/^[A-Za-z]$/.test(lineSuffix[1])) {
+    body = lineSuffix[1]
+  }
+  const decoded = safeDecodeHref(body)
+  if (!decoded || decoded.includes('\0')) return null
+  return decoded
+}
+
+function buildRevealCommand(targetPath, { isDir = false, platform = process.platform } = {}) {
+  const pathMod = platform === 'win32' ? path.win32 : path.posix
+  if (typeof targetPath !== 'string' || !pathMod.isAbsolute(targetPath) || targetPath.includes('\0')) {
+    throw makeError('absolute path required', 'EINVAL')
+  }
+  if (platform === 'darwin') {
+    if (isDir && !MAC_BUNDLE_RE.test(targetPath)) {
+      return { cmd: 'open', args: ['-a', 'Finder', targetPath] }
+    }
+    return { cmd: 'open', args: ['-R', targetPath] }
+  }
+  if (platform === 'win32') {
+    return isDir
+      ? { cmd: 'explorer.exe', args: [targetPath], ignoreExitCode: true }
+      : { cmd: 'explorer.exe', args: [`/select,${targetPath}`], ignoreExitCode: true }
+  }
+  return { cmd: 'xdg-open', args: [isDir ? targetPath : pathMod.dirname(targetPath)] }
+}
+
+function runRevealCommand(targetPath, { isDir = false, platform = process.platform, runner } = {}) {
+  const spec = buildRevealCommand(targetPath, { isDir, platform })
+  if (runner) return Promise.resolve(runner(spec))
+  return new Promise((resolve, reject) => {
+    execFile(spec.cmd, spec.args, { timeout: 10_000 }, (err) => {
+      if (err && !(spec.ignoreExitCode && typeof err.code === 'number')) {
+        reject(makeError(err.message || 'reveal failed', err.code || 'EIO'))
+        return
+      }
+      resolve({ ok: true })
+    })
+  })
 }
 
 function relTo(root, abs) {
@@ -161,7 +237,7 @@ async function listMarkdownFiles(rootDir) {
   return out
 }
 
-export function createServerCore({ version = '0.4.5', lang = () => 'en', log = () => {} } = {}) {
+export function createServerCore({ version = '0.4.6', lang = () => 'en', log = () => {}, revealRunner, platform = process.platform } = {}) {
   const sessionId = crypto.randomUUID()
   let disposed = false
 
@@ -549,6 +625,87 @@ export function createServerCore({ version = '0.4.5', lang = () => 'en', log = (
         created = false
       }
       return { path: abs, rel: relTo(root, abs), name: path.basename(abs), created }
+    },
+
+    async resolveLink(data) {
+      const rootAbs = data?.root ? resolveRoot(data.root) : ''
+      if (typeof data?.base !== 'string' || !data.base.trim()) {
+        throw makeError('base file path required', 'EINVAL')
+      }
+      const rawPath = extractLocalHrefPath(data?.href)
+      if (!rawPath) throw makeError('not a local file link', 'EINVAL')
+
+      const baseAbs = path.resolve(expandHome(data.base.trim()))
+      const expanded = expandHome(rawPath)
+      const candidates = []
+      if (path.isAbsolute(expanded)) {
+        candidates.push(path.resolve(expanded))
+        if (rootAbs && rawPath.startsWith('/') && !/^[A-Za-z]:/.test(rawPath)) {
+          const rootRel = path.resolve(rootAbs, rawPath.replace(/^\/+/, ''))
+          if (rootRel !== candidates[0]) candidates.push(rootRel)
+        }
+      } else {
+        candidates.push(path.resolve(path.dirname(baseAbs), expanded))
+      }
+
+      const realRoot = rootAbs ? await resolveRealRoot(rootAbs) : ''
+      for (const cand of candidates) {
+        const st = await fsp.stat(cand).catch(() => null)
+        if (!st) continue
+        const realPath = await fsp.realpath(cand).catch(() => cand)
+        const kind = st.isDirectory() ? 'dir' : st.isFile() ? 'file' : 'other'
+        const isMarkdown = kind === 'file' && MD_EXT.has(path.extname(realPath).toLowerCase())
+        const inRoot = realRoot ? holdsRoot(realRoot, realPath) : false
+        return { exists: true, kind, path: cand, realPath, isMarkdown, inRoot }
+      }
+
+      let primary = candidates[0]
+      let parentDir = path.dirname(primary)
+      let parentExists = (await fsp.stat(parentDir).catch(() => null))?.isDirectory() === true
+      if (!parentExists && candidates.length > 1) {
+        const altParent = path.dirname(candidates[1])
+        if ((await fsp.stat(altParent).catch(() => null))?.isDirectory() === true) {
+          primary = candidates[1]
+          parentDir = altParent
+          parentExists = true
+        }
+      }
+      return {
+        exists: false,
+        kind: 'missing',
+        path: primary,
+        parentDir,
+        parentExists,
+        isMarkdown: MD_EXT.has(path.extname(primary).toLowerCase()),
+        inRoot: rootAbs ? holdsRoot(rootAbs, primary) : false,
+      }
+    },
+
+    async revealPath(data) {
+      const info = await handlers.resolveLink(data)
+      if (info.exists && (info.kind === 'file' || info.kind === 'dir')) {
+        await runRevealCommand(info.realPath, { isDir: info.kind === 'dir', platform, runner: revealRunner })
+        return {
+          ok: true,
+          revealed: 'target',
+          kind: info.kind,
+          path: info.realPath,
+          name: path.basename(info.realPath),
+        }
+      }
+      if (info.parentExists) {
+        const realParent = await fsp.realpath(info.parentDir).catch(() => info.parentDir)
+        await runRevealCommand(realParent, { isDir: true, platform, runner: revealRunner })
+        return {
+          ok: true,
+          revealed: 'parent',
+          kind: 'dir',
+          path: realParent,
+          name: path.basename(realParent),
+          missingPath: info.path,
+        }
+      }
+      throw makeError(`not found: ${info.path}`, 'ENOENT')
     },
 
     async readAsset(data) {

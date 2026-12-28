@@ -6,6 +6,16 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.6] - 2026-12-28
+
+### Added
+
+- Smart local document & file link preview bar (`web/src/links.js`, `server/link-target.mjs`) for both standalone RightMD and the T3 Code extension:
+  - Click the link label in the hover/click popover (or `⌘`/`Ctrl`+Click directly on any link in the editor, or plain-click in read-only mode) to open relative, encoded, `file://`, and repo-root-relative Markdown documents right inside RightMD — jumping straight to `#heading` or `#L12` / `:12` anchors (including headings inside collapsed toggles). Directory links open the folder, non-Markdown workspace files open in T3 Code's viewer (or reveal in the file manager in standalone), and missing targets show a clear notice.
+  - Copy button now copies the resolved **full absolute filesystem path** for local file/folder links (with clipboard fallback, green checkmark feedback, and toast), and keeps copying the URL for `http(s)` / `mailto` links.
+  - Added a **Reveal in Finder / Show in Explorer / Open containing folder** button (`POST /api/reveal` and T3 server `revealPath` RPC) that highlights the file (never executing scripts or macOS `.app` bundles) and falls back to opening the parent folder if the file has not been created yet.
+  - Hovering or clicking a link now shows the preview bar even when the editor is not yet focused, while keeping Milkdown's Edit and Remove link controls intact (and hiding them in read-only mode).
+
 ## [0.4.5] - 2026-12-26
 
 ### Added
@@ -276,7 +286,8 @@ First public snapshot, published as **EditInClaude** (`edit-in-claude`).
 `md-bridge` server still holds port 4517, stop it (`lsof -ti tcp:4517 | xargs kill`)
 and reload the session. The old `~/.claude/md-bridge/` directory can be deleted.
 
-[Unreleased]: https://github.com/yixuanG/rightmd/compare/v0.4.5...HEAD
+[Unreleased]: https://github.com/yixuanG/rightmd/compare/v0.4.6...HEAD
+[0.4.6]: https://github.com/yixuanG/rightmd/compare/v0.4.5...v0.4.6
 [0.4.5]: https://github.com/yixuanG/rightmd/compare/v0.4.4...v0.4.5
 [0.4.4]: https://github.com/yixuanG/rightmd/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/yixuanG/rightmd/compare/v0.4.2...v0.4.3
